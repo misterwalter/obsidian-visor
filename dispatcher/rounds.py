@@ -17,6 +17,7 @@ import board
 import chat
 import kinds
 import livelog
+import models
 import network
 import projects
 import settings
@@ -558,14 +559,27 @@ class Rounds:
             text = f.read()
         warning = FLAG_RE.match(text)
         head, rest = (text[:warning.end()], text[warning.end():]) if warning else ("", text)
+        if ctx is None:
+            ctx = self._tidy_ctx({}, kind)
         tidied = head + kinds.tidy(rest, kind, ctx)
         if tidied != text:
             write_file(path, tidied)
         return tidied != text
 
+    def _model_choices(self):
+        """The models visor has of each kind, as a line that chooses one lists them (kinds.tidy): {kind: {name: a
+        link to the model's note}}."""
+        return {kind: {name: self.model_link(name) for name in models.usable(self.model_notes, kind)}
+                for kind in ("language", "image", "edit", "video", "decoder")}
+
     def _tidy_ctx(self, header, kind):
         """What tidying a note of this kind needs to know (kinds.tidy), the same wherever it is tidied: as it is
         taken, or as it waits to repeat (tidy_repeating)."""
+        ctx = dict(self._tidy_ctx_of(header, kind) or {})
+        ctx["models"] = self._model_choices()
+        return ctx
+
+    def _tidy_ctx_of(self, header, kind):
         project = (header.get("project") or "").strip()
         if kind in ("analysis", "plan", "build", "write", "agent"):
             # A project visor does not know leaves its own lines be, as does one left out, but on an errand,

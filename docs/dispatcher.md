@@ -211,6 +211,28 @@ waits:
 An update or a restart (`VISOR.md`) happens between any two jobs, never during
 one: a server with idle work has no quiet pass to wait for.
 
+## Downloads and updates
+
+What visor does beside the notes is under **Downloads and updates** in
+`STATUS.md` (`upkeep_status` in `dispatcher/status.py`), said from what each
+part already keeps, so that it never says otherwise than they do:
+
+- **Now:** a model being fetched, with how much has come; a tool being
+  installed, at its stage; one of visor's standing jobs holding the run lock.
+- **Waiting:** each model and tool whose note says it waits (to be fetched
+  or installed when visor is next idle, or for the VPN), a standing job or a
+  job started by hand waiting for the run lock, and visor's own new commits.
+- **Did not work:** a model whose download failed, a tool whose install did,
+  as their notes say; the version before stays for runs.
+- **Set up to run by itself:** visor's standing jobs, its systemd timers
+  (`systemd/*.timer`, which `install.sh` sets up, today the nightly Godot
+  update): when each last ran, how that ended, and when it runs next.
+- **Recent:** tools installed and visor's own updates, the last week.
+
+A standing job that takes the run lock is known by its service in
+`systemd/` (`visor_job` in `dispatcher/server.py`), and named as visor's own,
+never as a job started by hand.
+
 ## Talking with an agent while it works
 
 While a Plan, Analysis, Build or Write round runs, visor adds `## To the agent`

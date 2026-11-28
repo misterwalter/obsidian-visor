@@ -19,10 +19,39 @@ class KindsTest(unittest.TestCase):
         note = "Image: a fox in snow\nProject: game\nQuality: full\n\nRain, wide shot.\n"
         tidied = kinds.tidy(note, "image")
         self.assertEqual(tidied, "Image: a fox in snow\nUNUSED Project: game\n- [x] Full quality\n\n"
-                                 "Model:\nSize:\nCount: 1\nSeed:\nSteps:\nNegative:\nPose:\nPose from:\nPose parts: body\n"
+                                 "Model:\nDecoder:\nSize:\nCount: 1\nSeed:\nSteps:\nNegative:\nPose:\nPose from:\nPose parts: body\n"
                                  "Pose strength: 0.8\n- [ ] Fix hands\n- [ ] Finish\n\nCharacters:\nRetain Logs (days):\nRepeat: no\nOn repeat:\n\n"
                                  "Rain, wide shot.\n")
         self.assertEqual(kinds.tidy(tidied, "image"), tidied, "a tidy note stays as it is")
+
+    def test_a_line_that_chooses_a_model_is_boxes_of_the_models_of_its_kind_each_a_link_to_its_note(self):
+        ctx = {"models": {"image": {"photo": "[[models/photo|photo]]", "anime": "[[models/anime|anime]]"},
+                          "decoder": {"fast-decoder": "[[models/fast-decoder|fast-decoder]]"}}}
+        both = ("Model:\n- [ ] [[models/anime|anime]]\n- [ ] [[models/photo|photo]]\n\n"
+                "Decoder:\n- [ ] [[models/fast-decoder|fast-decoder]]\n")
+        # None named: the list, none ticked; the model a line stands at when it names none, ticked when given.
+        tidied = kinds.tidy("Image: a fox\n\nRain.\n", "image", ctx)
+        self.assertIn(both, tidied)
+        self.assertIn("Model:\n- [ ] [[models/anime|anime]]\n- [x] [[models/photo|photo]]\n",
+                      kinds.tidy("Image: a fox\n\nRain.\n", "image", dict(ctx, model="photo")))
+        # One named, as a word: ticked in the list. Tidied again, nothing moves.
+        named = kinds.tidy("Image: a fox\nModel: Anime\n\nRain.\n", "image", ctx)
+        self.assertIn("Model:\n- [x] [[models/anime|anime]]\n- [ ] [[models/photo|photo]]\n", named)
+        self.assertEqual(kinds.tidy(named, "image", ctx), named)
+        # An owner's tick moves with their edit, and what they wrote below is not touched.
+        moved = named.replace("- [x] [[models/anime|anime]]", "- [ ] [[models/anime|anime]]").replace(
+            "- [ ] [[models/photo|photo]]", "- [x] [[models/photo|photo]]")
+        self.assertEqual(kinds.tidy(moved, "image", ctx), moved)
+        # A name no note answers to is left as written, so that the note can say so; no models of a kind: a plain line.
+        self.assertIn("\nModel: nonesuch\n", kinds.tidy("Image: a fox\nModel: nonesuch\n\nRain.\n", "image", ctx))
+        self.assertIn("\nModel:\nDecoder:\n", kinds.tidy("Image: a fox\n\nRain.\n", "image", {}))
+        # A box that follows a list is not read as one of its boxes.
+        beside = kinds.tidy("Image: a fox\nModel: photo\n- [x] Fix hands\n\nRain.\n", "image", ctx)
+        self.assertIn("- [ ] [[models/anime|anime]]\n- [x] [[models/photo|photo]]\n\n", beside)
+        entries, _ = settings.scan(beside, kinds.WORDS, top_only=True)
+        (model,) = [e for e in entries if e["key"] == "model"]
+        self.assertEqual(len(model["boxes"]), 2, "the models alone: Fix hands is still its own box")
+        self.assertIn("\n\n- [x] Fix hands\n", beside)
 
     def test_an_unused_line_still_belongs_to_the_top_and_is_passed_over(self):
         tidied = "Image: a fox\nUNUSED Project: game\nQuality: full\n\nRain.\n"

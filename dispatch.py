@@ -207,7 +207,7 @@ class Dispatcher(Config, ModelNotes, ToolNotes, Rounds, Chats, Games, Operas, Bo
             # Not waited for here: blocked on the lock, visor could say nothing of why it had stopped.
             lock.close()
             self.write_status()
-            return f"a job started by hand holds the run lock; waiting for it: {self.lock_holder() or 'just ended'}"
+            return self.lock_wait_said()
         self.holding_lock = True
         # A note fixed and moved back loses the warning visor put at its top.
         with open(path, encoding="utf-8") as f:

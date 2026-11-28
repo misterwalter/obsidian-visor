@@ -9,6 +9,7 @@ import time
 import urllib.parse
 
 import kinds
+import latents
 import livelog
 import media
 import settings
@@ -200,7 +201,8 @@ class MediaJobs:
     def _media_image(self, name, header, owner_text, job, earlier=""):
         # Not the comments, which the notes app hides, nor what the note attaches (prompt_words).
         prompt = " ".join(t for t in (header["round text"], prompt_words(owner_text)) if t)
-        options = {k: header[k] for k in ("model", "size", "count", "steps", "seed", "negative", "quality", "pose strength")}
+        options = {k: header[k] for k in ("model", "size", "count", "steps", "seed", "negative", "quality", "pose strength",
+                                          "decoder")}
         options["prompt"] = prompt
         cast = self._cast_of(header)
         edit_in, said_of_cast = self._dress(options, cast)
@@ -237,7 +239,7 @@ class MediaJobs:
             livelog.append(log, f"*{time.strftime('%H:%M')}* {said_of_cast}\n")
         result = media.generate(self.media, options, job, on_image=self._arrived(name, "image", saved, log, model),
                                 on_unfinished=self._cut_off(name, "image", log, model), on_progress=self._progress(log, "image"),
-                                on_ready=self._ready(log))
+                                on_ready=self._ready(log), on_latent=self._latent_kept(name, saved))
         spec = result["spec"]
         count = len(saved)
         livelog.append(log, f"*{time.strftime('%H:%M')}* {count} image{'s' if count != 1 else ''} drawn; ComfyUI "
@@ -245,6 +247,7 @@ class MediaJobs:
                                          else "") + "\n")
         settings = (f"{model_said} · {spec['width']}×{spec['height']} · {spec['steps']} steps"
                     + (" with DMD2" if spec["fast"] else "")
+                    + (f" · decoded by {self.model_link(spec['decoder'])}" if spec.get("decoder") else "")
                     + (f" · pose from {self.link(options['pose'])} at {spec['pose_strength']}" if spec.get("pose") else "")
                     + (f" · {count} images, seeds {saved[0][1]} to {saved[-1][1]}" if count > 1 else f" · seed {spec['seed']}")
                     + f" · took {round((time.time() - took) / 60)} minutes")
@@ -253,7 +256,8 @@ class MediaJobs:
             shown = "\n".join(f"![[{kept}]] seed {seed} · {model}" for kept, seed in saved)
         else:
             shown = "\n".join(f"![[{kept}]] {model}" for kept, _ in saved)
-        body = f"## Images, {_stamp()}\n\n{settings}\n\n" + (f"{said_of_cast}\n\n" if said_of_cast else "") + f"{shown}\n"
+        body = (f"## Images, {_stamp()}\n\n{settings}\n\n" + self._timed(result.get("timings"), spec["steps"]) +
+                (f"{said_of_cast}\n\n" if said_of_cast else "") + f"{shown}\n")
         saved = [kept for kept, _ in saved]
         if traced:
             body += (f"\nTraced from {self.link(photo)}: {traced['people']}. "
@@ -266,6 +270,33 @@ class MediaJobs:
             body += "\n" + self._edit_in(name, [os.path.join(self.media_home(name), s) for s in saved], edit_in,
                                           header, os.path.join(job, "cast"))
         return body
+
+    def _latent_kept(self, name, saved):
+        """What a drawing job does with each picture's latent as it comes, once the picture itself is kept (saved
+        is what _arrived keeps count in): keep it on the server, beside the facts to decode it again, for as many
+        days as VISOR.md says (latents.py); none when that is 0."""
+        def kept(path, seed, n, spec):
+            if not self.keep_latents or not saved:
+                return
+            latents.keep(self.state_dir, name, saved[-1][0], path, {
+                "model": spec["name"], "family": spec["kind"], "width": spec["width"], "height": spec["height"],
+                "seed": seed, "steps": spec["steps"], "fast": bool(spec["fast"])})
+        return kept
+
+    @staticmethod
+    def _timed(timings, steps):
+        """What the pictures' stages took, as a line of the reply (and the blank line after it): where the minutes
+        go. The mean over the pictures, the first of which also loads the model; "" when ComfyUI said nothing."""
+        timings = [t for t in timings or [] if t]
+        if not timings:
+            return ""
+        nodes = {node for each in timings for node in each}
+        mean = {node: sum(each.get(node, 0.0) for each in timings) / len(timings) for node in nodes}
+        said = media.timing_said(mean, steps)
+        if not said:
+            return ""
+        each = "Each picture took" if len(timings) > 1 else "The picture took"
+        return f"{each} {sum(mean.values()):.0f} s: {said}.\n\n"
 
     def _ready(self, log):
         """What a drawing job says once ComfyUI is up: how long loading it and the model took."""

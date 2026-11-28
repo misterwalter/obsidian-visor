@@ -166,6 +166,33 @@ class ModelsTest(unittest.TestCase):
         again, _ = models.read(written)
         self.assertEqual(models.render("official", again), written, "and it stays so")
 
+    def test_a_decoder_note_names_a_tiny_decoder_or_a_vae_for_each_family_and_leaves_the_rest_to_the_model(self):
+        self.write("crisp.md", "Kind: decoder\nSD15:\nSDXL: crisp-vae.safetensors\nChroma: TAEF1\n")
+        self.write("bad.md", "Kind: decoder\nSDXL: ../elsewhere.ckpt\n")
+        found = models.load(self.folder)
+        self.assertEqual(found["crisp"][1], [])
+        self.assertIn("`SDXL: ../elsewhere.ckpt`", found["bad"][1][0])
+        self.assertEqual(models.decoders(found), {"crisp": {"sd15": "", "sdxl": "crisp-vae.safetensors", "chroma": "TAEF1",
+                                                             "about": found["crisp"][0]["about"]}},
+                         "only the usable ones, each family's name as written")
+        written = models.render("crisp", found["crisp"][0])
+        self.assertNotIn("- [", written, "a decoder has no boxes to fetch or delete: its files are the server's")
+        self.assertEqual(models.read(written)[0]["sdxl"], "crisp-vae.safetensors")
+
+    def test_the_files_a_decoder_needs_are_the_tiny_one_s_encoder_and_decoder_or_the_vae(self):
+        decoder = {"sd15": "", "sdxl": "taesdxl", "chroma": "Crisp.safetensors"}
+        here = os.path.join(self.tmp.name, "comfy")
+        self.assertEqual(models.decoder_missing(decoder, "sd15", here), [], "empty: the model's own needs nothing")
+        self.assertEqual([os.path.basename(p) for p in models.decoder_missing(decoder, "sdxl", here)],
+                         ["taesdxl_encoder.safetensors", "taesdxl_decoder.safetensors"],
+                         "ComfyUI offers a tiny decoder only when it has both, for an edit and a picture alike")
+        os.makedirs(os.path.join(here, "vae_approx"))
+        with open(os.path.join(here, "vae_approx", "taesdxl_decoder.pth"), "w"):
+            pass
+        self.assertEqual([os.path.basename(p) for p in models.decoder_missing(decoder, "sdxl", here)],
+                         ["taesdxl_encoder.safetensors"], "either format counts")
+        self.assertEqual(models.decoder_missing(decoder, "chroma", here), [os.path.join(here, "vae", "Crisp.safetensors")])
+
     def test_the_starter_notes_are_valid_and_name_nothing_personal(self):
         found = models.load(os.path.join(HERE, "examples", "models"))
         self.assertTrue(found)
@@ -176,7 +203,7 @@ class ModelsTest(unittest.TestCase):
                                  f"{name} is in the form visor writes, but for the guide visor adds to it")
         self.assertEqual(models.images(found)[1], "dreamshaper")
         # One of each kind, small enough for a modest machine, each fetchable from its note.
-        self.assertEqual(sorted(m["kind"] for m, _, _ in found.values()), ["edit", "image", "language", "video", "vision"])
+        self.assertEqual(sorted(m["kind"] for m, _, _ in found.values()), ["decoder", "decoder", "edit", "image", "language", "video", "vision"])
         self.assertEqual(models.edits(found)[1], "pix2pix")
         self.assertEqual(models.vision(found), ("looker", "looker"), "its name in Ollama is its note's")
         self.assertEqual(models.recipe_from(found["looker"][0]), "qwen2.5vl:3b")

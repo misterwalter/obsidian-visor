@@ -20,6 +20,7 @@ the owner's to make where they read what it means, and nothing at all where ther
 import re
 
 import board
+import latents
 import models
 import retention
 import settings
@@ -76,8 +77,8 @@ NO_WRITER = "none"
 # only as HOUSE_SET.
 HOUSE, HOUSE_SET = "House secret", "(set)"
 KEYS = ("auto-update", "update now", "pause", "restart", "default model", "review", "reviewer", "prompt writer",
-        "safe search", HOUSE.lower(),
-        DIRECT.lower(), retention.KEY) + tuple(line.lower() for line, *_ in TIMING)
+        "fast decoder", "full decoder", "safe search", HOUSE.lower(),
+        DIRECT.lower(), retention.KEY, latents.KEY) + tuple(line.lower() for line, *_ in TIMING)
 # DuckDuckGo's levels of safe search, and what each does.
 SAFE_SEARCH = board.SAFE_SEARCH_SAYS
 # A server's on/off settings: (the box, the setting it is).
@@ -206,7 +207,7 @@ def read_loose(text):
 
 
 def render(said, version, health, models, problems=(), reading=({}, {}, ()), net=None, logs=(), loose=None,
-           tools=None, house=None):
+           tools=None, house=None, decoders=()):
     """The note, whole. said: the settings as they stand ({"auto", "paused", "default_model",
     "review", "reviewer", "direct"} and each
     TIMING setting). version: {"commits": [(when, message, hash)],
@@ -261,8 +262,20 @@ def render(said, version, health, models, problems=(), reading=({}, {}, ()), net
               ""]
     lines += settings.group("Prompt writer", [NO_WRITER] + list(models), said.get("prompt_writer") or NO_WRITER,
                             {NO_WRITER: "appearances go in as written"}) + [""]
+    lines += [f"{latents.LINE}: {said.get('keep_latents', latents.DEFAULT)}", "",
+              "Each picture visor draws leaves its latent on the server for this many days: the small compressed "
+              "result of the slow part, which lets a picture be decoded again with a better decoder, or have its "
+              "hands redrawn, without drawing it afresh. About 100 to 250 KB each, kept outside the notes. 0 keeps "
+              f"none. Whole days from 0 to {latents.MOST}.", ""]
     lines += ["How what searches the web here searches: a character on the board, and a run given the web, "
               "which is told to search with it. A character's own note can say otherwise for them.", ""]
+    if decoders:
+        lines += ["What turns a drawing's latent into its picture. The fast decoder is used when an Image note's "
+                  "`Decoder:` names none, and the full one improves a finished picture (`Fix hands`, `Finish`) and "
+                  "decodes it again when asked. Each is a decoder note in `models/`. Point both at the same one to "
+                  "have every picture decoded the same way.", ""]
+        lines += settings.group("Fast decoder", list(decoders), said.get("fast_decoder")) + [""]
+        lines += settings.group("Full decoder", list(decoders), said.get("full_decoder")) + [""]
     lines += settings.group("Safe search", list(SAFE_SEARCH), said.get("safe_search", "moderate"), SAFE_SEARCH) + [""]
     if house is not None:
         lines += ["The forum's house secret: sent with what your agents and characters post on 2^32.channel, it labels "
@@ -301,7 +314,7 @@ def read_house(text):
     return "" if value.lower() in ("", "none") else value
 
 
-def read(text, said, models):
+def read(text, said, models, decoders=()):
     """What the note says now: (settings, actions, problems). settings is `said` with the note's
     choices over it; actions holds "update now" and "restart" when their boxes are ticked."""
     found, problems, actions = dict(said), [], set()
@@ -311,10 +324,12 @@ def read(text, said, models):
     # Nor is a box under the models no note names, which read_loose reads.
     text = _LOOSE_SECTION.sub("", text)
     choices = {"default model": tuple(models), "reviewer": tuple(models), "safe search": tuple(SAFE_SEARCH),
-               "prompt writer": (NO_WRITER,) + tuple(models)}
+               "prompt writer": (NO_WRITER,) + tuple(models),
+               "fast decoder": tuple(decoders), "full decoder": tuple(decoders)}
     choices.update({key: ("yes", "no") for key, _ in SWITCHES})
     standing = {"default model": said["default_model"], "reviewer": said["reviewer"],
                 "prompt writer": said.get("prompt_writer") or NO_WRITER,
+                "fast decoder": said.get("fast_decoder") or "none", "full decoder": said.get("full_decoder") or "none",
                 "safe search": said.get("safe_search", "moderate")}
     standing.update({key: "yes" if said.get(setting) else "no" for key, setting in SWITCHES})
     # The on/off settings are single boxes; an older note's groups of yes and no are read below.
@@ -334,6 +349,14 @@ def read(text, said, models):
                 actions.add(key)
             continue
         if key in dict(SWITCHES) and key in switched:
+            continue
+        if key == latents.KEY:
+            value = written.strip()
+            if value.isdigit() and int(value) <= latents.MOST:
+                found["keep_latents"] = int(value)
+            elif value:
+                problems.append(f"`{latents.LINE}: {value}` must be a whole number of days from 0 to {latents.MOST}. "
+                                f"Kept: {said.get('keep_latents', latents.DEFAULT)}.")
             continue
         if key == retention.KEY:
             line, setting, low, high, _ = RETAIN
@@ -373,6 +396,10 @@ def read(text, said, models):
             found["reviewer"] = value
         elif key == "prompt writer":
             found["prompt_writer"] = value
+        elif key == "fast decoder":
+            found["fast_decoder"] = value
+        elif key == "full decoder":
+            found["full_decoder"] = value
         elif key == "safe search":
             found["safe_search"] = value
     return found, actions, problems

@@ -1,23 +1,30 @@
 """What waits and what runs: the queue, in the order it runs (work_queue), running one piece of it,
 STATUS.md, and the sample notes."""
 
+import datetime
 import fcntl
+import glob
 import json
 import os
+import re
+import subprocess
 import time
 import traceback
 
 import board
 import kinds
 import media
+import models
 import runs
 import samples
 import schedule
 import server_note
+import tools
 
 from dispatcher.notes import (
-                              _changed, _link, _stamp, error_said, FLAG, IDLE, MEDIA_ROUNDS, SCHEDULED,
+                              _changed, _link, _stamp, error_said, FLAG, HERE, IDLE, MEDIA_ROUNDS, SCHEDULED,
                               write_file)
+from dispatcher.server import lock_said, visor_job
 
 
 # Harnesses that can carry on a saved conversation (visor-run.sh --fork).
@@ -26,6 +33,30 @@ QUEUE_ORDER = ("In the order it runs: yours (your notes, the game turns you aske
                "Opera game lets happen), then subjobs (the "
                "pictures and voices your notes left to make), then scheduled work that is due, then idle work. "
                "Of scheduled and idle work, whatever ran longest ago goes first.")
+
+# What STATUS.md says above its downloads and updates (upkeep_status).
+UPKEEP_SAID = ("What visor does beside your notes: the models and tools it fetches, its own updates, and the jobs "
+               "it set up to run on this server by themselves. A download or an install starts when visor is next "
+               "idle, one at a time, and carries on beside whatever runs next. Each model's and tool's own note "
+               "says more.")
+RECENT_DAYS = 7          # how far back `Recent` in it goes
+STANDING_EVERY = 300     # seconds between asking systemd about the standing jobs
+
+
+def _server_line(path):
+    """What a model's note says after `On this server:`, as visor last wrote it there; '' when it says nothing."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            found = re.search(r"^On this server: (.*)$", f.read(), re.M)
+    except OSError:
+        return ""
+    return found.group(1).strip() if found else ""
+
+
+def _minute(text):
+    """The first `YYYY-MM-DD HH:MM` in a text, such as systemd's `Thu 2026-11-27 04:41:12 CET`; None if none."""
+    found = re.search(r"\d{4}-\d\d-\d\d \d\d:\d\d", text or "")
+    return found.group(0) if found else None
 
 
 class Status:
@@ -117,7 +148,7 @@ class Status:
         except BlockingIOError:
             lock.close()
             self.write_status()
-            return f"a job started by hand holds the run lock; waiting for it: {self.lock_holder() or 'just ended'}"
+            return self.lock_wait_said()
         what, target = work["what"], work["target"]
         self.holding_lock, self.idle_run = True, work["class"] == IDLE
         try:
@@ -215,6 +246,143 @@ class Status:
                 write_file(path, text)
                 self.log(f"wrote {name}" if current is None else f"updated {name}")
 
+    def lock_wait_said(self):
+        """What visor's log says while another job holds the run lock: visor's own standing job (visor_job) by
+        its name, else one started by hand; then its command."""
+        holder = self.lock_holder() or "just ended"
+        job = visor_job(holder)
+        who = "visor's own `" + job[0] + "`" if job else "a job started by hand"
+        return f"{who} holds the run lock; waiting for it: {holder}"
+
+    # Downloads and updates: what visor does beside the notes (STATUS.md)
+
+    def upkeep_status(self):
+        """STATUS.md's `## Downloads and updates`: what visor fetches, installs and updates beside the notes, going
+        now, waiting, or failed; the standing jobs it set up on this server; and what it did lately. Said from what
+        each part of visor already keeps (a model's note, a tool's state, visor's own version), so that this says
+        nothing they do not."""
+        now, waiting, failed, recent = [], [], [], []
+        # The run lock: a standing job of visor's holding it, or one waiting for it (one started by hand is
+        # said under `## Running`, as before).
+        holder = self.lock_holder()
+        if holder and visor_job(holder):
+            now.append(f"- {lock_said(holder)[0].upper() + lock_said(holder)[1:]}: running now. Notes wait for it "
+                       "to finish.")
+        for command in self.lock_waiters():
+            waiting.append(f"- {lock_said(command)[0].upper() + lock_said(command)[1:]}: waits for what runs now to "
+                           "finish, and runs before the next note.")
+        # Models: the one being fetched; the others as their notes say.
+        fetching = self.fetching or {}
+        failures = {key if isinstance(key, str) else key[0] for key in self.fetch_said}
+        for name, (model, _, path) in sorted(getattr(self, "model_notes", {}).items()):
+            if not model:
+                continue
+            line = _server_line(path)
+            if fetching.get("name") == name:
+                part = fetching.get("part")
+                size = (os.path.getsize(part) if part and not fetching.get("ollama") and os.path.exists(part)
+                        else None)
+                what = fetching.get("what") or f"downloading `{fetching.get('file')}`"
+                now.append(f"- Model {_link(path)}: {what}, since {fetching['started']}"
+                           + (f", {tools.size_said(size)} so far" if size else "") + ".")
+            elif line.startswith("waiting"):
+                waiting.append(f"- Model {_link(path)}: {line}.")
+            elif (name in failures and (model.get("fetch") or "").lower() in models.YES
+                  and not line.startswith("yes")):
+                failed.append(f"- Model {_link(path)}: {line}.")
+        # Tools: the install going now; the others as their notes say.
+        tool_state = self._tool_state()
+        since = (datetime.datetime.now() - datetime.timedelta(days=RECENT_DAYS)).strftime("%Y-%m-%d %H:%M")
+        for name, (tool, _, path) in sorted(getattr(self, "tool_notes", {}).items()):
+            if not tool:
+                continue
+            kept = tool_state.get(name, {})
+            if self.tool_job and self.tool_job["name"] == name:
+                now.append(f"- Tool {_link(path)}: {self._tool_stage()}, since {self.tool_job['started']}.")
+                continue
+            found = self._tool_found(name, tool)[0]
+            if found.startswith("waiting"):
+                waiting.append(f"- Tool {_link(path)}: {found}.")
+            asked, gone = self._asked(tool), kept.get("failed")
+            if gone and asked and gone.get("asked") == asked:
+                failed.append(f"- Tool {_link(path)}, {gone.get('at', '')}: {gone.get('said', '').rstrip('.')}."
+                              + (" Runs keep the version before." if kept.get("installed") else ""))
+            installed = kept.get("installed") or {}
+            if installed.get("at") and installed["at"] >= since:
+                recent.append((installed["at"], f"Tool {_link(path)}: installed `{installed['commit'][:7]}`, "
+                                                f"{installed['subject']}."))
+        # Visor's own code.
+        behind = self.version.get("behind") or []
+        if behind:
+            waiting.append(f"- Visor's own code: {len(behind)} new commit{'s' if len(behind) != 1 else ''}, "
+                           + ("taken at its next look for updates, between one job and the next."
+                              if self.self_update else
+                              f"kept until you tick `Update now` in {_link(server_note.NAME)} (auto-update is off)."))
+        last = self.version.get("last") or ""
+        if _minute(last) and _minute(last) >= since:
+            recent.append((_minute(last), f"Visor's own code: {last[len(_minute(last)):].lstrip(', ')}"))
+        standing = self.standing_said()
+        lines = ["## Downloads and updates", "", UPKEEP_SAID, ""]
+        for title, found in (("Now", now), ("Waiting", waiting), ("Did not work", failed),
+                             ("Set up to run by itself", standing),
+                             ("Recent", [f"- {when}: {said}" for when, said in sorted(recent, reverse=True)])):
+            if found:
+                lines += [f"**{title}**", ""] + found + [""]
+        if len(lines) == 4:
+            lines += ["Nothing is being fetched, installed or updated, and nothing waits to be.", ""]
+        return lines
+
+    def standing_said(self):
+        """A line for each of visor's standing jobs (_standing_jobs): what it does, when it last ran and how that
+        ended, and when it runs next. STATUS.md and VISOR.md's health both say them so."""
+        return [f"- `{name}` ({what[:1].lower() + what[1:]}): "
+                + (f"last ran {ran}, and {ended}" if ran else "not run yet") + (f"; next {next_}" if next_ else "")
+                + "." for name, what, ran, ended, next_ in self._standing_jobs()]
+
+    def _standing_jobs(self):
+        """Visor's standing jobs on this server, each a systemd timer of its own (`systemd/*.timer` here, which
+        install.sh sets up): [(its name, what it does, when it last ran, how that ended, when it runs next)].
+        Asked of systemd at most every STANDING_EVERY seconds; none where systemd cannot be asked, or the timer
+        is not set up."""
+        kept = self.__dict__.get("_standing")
+        if kept and 0 <= self.now() - kept[0] < STANDING_EVERY:
+            return kept[1]
+        found = []
+        for timer in sorted(glob.glob(os.path.join(HERE, "systemd", "*.timer"))):
+            name = os.path.basename(timer)[:-len(".timer")]
+            shown = self._systemd_show(name)
+            if shown:
+                found.append((name,) + shown)
+        self._standing = (self.now(), found)
+        return found
+
+    def _systemd_show(self, name):
+        """What systemd says of one of visor's timers and the service it starts: (what it does, when it last
+        ran, how that ended, when it runs next), the times as `YYYY-MM-DD HH:MM`. None when it is not set up
+        here, or systemd cannot be asked."""
+        def show(unit, properties):
+            try:
+                done = subprocess.run(["systemctl", "--user", "show", unit, "--property=" + ",".join(properties)],
+                                      capture_output=True, text=True, timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                return None
+            if done.returncode != 0:
+                return None
+            return dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
+        timer = show(f"{name}.timer", ["LoadState", "LastTriggerUSec", "NextElapseUSecRealtime"])
+        service = show(f"{name}.service", ["Description", "Result", "ExecMainStatus", "ActiveState"])
+        if not timer or not service or timer.get("LoadState") != "loaded":
+            return None
+        if service.get("ActiveState") in ("activating", "active", "reloading"):
+            ended = "is running now"
+        elif service.get("Result") == "success":
+            ended = "it ended well"
+        else:
+            ended = (f"it FAILED ({service.get('Result') or 'no reason given'}, exit "
+                     f"{service.get('ExecMainStatus') or '?'})")
+        return (service.get("Description") or name, _minute(timer.get("LastTriggerUSec")), ended,
+                _minute(timer.get("NextElapseUSecRealtime")))
+
     def write_status(self):
         path = os.path.join(self.tasks, "STATUS.md")
         running = []
@@ -242,7 +410,11 @@ class Status:
         if not running and self.other_run_active():
             running = ["A run started outside visor, by hand. Visor waits for it to finish."]
         elif not running and self.lock_holder():
-            running = [f"A job started by hand, outside visor: `{self.lock_holder()}`. Visor waits for it to "
+            holder = self.lock_holder()
+            job = visor_job(holder)
+            running = [f"Visor's own `{job[0]}`: {job[1][:1].lower() + job[1][1:]} (`{holder}`). Visor waits for "
+                       "it to finish, then takes what is waiting." if job else
+                       f"A job started by hand, outside visor: `{holder}`. Visor waits for it to "
                        "finish, then takes what is waiting."]
         needs = []
         closed = self.unwritable()
@@ -293,8 +465,13 @@ class Status:
             visits.append(f"- {name}: " + (f"last visit {last[:16]}" if last else "no visit yet")
                           + self._when_said(character.get("board time"), self._repeated(state), places.get(name))
                           + f" · [[{log[:-3]}|board log]]")
+        upkeep = []
+        def said_upkeep():
+            upkeep.extend(self.upkeep_status())
+        # A side matter: what goes wrong in it is logged, and STATUS.md is written without it.
+        self._upkeep(said_upkeep)
         body = ["# Visor", ""] + needs + [
-                "## Running", ""] + (running or ["Nothing."]) + ["",
+                "## Running", ""] + (running or ["Nothing."]) + [""] + upkeep + [
                 "## Queue", "", QUEUE_ORDER, ""] + (queued or ["Nothing."]) + [""] + self._repeat_status(places) + (
                 ["## Games", ""] + games_ + [""] if games_ else []) + (
                 ["## Board time", ""] + visits + [""] if visits else []) + [

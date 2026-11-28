@@ -57,6 +57,35 @@ models, and the job's scratch folder (`~/.local/state/visor/media/<job>/`).
   scales the image 1.5× and re-samples the whole at low denoise with the note's
   prompt (`finish_graph`). Both run against one ComfyUI start (`_comfy_server`).
   On a note with images already, those are improved; on a fresh note, the new ones.
+- **Decoders and saved latents.** A picture is the decode of what the sampler
+  made, its latent, and the decoder is a model of its own: the model's own VAE
+  (about 50M parameters, slow on a processor, the finest) or a tiny one such as
+  TAESD (about 1M, a fraction of the time, with punchier colour, darker shadows
+  and softer fine detail). A decoder is a note of its own in `models/`
+  (`Kind: decoder`; `SD15:`, `SDXL:` and `Chroma:` lines, each `taesd`, `taesdxl`
+  or `taef1` for the tiny one of the family or a VAE file in `vae/`, empty for
+  the model's own: `models.decoders`, `media.decoder_choice`). `VISOR.md` says
+  which note is the **fast** decoder (every picture unless the note says
+  otherwise, the `Decoder:` group on an Image note) and which the **full** one,
+  which `Fix hands` and `Finish` use both ways, encoding and decoding, since a
+  picture first decoded by a tiny one is no place to start from. A tiny decoder
+  needs both of its files, `taesd_encoder` and `taesd_decoder` (TAESD, by
+  madebyollin), in the models folder's `vae_approx/`: ComfyUI lists it only
+  with both. A decoder the note named, with files this server lacks, is an
+  error; the server's own choice with files missing falls back to the model's
+  own decoder, and the decoder's note says what is missing.
+  Each picture's latent (`SaveLatent`, after the sampler) is kept on the server,
+  not in the notes, for `Keep latents:` days in `VISOR.md` (`latents.py`:
+  `latents/<note>/<picture>.latent` and a `.json` of its model, size, seed and
+  steps), cleared with the nightly log clearing; 0 keeps none. The reply says
+  where each picture's time went, from when ComfyUI began each node: loading,
+  sampling (a step's share), encoding and decoding (`media.stage_times`).
+- A line that chooses a model (`Model:`, `Image model:`, `Edit model:`,
+  `Decoder:`) is written by tidying as a group of boxes, one for each model of
+  that kind, each a link to the model's note; the one the note named, or the
+  default, is ticked (`kinds.model_group`). A name no note answers to is left as
+  written so that the note can say so, and a line with a group already stays as
+  its owner ticked it.
 - `Characters: Mara` on an Image note draws each character with their LoRA
   (a `lora` model note named on their `LoRA:` line), chained after the DMD2
   add-on with their trigger word in the prompt, when it suits the image model's

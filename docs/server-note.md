@@ -28,6 +28,16 @@ Each on/off setting is a single box: ticked is on, unticked is off.
   into the style an image or edit model's `Prompt guide:` asks for, wherever visor
   adds it to a prompt (`prompt_writer.py`); `none` (the default) puts it in as
   written. A 4B model or bigger rewrote faithfully when tested.
+- **Keep latents:** days (7 to begin with, 0 to 365) each picture's latent stays
+  on the server, outside the notes, so that it can be decoded again or have its
+  hands redrawn without drawing it afresh (`latents.py`); 0 keeps none. Cleared
+  with the nightly log clearing.
+- **Fast decoder** and **Full decoder**, shown when the models folder has
+  decoder notes (`Kind: decoder`): which one decodes every picture unless an
+  Image note's `Decoder:` names another (fast), and which one `Fix hands` and
+  `Finish` use, both ways (full). The starters, `fast-decoder` (TAESD) and
+  `full-decoder` (the model's own), are the first choices
+  ([Pictures](media.md)).
 - **Safe search:** DuckDuckGo's level (off, moderate or strict; moderate to
   begin with, its own default) for what searches the web here: a character's
   `SEARCH` on the board, and a run given the web, whose instructions give the
@@ -50,8 +60,10 @@ Each on/off setting is a single box: ticked is on, unticked is off.
 - **Tools:** each tool in `tools/`, and what this server has of it
   ([Tools](tools.md)).
 - **Health:** Ollama answering, and which version, the graphics card and what uses it, free disk
-  for results and image models, free memory, and anything `dispatch.py check`
-  finds missing.
+  for results and image models, free memory, anything `dispatch.py check`
+  finds missing, and visor's standing jobs (the nightly Godot update): when
+  each last ran, how that ended, and when it runs next. What is being fetched,
+  installed or updated now is in `STATUS.md`, under **Downloads and updates**.
 
 Visor reads it once it has been left alone for `Settle settings:`, takes what you
 set, and writes it back with one box ticked a group. A note written by an older

@@ -18,6 +18,7 @@ import time
 
 import characters
 import kinds
+import latents
 import retention
 import runs
 
@@ -103,7 +104,8 @@ class Logs:
             return
         if not os.path.isdir(self.folder("inbox")):
             return  # the notes folder is not there (not mounted, say): every log would seem a deleted note's
-        cleared = {"live logs": 0, "runs": 0, "media job folders": 0, "days of visor's log": 0, "tools' logs": 0}
+        cleared = {"live logs": 0, "runs": 0, "media job folders": 0, "days of visor's log": 0, "tools' logs": 0,
+                   "saved latents": 0}
         live = self._live_logs()
         claimed = set()
         notes = self._notes_by_name()
@@ -157,6 +159,7 @@ class Logs:
             for folder in glob.glob(os.path.expanduser(pattern)):
                 cleared["tools' logs"] += self._remove([os.path.join(folder, f) for f in os.listdir(folder)
                                                          if os.path.isfile(os.path.join(folder, f))])
+        cleared["saved latents"] = latents.clear(self.state_dir, self.keep_latents, self.now())
         kept = self._server_kept()
         kept["logs_cleared"] = today
         write_file(self.server_state, json.dumps(kept, indent=2))

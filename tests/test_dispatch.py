@@ -315,7 +315,7 @@ class DispatchTest(unittest.TestCase):
         self.assertIn("--plan-only", call)
         self.assertNotIn("--notes", call, "a fresh task has nothing to add")
         note = self.read("output", "task.md")
-        self.assertTrue(note.startswith("Project: game\nModel:\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\nBranch:\nRetain Logs (days):\nRepeat: no\nOn repeat:\nMake the thing.\n"),
+        self.assertTrue(note.startswith("Project: game\nModel:\n- [ ] [[models/official|official]]\n- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\nBranch:\nRetain Logs (days):\nRepeat: no\nOn repeat:\nMake the thing.\n"),
                         "the owner's text is kept, with the lines a Plan reads added to its top")
         self.assertIn("## Plan, ", note)
         self.assertIn("official model", note)
@@ -327,7 +327,7 @@ class DispatchTest(unittest.TestCase):
         self.note("inbox", "task.md", "Project: game\nMake the thing.\n")
         self.d.once()
         with open(self.calls_made()[0][1]) as f:
-            self.assertEqual(f.read(), "Project: game\nModel:\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\nBranch:\nRetain Logs (days):\nRepeat: no\nOn repeat:\nMake the thing.\n")
+            self.assertEqual(f.read(), "Project: game\nModel:\n- [ ] [[models/official|official]]\n- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\nBranch:\nRetain Logs (days):\nRepeat: no\nOn repeat:\nMake the thing.\n")
 
     def test_an_analysis_question_gets_an_analysis_round(self):
         self.note("inbox", "q.md", "Project: textgame\nModel: official\nAnalysis: why is it slow?\n")
@@ -1092,7 +1092,9 @@ class DispatchTest(unittest.TestCase):
         starter = open(os.path.join(folder, "pix2pix.md")).read()
         self.assertIn("Kind: edit", starter)
         self.assertIn("- [ ] Fetch", starter, "nothing is downloaded until the owner says so")
-        self.assertTrue(any("had no edit model: wrote the starter `pix2pix.md`" in line for line in self.logged))
+        self.assertTrue(any("no edit model" in line and "`pix2pix.md`" in line for line in self.logged))
+        for decoder in ("fast-decoder", "full-decoder"):
+            self.assertTrue(os.path.exists(os.path.join(folder, decoder + ".md")), "both decoder starters come together")
         for kind in ("small", "looker"):
             self.assertFalse(os.path.exists(os.path.join(folder, kind + ".md")), "kinds the folder has are left alone")
         os.remove(os.path.join(folder, "pix2pix.md"))
@@ -1464,7 +1466,8 @@ class DispatchTest(unittest.TestCase):
     def test_images_are_drawn_from_the_prompt_and_embedded(self):
         self.note("inbox", "pic.md", "Image: a lighthouse at dusk\nModel: anime-xl\nCount: 2\n\nrain, wide shot\n")
         seen = {}
-        def fake(settings, options, job, on_progress=None, on_image=None, on_unfinished=None, on_ready=None):
+        def fake(settings, options, job, on_progress=None, on_image=None, on_unfinished=None, on_ready=None,
+                 on_latent=None):
             seen.update(options)
             spec = {"name": "anime-xl", "width": 1024, "height": 1024, "steps": 8, "fast": True, "seed": 7}
             files = [self.made(job, "a.png"), self.made(job, "b.png")]
@@ -1534,7 +1537,8 @@ class DispatchTest(unittest.TestCase):
 
     def drawing_cut_off(self, error):
         """A stand-in for media.generate that draws two pictures, and is cut off part way through the third."""
-        def fake(settings, options, job, on_progress=None, on_image=None, on_unfinished=None, on_ready=None):
+        def fake(settings, options, job, on_progress=None, on_image=None, on_unfinished=None, on_ready=None,
+                 on_latent=None):
             on_image(self.made(job, "a.png"), 7, 1)
             on_image(self.made(job, "b.png"), 8, 2)
             on_unfinished(self.made(job, "unfinished-3.jpg"), 9, 3, 17, 30)
@@ -1596,7 +1600,8 @@ class DispatchTest(unittest.TestCase):
             f.write(b"png")
         self.note("inbox", "posed.md", "Image: a fox\nModel: anime-xl\nPose: ![[arms-up.png]]\nPose strength: 0.5\n")
         seen = {}
-        def fake(settings, options, job, on_progress=None, on_image=None, on_unfinished=None, on_ready=None):
+        def fake(settings, options, job, on_progress=None, on_image=None, on_unfinished=None, on_ready=None,
+                 on_latent=None):
             seen.update(options)
             spec = {"name": "anime-xl", "width": 1024, "height": 1024, "steps": 8, "fast": True, "seed": 7,
                     "pose": "pose.png", "pose_strength": 0.5}
@@ -1624,7 +1629,8 @@ class DispatchTest(unittest.TestCase):
         def fake_trace(settings, photo, job, parts):
             seen.update(photo=photo, parts=parts)
             return {"file": self.made(job, "skeleton.png"), "people": "person 1: 18 of 18 body points found, 18 of them clearly"}
-        def fake_generate(settings, options, job, on_progress=None, on_image=None, on_unfinished=None, on_ready=None):
+        def fake_generate(settings, options, job, on_progress=None, on_image=None, on_unfinished=None, on_ready=None,
+                 on_latent=None):
             seen.update(pose=options["pose"])
             spec = {"name": "anime-xl", "width": 1024, "height": 1024, "steps": 8, "fast": True, "seed": 7,
                     "pose": "pose.png", "pose_strength": 0.8}
@@ -1687,7 +1693,8 @@ class DispatchTest(unittest.TestCase):
 
     def test_finish_on_a_fresh_note_draws_then_improves(self):
         self.note("inbox", "pic.md", "Image: a fox\nModel: anime-xl\nFinish: yes\n")
-        def fake_generate(settings, options, job, on_progress=None, on_image=None, on_unfinished=None, on_ready=None):
+        def fake_generate(settings, options, job, on_progress=None, on_image=None, on_unfinished=None, on_ready=None,
+                 on_latent=None):
             spec = {"name": "anime-xl", "width": 1024, "height": 1024, "steps": 8, "fast": True, "seed": 7}
             files = [self.made(job, "a.png", b"first")]
             for i, f in enumerate(files):
@@ -1711,14 +1718,94 @@ class DispatchTest(unittest.TestCase):
             self.d.once()
         self.assertIn("`Fix: feet` is not one visor knows", self.read("output", "pic.md"))
 
+    def test_a_picture_s_latent_is_kept_on_the_server_for_the_days_visor_says_and_cleared_after(self):
+        import latents
+
+        def fake(settings, options, job, on_image=None, on_latent=None, **_):
+            picture = self.made(job, "drawn.png")
+            latent = self.made(job, "visor_00001_.latent", b"the latent")
+            on_image(picture, 7, 1)
+            on_latent(latent, 7, 1, {"name": "realistic-vision", "kind": "sd15", "width": 512, "height": 768,
+                                     "steps": 25, "fast": False})
+            return {"files": [picture], "seeds": [7], "latents": [latent],
+                    "spec": {"name": "realistic-vision", "steps": 25, "fast": False, "seed": 7, "width": 512,
+                             "height": 768, "count": 1}}
+        with mock.patch.object(dispatch.media, "generate", fake):
+            self.note("inbox", "a.md", "Image: a fox\n")
+            self.d.once()
+            found, facts = latents.find(self.d.state_dir, "a.md", "a image 1.png")
+            self.assertIsNotNone(found, "kept under the name the note embeds the picture as")
+            self.assertEqual(open(found, "rb").read(), b"the latent")
+            self.assertEqual((facts["model"], facts["family"], facts["seed"], facts["width"], facts["height"]),
+                             ("realistic-vision", "sd15", 7, 512, 768))
+            # Not before its days are up; after them, with the nightly clearing.
+            self.d.clear_logs(force=True)
+            self.assertTrue(os.path.isfile(found), "seven days by default: kept")
+            self.clock += 8 * 86400
+            self.d.clear_logs(force=True)
+            self.assertFalse(os.path.exists(found))
+            # With 0 days, none is kept at all.
+            self.d.keep_latents = 0
+            self.note("inbox", "b.md", "Image: a fox\n")
+            self.d.once()
+            self.assertEqual(latents.find(self.d.state_dir, "b.md", "b image 1.png"), (None, None))
+
+    def test_the_server_note_shows_and_reads_how_many_days_latents_are_kept(self):
+        import latents
+        self.d.once()
+        self.assertIn(f"{latents.LINE}: {latents.DEFAULT}\n", self.server_note())
+        self.assertEqual(self.d.keep_latents, latents.DEFAULT)
+        self.edit_server_note(f"{latents.LINE}: {latents.DEFAULT}", f"{latents.LINE}: 30")
+        self.d.once()
+        self.assertEqual(self.d.keep_latents, 30)
+        self.assertIn(f"{latents.LINE}: 30\n", self.server_note())
+        # A number that cannot be taken is said, and what stood stays.
+        self.edit_server_note(f"{latents.LINE}: 30", f"{latents.LINE}: lots")
+        self.d.once()
+        self.assertEqual(self.d.keep_latents, 30)
+        self.assertIn("`Keep latents: lots` must be a whole number of days from 0 to 365", self.server_note())
+
+    def test_the_server_note_picks_which_decoder_note_is_the_fast_one_and_which_the_full_one(self):
+        self.d.once()  # the starter decoder notes are written in this pass, so the server note names them in the next
+        self.d.once()
+        note = self.server_note()
+        self.assertIn("Fast decoder\n- [x] fast-decoder\n- [ ] full-decoder\n", note, "the starters, to begin with")
+        self.assertIn("Full decoder\n- [ ] fast-decoder\n- [x] full-decoder\n", note)
+        self.edit_server_note("Fast decoder\n- [x] fast-decoder\n- [ ] full-decoder",
+                              "Fast decoder\n- [ ] fast-decoder\n- [x] full-decoder")
+        self.d.once()
+        self.assertEqual((self.d.fast_decoder, self.d.full_decoder), ("full-decoder", "full-decoder"))
+        self.assertEqual((self.d.media.fast_decoder, self.d.media.full_decoder), ("full-decoder", "full-decoder"),
+                         "and media.py is told")
+        # A choice whose note is gone falls back to the starter's name, not to a name nothing answers to.
+        os.remove(os.path.join(self.tasks, "models", "full-decoder.md"))
+        self.d.once()
+        self.assertEqual(self.d.fast_decoder, "fast-decoder")
+
+    def test_an_image_note_s_decoder_box_is_handed_to_the_drawing_and_none_leaves_it_to_the_server(self):
+        seen = []
+        with mock.patch.object(dispatch.media, "generate", self.stand_in(None, seen, "drawn")):
+            self.note("inbox", "a.md", "Image: a fox\nModel: realistic-vision\n")
+            self.d.once()
+            self.note("inbox", "b.md", "Image: a fox\nModel:\n- [x] [[models/realistic-vision|realistic-vision]]\n\n"
+                                       "Decoder:\n- [ ] [[models/fast-decoder|fast-decoder]]\n"
+                                       "- [x] [[models/full-decoder|full-decoder]]\n")
+            self.clock += 1000
+            self.d.once()
+        self.assertFalse(seen[0].get("decoder"), "no box ticked: the server's fast decoder, when the drawing is made")
+        self.assertEqual(seen[1].get("decoder"), "full-decoder")
+
     def test_an_image_note_that_names_no_model_shows_the_default_and_fails_fast_without_one(self):
         seen = []
         with mock.patch.object(dispatch.media, "generate", self.stand_in(None, seen, "drawn")):
             self.note("inbox", "a.md", "Image: a fox\nNegative: blurry, text\n")
             self.d.once()
         self.assertEqual((seen[0]["model"], seen[0]["negative"]), ("realistic-vision", "blurry, text"))
-        self.assertIn("\nModel: [[models/realistic-vision|realistic-vision]]\n", self.read("output", "a.md"),
-                      "the note shows which model drew it, a link to its note")
+        self.assertIn("\nModel:\n", self.read("output", "a.md"))
+        self.assertIn("\n- [x] [[models/realistic-vision|realistic-vision]]\n", self.read("output", "a.md"),
+                      "the note shows which model drew it, ticked in the list of models, each a link to its note")
+        self.assertIn("\nDecoder:\n- [ ] [[models/fast-decoder|fast-decoder]]\n- [ ] [[models/full-decoder|full-decoder]]\n",
+                      self.read("output", "a.md"), "and the decoders to choose, none ticked: the server's fast one")
         self.assertIn("[[models/realistic-vision|realistic-vision]] (the default image model: the note named none) ·",
                       self.read("output", "a.md"), "and the reply, that it was the default, though the line now names it")
         # With no model marked default, a note that names none comes back at once, asking which.
@@ -1744,8 +1831,8 @@ class DispatchTest(unittest.TestCase):
         self.assertEqual(graph["positive"]["inputs"]["prompt"], "take the hat off")
         self.note("inbox", "e.md", "Edit: take the hat off\n")
         self.d.once()
-        self.assertTrue(self.read("output", "e.md").split("\n\n", 1)[1].startswith("Edit: take the hat off\nNegative:\n"
-                                                                                   "Model: [[models/quick-edit|quick-edit]]\n"), "the default model, a link to its note")
+        self.assertIn("\nModel:\n- [x] [[models/quick-edit|quick-edit]]\n", self.read("output", "e.md"),
+                      "the default model, ticked in the list of them, each a link to its note")
 
     def test_a_media_job_that_fails_says_why_and_keeps_its_files(self):
         self.note("inbox", "pic.md", "Image: a fox\n")
@@ -1994,7 +2081,8 @@ class DispatchTest(unittest.TestCase):
 
     def test_a_media_job_stops_when_its_note_leaves_working(self):
         self.note("inbox", "pic.md", "Image: a fox\n")
-        def slow_generate(settings, options, job, on_progress=None, on_image=None, on_unfinished=None, on_ready=None):
+        def slow_generate(settings, options, job, on_progress=None, on_image=None, on_unfinished=None, on_ready=None,
+                 on_latent=None):
             for _ in range(100):
                 if os.path.exists(os.path.join(job, "stop")):
                     raise dispatch.media.Stopped("stopped")
@@ -3224,7 +3312,7 @@ class DispatchTest(unittest.TestCase):
         note = self.read("output", "president.md")
         self.assertTrue(os.path.exists(os.path.join(self.tasks, "output", "agent", "president.md")))
         self.assertTrue(note.startswith("Agent: who was the 19th president?\nUNUSED Branch: x\nUNUSED Canon only: yes\n"
-                                        "Project:\nModel:\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\n"
+                                        "Project:\nModel:\n- [ ] [[models/official|official]]\n- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\n"
                                         "Retain Logs (days):\nRepeat: no\nOn repeat:\n"), note)
         self.assertIn("## Answer, ", note)
         self.assertIn("Answer from official.", note)
@@ -3700,7 +3788,8 @@ class DispatchTest(unittest.TestCase):
         self.clock += 1800
         self.d.watch_every = 0.05
         seen = {}
-        def slow(settings, options, job, on_progress=None, on_image=None, on_unfinished=None, on_ready=None):
+        def slow(settings, options, job, on_progress=None, on_image=None, on_unfinished=None, on_ready=None,
+                 on_latent=None):
             seen["status"] = self.read("", "STATUS.md")
             self.note("inbox", "task.md", "Project: game\n")   # the owner's note arrives meanwhile
             for _ in range(200):
@@ -3797,7 +3886,8 @@ class DispatchTest(unittest.TestCase):
         self.narrator("A quiet room.\nPICTURE: an empty room")
         self.start("Model: writer\nPictures: 1\nImage model: photo-xl")
         self.play(lambda t: t.replace("%%picture: an empty room%%", "%%picture: a crowded room%%")
-                  .replace("Image model: photo-xl", "Image model: anime-xl"))
+                  .replace("- [x] [[models/photo-xl|photo-xl]]", "- [ ] [[models/photo-xl|photo-xl]]")
+                  .replace("- [ ] [[models/anime-xl|anime-xl]]", "- [x] [[models/anime-xl|anime-xl]]"))
         self.clock += 1800
         seen, status = [], []
         made = self.stand_in(None, seen, "drawn")
@@ -3829,7 +3919,8 @@ class DispatchTest(unittest.TestCase):
         self.assertEqual(self.d._footprints()[self.d._footprint_key(job)], 8 * self.GB)
         # Beside the model next time, since it fits; and it takes more than was free.
         self.another_turn()
-        def greedy(settings, options, job_, on_progress=None, on_image=None, on_unfinished=None, on_ready=None):
+        def greedy(settings, options, job_, on_progress=None, on_image=None, on_unfinished=None, on_ready=None,
+                 on_latent=None):
             free["now"] = self.GB // 2
             for _ in range(200):
                 if os.path.exists(os.path.join(job_, "stop")):
@@ -4876,7 +4967,8 @@ class DispatchTest(unittest.TestCase):
         self.note("scheduled", "sky.md", "Image: the sky today\nModel: anime-xl\nFinish: yes\nRepeat: daily\n\n---\n\n"
                                      "## Images, earlier\n\n![[sky yesterday.png]]\n\n## Your reply\n")
         seen = {}
-        def fake(settings, options, job, on_progress=None, on_image=None, on_unfinished=None, on_ready=None):
+        def fake(settings, options, job, on_progress=None, on_image=None, on_unfinished=None, on_ready=None,
+                 on_latent=None):
             seen["generated"] = True
             made = self.made(job, "sky.png")
             on_image(made, 7, 1)
@@ -5334,7 +5426,8 @@ class DispatchTest(unittest.TestCase):
         self.d.once()
         (call,) = self.calls_made()
         note = self.read("output", "a.md")
-        self.assertTrue(note.startswith("Project: story\nModel: official\nWrite: five\nUNUSED Branch: tidy\n"
+        self.assertTrue(note.startswith("Project: story\nModel:\n- [x] [[models/official|official]]\n"
+                                        "- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nWrite: five\nUNUSED Branch: tidy\n"
                                         "UNUSED Voice: bf_emma\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\n"
                                         "- [x] Canon only\n\nRetain Logs (days):\nRepeat: no\nOn repeat:\n\nDarker.\n"), note)
         self.assertEqual(call[2], "official")
@@ -5415,7 +5508,8 @@ class DispatchTest(unittest.TestCase):
                   .replace("- [ ] 832x1216", "- [x] 832x1216").replace("Image: ", "Image: a fox in snow", 1))
         self.note("inbox", "fox.md", ticked)
         seen = {}
-        def fake(settings, options, job, on_progress=None, on_image=None, on_unfinished=None, on_ready=None):
+        def fake(settings, options, job, on_progress=None, on_image=None, on_unfinished=None, on_ready=None,
+                 on_latent=None):
             seen.update(options)
             made = self.made(job, "fox.png")
             if on_image:
@@ -5552,6 +5646,146 @@ class DispatchTest(unittest.TestCase):
     def test_missing_settings_say_where_they_should_be(self):
         with self.assertRaisesRegex(dispatch.ConfigError, "examples/visor.conf"):
             dispatch.Dispatcher(os.path.join(self.tmp.name, "absent.conf"), self.state)
+
+    # Downloads and updates: visor's own jobs beside the notes, in STATUS.md
+
+    def test_the_nightly_godot_update_is_known_as_visor_s_own(self):
+        own = ("godot-update", "Update the flatpak Godot to the latest release")
+        self.assertEqual(visor_server.visor_job(
+            "/usr/bin/flatpak update --user -y --noninteractive org.godotengine.Godot"), own)
+        self.assertEqual(visor_server.visor_job("flatpak update --user -y --noninteractive org.godotengine.Godot"),
+                         own, "as install.sh says to start it where there is no systemd")
+        self.assertIsNone(visor_server.visor_job("flatpak update --user -y"))
+        self.assertIsNone(visor_server.visor_job("sleep 60"))
+        self.assertEqual(visor_server.lock_said("sleep 60"), "a job started by hand, `sleep 60`")
+
+    def _own_unit(self):
+        """A standing job of visor's for the test, `sleeper`: `sleep 60` under the run lock."""
+        units = os.path.join(self.tmp.name, "units")
+        os.makedirs(units)
+        with open(os.path.join(units, "sleeper.service"), "w") as f:
+            f.write("[Unit]\nDescription=Sleep a while, for the test\n\n[Service]\nType=oneshot\n"
+                    "ExecStart=/usr/bin/flock %h/.local/state/visor/run.lock /bin/sleep 60\n")
+        return mock.patch.object(visor_server, "UNITS", units)
+
+    def _lock_users_settle(self, holder=True, waiters=0):
+        for _ in range(100):
+            if bool(self.d.lock_holder()) == holder and len(self.d.lock_waiters()) == waiters:
+                return
+            time.sleep(0.05)
+        self.fail(f"the run lock never had {waiters} waiting: {self.d.lock_holder()}, {self.d.lock_waiters()}")
+
+    def test_visor_s_own_job_holding_the_run_lock_is_named_as_visor_s_not_one_started_by_hand(self):
+        lock = os.path.join(self.state, "run.lock")
+        with self._own_unit():
+            job = subprocess.Popen(["flock", lock, "sleep", "60"], start_new_session=True)
+            try:
+                self._lock_users_settle()
+                self.note("inbox", "task.md", "Project: game\nModel: official\n")
+                self.assertEqual(self.d.once(), "visor's own `sleeper` holds the run lock; waiting for it: sleep 60")
+                self.assertEqual(self.calls_made(), [])
+                status = self.read("", "STATUS.md")
+                self.assertNotIn("started by hand", status)
+                self.assertIn("Visor's own `sleeper`: sleep a while, for the test (`sleep 60`). Visor waits for it "
+                              "to finish", status)
+                self.assertIn("**Now**\n\n- Visor's own `sleeper` (sleep a while, for the test): running now. "
+                              "Notes wait for it to finish.", status)
+            finally:
+                os.killpg(job.pid, signal.SIGTERM)
+                job.wait()
+
+    def test_a_job_waiting_for_the_run_lock_is_said_while_visor_runs(self):
+        lock = os.path.join(self.state, "run.lock")
+        held = open(lock, "w")
+        fcntl.flock(held, fcntl.LOCK_EX)  # as the dispatcher holds it through a run
+        self.d.holding_lock = True
+        with self._own_unit():
+            waiter = subprocess.Popen(["flock", lock, "sleep", "60"], start_new_session=True)
+            hand = subprocess.Popen(["flock", lock, "sleep", "61"], start_new_session=True)
+            try:
+                for _ in range(100):
+                    if len(self.d.lock_waiters()) == 2:
+                        break
+                    time.sleep(0.05)
+                self.assertEqual(sorted(self.d.lock_waiters()), ["sleep 60", "sleep 61"])
+                said = "\n".join(self.d.upkeep_status())
+                self.assertIn("- Visor's own `sleeper` (sleep a while, for the test): waits for what runs now to "
+                              "finish, and runs before the next note.", said)
+                self.assertIn("- A job started by hand, `sleep 61`: waits for what runs now to finish", said)
+            finally:
+                for job in (waiter, hand):
+                    os.killpg(job.pid, signal.SIGTERM)
+                    job.wait()
+                held.close()
+
+    def test_models_being_fetched_waiting_or_failed_are_listed_as_their_notes_say(self):
+        notes = {}
+        for name, line in (("fetching", "downloading `big.safetensors`, since 2026-11-27 10:00"),
+                           ("queued", "waiting to be fetched, when visor is next idle"),
+                           ("broken", "not downloaded: `x.safetensors`: the download failed: 404"),
+                           ("here", "yes")):
+            notes[name] = ({"kind": "image", "fetch": "yes"}, [],
+                           self.note("models", f"{name}.md", f"Kind: image\n\nOn this server: {line}\n"))
+        part = os.path.join(self.tmp.name, "big.part")
+        with open(part, "wb") as f:
+            f.write(b"\0" * 3_000_000)
+        self.d.model_notes = notes
+        self.d.fetching = {"name": "fetching", "file": "big.safetensors", "part": part, "started": "2026-11-27 10:00"}
+        self.d.fetch_said = {("broken", "x.safetensors"): (("u", "s"), "the download failed: 404")}
+        with mock.patch.object(self.d, "_standing_jobs", return_value=[]):
+            said = "\n".join(self.d.upkeep_status())
+        self.assertIn("**Now**\n\n- Model [[fetching]]: downloading `big.safetensors`, since 2026-11-27 10:00, "
+                      f"{tools.size_said(3_000_000)} so far.", said)
+        self.assertIn("**Waiting**\n\n- Model [[queued]]: waiting to be fetched, when visor is next idle.", said)
+        self.assertIn("**Did not work**\n\n- Model [[broken]]: not downloaded: `x.safetensors`: the download "
+                      "failed: 404.", said)
+        self.assertNotIn("[[here]]", said)
+
+    def test_visor_s_own_code_waiting_and_taken_is_said(self):
+        self.d.version = {"behind": [("2026-11-27", "a", "abc"), ("2026-11-27", "b", "def")],
+                          "last": f"{datetime.datetime.now():%Y-%m-%d %H:%M}, took 2 new commits and restarted."}
+        self.d.self_update = True
+        with mock.patch.object(self.d, "_standing_jobs", return_value=[]):
+            said = "\n".join(self.d.upkeep_status())
+        self.assertIn("- Visor's own code: 2 new commits, taken at its next look for updates, between one job and "
+                      "the next.", said)
+        self.assertIn(": Visor's own code: took 2 new commits and restarted.", said)
+        self.d.self_update = False
+        with mock.patch.object(self.d, "_standing_jobs", return_value=[]):
+            self.assertIn("kept until you tick `Update now` in [[VISOR]] (auto-update is off).",
+                          "\n".join(self.d.upkeep_status()))
+
+    def test_the_standing_jobs_say_when_they_last_ran_and_run_next(self):
+        shown = {"godot-update.timer": "LoadState=loaded\nLastTriggerUSec=Thu 2026-11-27 04:41:12 CET\n"
+                                       "NextElapseUSecRealtime=Fri 2026-11-28 04:37:41 CET\n",
+                 "godot-update.service": "Description=Update the flatpak Godot to the latest release\n"
+                                         "Result=success\nExecMainStatus=0\nActiveState=inactive\n"}
+        def systemctl(command, **_):
+            return subprocess.CompletedProcess(command, 0, shown.get(command[3], "LoadState=not-found\n"), "")
+        with mock.patch.object(dispatch_status.subprocess, "run", systemctl):
+            said = "\n".join(self.d.upkeep_status())
+        self.assertIn("**Set up to run by itself**\n\n- `godot-update` (update the flatpak Godot to the latest "
+                      "release): last ran 2026-11-27 04:41, and it ended well; next 2026-11-28 04:37.", said)
+        shown["godot-update.service"] = shown["godot-update.service"].replace("Result=success\nExecMainStatus=0",
+                                                                              "Result=exit-code\nExecMainStatus=1")
+        self.clock += dispatch_status.STANDING_EVERY  # asked of systemd again only after a while
+        with mock.patch.object(dispatch_status.subprocess, "run", systemctl):
+            self.assertIn("and it FAILED (exit-code, exit 1); next", "\n".join(self.d.upkeep_status()))
+        # VISOR.md's health says them the same way.
+        with mock.patch.object(self.d, "_standing_jobs", return_value=[
+                ("godot-update", "Update the flatpak Godot", "2026-11-27 04:41", "it ended well", None)]):
+            self.assertIn("- `godot-update` (update the flatpak Godot): last ran 2026-11-27 04:41, and it ended well.",
+                          self.d._health())
+
+    def test_nothing_fetched_or_updated_says_so(self):
+        with mock.patch.object(self.d, "_standing_jobs", return_value=[]):
+            self.d.model_notes, self.d.tool_notes = {}, {}
+            self.assertIn("Nothing is being fetched, installed or updated, and nothing waits to be.",
+                          self.d.upkeep_status())
+
+
+import tools  # noqa: E402
+import dispatcher.status as dispatch_status  # noqa: E402
 
 
 if __name__ == "__main__":

@@ -71,17 +71,26 @@ def install_problems(done):
 def _lock_owner(path):
     """The command of the process holding a lock on this file, from the kernel's list of
     locks. None if it cannot be told."""
+    return next((command for command, waiting in _lock_users(path) if not waiting), None)
+
+
+def _lock_users(path):
+    """Each process holding a lock on this file or waiting for it, from the kernel's list of locks:
+    [(its command, whether it waits)], holders first. Empty if it cannot be told."""
     try:
         inode = str(os.stat(path).st_ino)
         with open("/proc/locks", encoding="utf-8") as f:
             held = [line.split() for line in f]
     except OSError:
-        return None
+        return []
     real = os.path.realpath(path)
+    found = []
     # A line reads: number, FLOCK, ADVISORY, WRITE, pid, device:inode, start, end. One with
-    # "->" is a process waiting for the lock, not holding it.
+    # "->" after its number is a process waiting for the lock, not holding it.
     for fields in held:
-        if len(fields) < 6 or "->" in fields or fields[5].rsplit(":", 1)[-1] != inode:
+        waiting = "->" in fields
+        fields = [field for field in fields if field != "->"]
+        if len(fields) < 6 or fields[5].rsplit(":", 1)[-1] != inode:
             continue
         pid = fields[4]
         try:
@@ -97,9 +106,51 @@ def _lock_owner(path):
         paths = [os.path.realpath(a) for a in argv]
         if argv and os.path.basename(argv[0]) == "flock" and real in paths[1:]:
             argv = argv[paths.index(real, 1) + 1:]
-        if argv:
-            return " ".join(argv)[:160]
+        if argv and (" ".join(argv)[:160], waiting) not in found:
+            found.append((" ".join(argv)[:160], waiting))
+    return sorted(found, key=lambda user: user[1])
+
+
+# Visor's systemd units, which install.sh installs: among them its standing jobs (visor_job).
+UNITS = os.path.join(HERE, "systemd")
+
+
+def visor_job(command, units=None):
+    """Which of visor's own standing jobs a command is: one of its systemd services (`systemd/` here, which
+    install.sh installs) whose `ExecStart` takes the run lock, `flock .../run.lock COMMAND`, so that runs and
+    it never overlap. (the service's name, its Description), or None for anything else, such as a job
+    started by hand. Programs are compared by name, so `flatpak` is `/usr/bin/flatpak`."""
+    def words(line):
+        parts = line.split()
+        return [os.path.basename(parts[0])] + parts[1:] if parts else []
+    units = units or UNITS
+    try:
+        names = sorted(n for n in os.listdir(units) if n.endswith(".service"))
+    except OSError:
+        return None
+    for name in names:
+        try:
+            with open(os.path.join(units, name), encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            continue
+        described = re.search(r"^Description=(.+)$", text, re.M)
+        for line in re.findall(r"^ExecStart=(.+)$", text, re.M):
+            parts = line.split()
+            locked = [n for n, part in enumerate(parts) if part.endswith("/run.lock")]
+            if parts and os.path.basename(parts[0]) == "flock" and locked:
+                if words(" ".join(parts[locked[0] + 1:])) == words(command):
+                    return name[:-len(".service")], described.group(1).strip() if described else name
     return None
+
+
+def lock_said(command):
+    """How STATUS.md and visor's log name a job that holds or waits for the run lock: visor's own standing job
+    by its name and what it does (visor_job), else a job started by hand, by its command."""
+    job = visor_job(command)
+    if job:
+        return f"visor's own `{job[0]}` ({job[1][:1].lower() + job[1][1:]})"
+    return f"a job started by hand, `{command}`"
 
 
 def _windows_drive(release="/proc/sys/kernel/osrelease", drive="/mnt/c"):
@@ -159,6 +210,11 @@ class Server:
                 return _lock_owner(path) or "a job visor cannot name"
             fcntl.flock(lock, fcntl.LOCK_UN)
         return None
+
+    def lock_waiters(self):
+        """The jobs waiting for the run lock, which take it when what holds it now ends: their commands. Visor
+        itself never waits on the lock, so each is one of its standing jobs (visor_job) or one started by hand."""
+        return [command for command, waiting in _lock_users(os.path.join(self.state_dir, "run.lock")) if waiting]
 
     def recover(self):
         """A run the dispatcher was in when it last stopped: tell the owner, hand the note back."""
@@ -341,7 +397,9 @@ class Server:
         said = {"auto": self.self_update, "paused": self.paused, "default_model": self.default_model,
                 "review": self.review, "reviewer": self.reviewer, "prompt_writer": self.prompt_writer or "none",
                 "direct": self.allow_direct,
-                "safe_search": self.safe_search, "retain_logs": self.retain_logs}
+                "safe_search": self.safe_search, "retain_logs": self.retain_logs,
+                "keep_latents": self.keep_latents, "fast_decoder": self.fast_decoder or "none",
+                "full_decoder": self.full_decoder or "none"}
         said.update({setting: self.wait(setting) for setting in server_note.DEFAULTS})
         return said
 
@@ -360,12 +418,16 @@ class Server:
         self.review = said.get("review", self.review)
         self.chosen_reviewer = said.get("reviewer", self.chosen_reviewer)
         self.chosen_prompt_writer = said.get("prompt_writer", self.chosen_prompt_writer)
+        self.chosen_fast_decoder = said.get("fast_decoder", self.chosen_fast_decoder)
+        self.chosen_full_decoder = said.get("full_decoder", self.chosen_full_decoder)
         self.allow_direct = said.get("direct", self.allow_direct)
         self.safe_search = said.get("safe_search", self.safe_search)
         if "live_log_every" in said:
             self.live_log_every = str(said["live_log_every"])
         if "retain_logs" in said:
             self.retain_logs = int(said["retain_logs"])
+        if "keep_latents" in said:
+            self.keep_latents = int(said["keep_latents"])
         self.timing.update({setting: said[setting] for setting in server_note.DEFAULTS
                             if setting in said and setting != "live_log_every"})
         if said.get("last_update"):
@@ -406,7 +468,7 @@ class Server:
             text = None
         if text is not None and text != self._server_written:
             was = self._server_said()
-            found, asked, self._server_problems = server_note.read(text, was, models)
+            found, asked, self._server_problems = server_note.read(text, was, models, sorted(self.media.decoders))
             changed = {key: value for key, value in found.items() if value != was[key]}
             for key, value in changed.items():
                 self.log(f"{server_note.NAME}: {key.replace('_', ' ')} {was[key]} -> {value}")
@@ -446,7 +508,8 @@ class Server:
                                    {"installed": installed, "up": installed and self.vpn_up(), "proxy": self.vpn_proxy},
                                    getattr(self, "logs_said", ()),
                                    loose=self.loose_view(), tools=self.tools_section(),
-                                   house=bool(board.house_secret(self.chan_house)))
+                                   house=bool(board.house_secret(self.chan_house)),
+                                   decoders=sorted(self.media.decoders))
         if fresh != text:
             write_file(path, fresh)
         self._server_written = fresh
@@ -518,6 +581,8 @@ class Server:
         missing = [line.split(" ", 1)[1].strip() for line in self.check()[0]
                    if line.startswith("MISSING") and "Ollama answering" not in line]
         lines += [f"- **Missing:** {what}" for what in missing] or ["- Everything visor needs is here."]
+        # Visor's standing jobs, its systemd timers (the nightly Godot update), as STATUS.md says them too.
+        lines += self.standing_said()
         return lines
 
     def prune_runs(self):

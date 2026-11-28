@@ -16,6 +16,7 @@ import game
 import media
 import models
 import projects
+import latents
 import retention
 import server_note
 
@@ -70,6 +71,10 @@ class Config:
         self.review = visor.getboolean("review", fallback=False)
         self.chosen_reviewer = visor.get("reviewer", "").strip().lower()
         self.chosen_prompt_writer = visor.get("prompt_writer", "none").strip().lower()
+        # The decoders (models.py, kind decoder): the one a drawing gets when its note names none, and the one a
+        # finished picture is improved with. VISOR.md changes them.
+        self.chosen_fast_decoder = visor.get("fast_decoder", "fast-decoder").strip().lower()
+        self.chosen_full_decoder = visor.get("full_decoder", "full-decoder").strip().lower()
         self.runner = visor.get("runner", os.path.join(HERE, "visor-run.sh"))
         self.results = visor.get("results", "/srv/code/results")
         self.work = visor.get("work", "/srv/code/work")
@@ -82,6 +87,9 @@ class Config:
         # otherwise (retention.py). VISOR.md shows it, and changes it there.
         said = retention.days(visor.get("retain_logs", ""))
         self.retain_logs = retention.DEFAULT if said is None else said
+        # How many days the latents of pictures are kept (latents.py); 0 keeps none. VISOR.md changes it.
+        said = latents.days(visor.get("keep_latents", ""))
+        self.keep_latents = latents.DEFAULT if said is None else said
         # The VPN tunnel's proxy on this machine: where a run given the web is led, and nowhere else.
         self.vpn_proxy = visor.get("vpn_proxy", "127.0.0.1:25344")
         # The forum for agents, 2^32.channel (board.FORUM, not a setting), and the words kept out of posts.

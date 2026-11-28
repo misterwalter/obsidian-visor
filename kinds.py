@@ -15,6 +15,10 @@ When visor takes a note it tidies the top of it in place (tidy):
   own note, the model's own size) the line is added empty, which means just that.
   Every line that means something for the kind is added, every time, so that the
   owner, who sees only the notes, always sees every setting there is;
+- a line that chooses a model (`Model:`, `Edit model:`, `Decoder:`) is a group of boxes, one for each model of its
+  kind that visor has, each a link to the model's note, the one the note names ticked. A line that names a
+  model visor does not know is left as written, so that it can be told. With none ticked, the line stands at
+  what it stands at when left out: the default of its kind;
 - a list (a Character set's `Variations:`) is a line with a box under it for each item, every
   ticked one counting. It is added with its own items, all ticked, below the other lines, and
   added again in place of one that lists nothing at all.
@@ -35,7 +39,7 @@ MEDIA_ROUNDS = ("transcribe", "speak", "image", "skeleton", "edit", "character s
                 "motion", "video")
 
 
-class Line(collections.namedtuple("Line", "name default when given box")):
+class Line(collections.namedtuple("Line", "name default when given box models", defaults=(None,))):
     """One line a kind reads, and all there is to know of it:
     - name, as written in a note;
     - default, what it is added as when the note leaves it out ("" for an empty line); for a list,
@@ -43,15 +47,17 @@ class Line(collections.namedtuple("Line", "name default when given box")):
     - when, given what visor knows of the note, whether it counts for it (None: always);
     - given: written by the owner or by visor, never added: the line that makes a note what it
       is (`Chat:`, `Project:` on a Plan), or visor's own record (`Last run:`);
-    - box: shown as one box, ticked or not, once it says which (`- [x] Web`, `- [ ] Full quality`)."""
+    - box: shown as one box, ticked or not, once it says which (`- [x] Web`, `- [ ] Full quality`);
+    - models: the kind of model it chooses (models.KINDS: language, image, edit, video, decoder), shown as a
+      group of boxes, a link to each of that kind's notes (tidy)."""
 
     @property
     def key(self):
         return self.name.lower()
 
 
-def line(name, default="", when=None, given=False, box=False):
-    return Line(name, default, when, given, box)
+def line(name, default="", when=None, given=False, box=False, models=None):
+    return Line(name, default, when, given, box, models)
 
 
 def is_list(l):
@@ -96,7 +102,8 @@ def folder(ctx):
 def agent(round_, *more):
     """A round run by an agent: the round's own line, then what it reads. Only an errand (`Agent:`) may leave
     out `Project:`, so for it alone the line is added, empty."""
-    return [line(round_.capitalize(), given=True), line("Project", given=round_ != "agent"), line("Model"),
+    return [line(round_.capitalize(), given=True), line("Project", given=round_ != "agent"),
+            line("Model", models="language"),
             line("Thinking"), WEB, line("LAN"), line("Loopback"), line("Chan"), line("Chan as"),
             line("Browse"), line("Tools")] + list(more)
 
@@ -113,30 +120,35 @@ LINES = {
     "write": agent("write", line("Canon only", "yes", box=True)),
     "agent": agent("agent", BRANCH, CANON_ONLY),
     "chat": [line("Chat", given=True), line("Project"), line("Minds", "one narrator", box=True), line("Turns", "6"),
-             line("Scene"), line("Model"), line("Thinking"), line("Image"), line("Quality", box=True), line("Speak"),
+             line("Scene"), line("Model", models="language"), line("Thinking"), line("Image"), line("Quality", box=True), line("Speak"),
              WEB, line("LAN"), line("Loopback"), line("Chan")],
-    "game": [line("Game", given=True), line("Project"), CANON_ONLY, line("Characters"), line("Model"),
-             line("Length", "50"), line("Suggestions", "3"), line("Pictures", "0"), line("Image model"),
+    "game": [line("Game", given=True), line("Project"), CANON_ONLY, line("Characters"),
+             line("Model", models="language"),
+             line("Length", "50"), line("Suggestions", "3"), line("Pictures", "0"), line("Image model", models="image"),
              line("Voice", "no"), line("On repeat")],
     "opera": [line("Opera", given=True), line("Characters"), line("You"), line("Start", "1901"), line("Ends"),
               line("Communication", "Set")],
-    "new project": [line("New project", given=True), line("GitHub", "no", box=True), line("Model"), line("Tests")],
-    "new character": [line("New character", given=True), line("Model"), line("Thinking"), line("Image"),
+    "new project": [line("New project", given=True), line("GitHub", "no", box=True),
+                    line("Model", models="language"), line("Tests")],
+    "new character": [line("New character", given=True), line("Model", models="language"), line("Thinking"), line("Image"),
                       QUALITY, line("Speak"), WEB, line("LAN"), line("Loopback"), line("Chan"), line("LoRA")],
-    "image": [line("Image", given=True), line("Model"), QUALITY, line("Size"), line("Count", "1"),
+    "image": [line("Image", given=True), line("Model", models="image"), line("Decoder", models="decoder"), QUALITY,
+              line("Size"), line("Count", "1"),
               line("Seed"), line("Steps"), line("Negative"), line("Pose"), line("Pose from"),
               line("Pose parts", "body"), line("Pose strength", "0.8"), line("Fix", box=True), line("Finish", "no", box=True),
               line("Characters")],
-    "edit": [line("Edit", given=True), line("Negative"), line("Model"), line("Count", "1"), line("Seed"),
+    "edit": [line("Edit", given=True), line("Negative"), line("Model", models="edit"), line("Count", "1"), line("Seed"),
              QUALITY, line("Size", "full"), line("Redraw", "100%"), line("Characters")],
-    "character set": [line("Character set", given=True), line("Negative"), line("Model"), line("Count", "8"),
+    "character set": [line("Character set", given=True), line("Negative"), line("Model", models="edit"), line("Count", "8"),
                       line("Source count", "1"), line("Size", "full"), line("Seed"), QUALITY,
                       line("Variations", VARIATIONS)],
-    "train": [line("Train", given=True), line("Model"), line("Steps", "600"), line("Rank", "16"), line("Size")],
-    "scene image": [line("Scene image", given=True), line("Negative"), line("Model"), line("Edit model"),
+    "train": [line("Train", given=True), line("Model", models="image"), line("Steps", "600"), line("Rank", "16"),
+              line("Size")],
+    "scene image": [line("Scene image", given=True), line("Negative"), line("Model", models="image"),
+                    line("Edit model", models="edit"),
                     line("Rounds", "3"), line("Count", "4"), line("Seed"), QUALITY,
                     line("Characters")],
-    "video": [line("Video", given=True), line("From"), line("Model"), line("Seconds", "2"), line("Size"),
+    "video": [line("Video", given=True), line("From"), line("Model", models="video"), line("Seconds", "2"), line("Size"),
               line("Count", "1"), line("Seed"), line("Steps"), line("Negative")],
     "motion": [line("Motion", given=True), line("Frames per second", "8"), line("Pose parts", "body")],
     "skeleton": [line("Skeleton", given=True), line("Pose parts", "body")],
@@ -297,6 +309,21 @@ def boxed_lists(text):
     return "\n".join(rows)
 
 
+def model_group(l, options, written="", default=""):
+    """The rows of a line that chooses a model, as a group of boxes, one for each model of its kind, each a link to the
+    model's note, the one the line names ticked (or, when it names none, the default). options: {name: link}. None
+    when visor knows no model of that kind, or the line names one it does not know (left as written, so that it can
+    be told so)."""
+    if not options:
+        return None
+    names = {name.lower(): name for name in options}
+    named = settings.named(written or "").strip().lower()
+    if named and named not in names:
+        return None
+    chosen = named or settings.named(default or "").strip().lower()
+    return [f"{l.name}:"] + [f"- [{'x' if name.lower() == chosen else ' '}] {options[name]}" for name in sorted(options)]
+
+
 def tidy(text, kind, ctx=None):
     """The note with its top tidied for its kind: see the module's description. Only the
     lines at the top of the note are touched, and nothing below them, but for a `Repeat:` or
@@ -313,6 +340,11 @@ def tidy(text, kind, ctx=None):
     entries, _ = settings.scan(text, WORDS, top_only=True, unused=True)
     rows = text.split("\n")
     drop, mark, seen = set(), set(), set()
+    # The models visor has, each kind as {name: link to its note} (the caller knows), and the model a line left out
+    # stands at: a line that chooses one is written as a group of boxes, the default's ticked.
+    choices = (ctx or {}).get("models") or {}
+    defaults = {key: value for key, value in (ctx or {}).items() if key in wanted and value}
+    becomes = {}
     for entry in entries:
         if entry["unused"]:
             continue
@@ -324,6 +356,10 @@ def tidy(text, kind, ctx=None):
                 # A list that lists nothing: written again with its own items.
                 drop.update(range(entry["first"], entry["last"] + 1))
                 continue
+            if wanted[key].models and not entry["boxes"] and not entry.get("toggle"):
+                grouped = model_group(wanted[key], choices.get(wanted[key].models), entry["value"], defaults.get(key, ""))
+                if grouped:
+                    becomes[entry["first"]] = grouped
             seen.add(key)
             continue
         if says_something(entry):
@@ -334,12 +370,13 @@ def tidy(text, kind, ctx=None):
     last = max((e["last"] for e in kept), default=-1)
     # A line left out goes under the last line, but above a list the owner wrote there, which would hide it.
     short = max((e["last"] for e in kept if e["key"] not in LISTS), default=last)
-    # The model a line left out stands at, when the caller knows it (an image job's default): written
-    # in, so that the note shows which model draws it.
-    defaults = {key: value for key, value in (ctx or {}).items() if key in wanted and value}
     missing = {at: [] for at in (short, last)}
     for l in wanted.values():
         if not l.given and l.key not in seen:
+            grouped = model_group(l, choices.get(l.models), "", defaults.get(l.key, "")) if l.models else None
+            if grouped:
+                missing[short].append("\n".join(grouped))
+                continue
             missing[last if is_list(l) else short].append(
                 "\n".join([f"{l.name}:"] + [f"- [x] {item}" for item in l.default]) if is_list(l) else
                 f"{l.name}: {defaults.get(l.key, l.default)}".rstrip())
@@ -353,10 +390,18 @@ def tidy(text, kind, ctx=None):
             name = (toggled[i]["key"].capitalize() if toggled[i].get("boxed") else
                     settings.option(settings.BOX.match(row).group(2)))
             out.append(f"{settings.UNUSED}{name}: {toggled[i]['value']}")
+        elif i in becomes:
+            out.extend(becomes[i])
+            if i + 1 < len(rows) and settings.BOX.match(rows[i + 1]):
+                out.append("")  # a box straight under a group would be read as one of its boxes
         else:
             out.append(re.sub(r"^(\s*)", r"\1" + settings.UNUSED, row, count=1) if i in mark else row)
         if i in missing:
-            out += missing.pop(i)
+            added = missing.pop(i)
+            out += added
+            if added and settings.BOX.match(added[-1].split("\n")[-1]) and i + 1 < len(rows) \
+                    and settings.BOX.match(rows[i + 1]):
+                out.append("")
     missing = [row for at in missing.values() for row in at]
     if missing:
         # A note with no settings at all yet: they go at the top.

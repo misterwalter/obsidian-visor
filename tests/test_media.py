@@ -81,9 +81,11 @@ FAKE_COMFY = textwrap.dedent('''\
                 "LoadImageTextDataSetFromFolder", "ResizeImagesByShorterEdge", "CenterCropImages",
                 "MakeTrainingDataset", "TrainLoraNode", "SaveLoRA", "InstructPixToPixConditioning",
                 "EmptyLTXVLatentVideo", "LTXVImgToVideo", "LTXVConditioning", "LTXVScheduler", "ManualSigmas",
-                "SamplerCustom", "ModelSamplingSD3", "WanVaceToVideo"}
+                "SamplerCustom", "ModelSamplingSD3", "WanVaceToVideo",
+                "SaveLatent", "LoadLatent", "LatentCrop", "LatentCompositeMasked", "LatentUpscaleBy"}
     # As ComfyUI does, a workflow that leaves out an input a node requires is refused, defaults or no.
     REQUIRED = {
+        "SaveLatent": ["samples", "filename_prefix"],
         "ImageScaleToTotalPixels": ["image", "upscale_method", "megapixels", "resolution_steps"],
         "TextEncodeQwenImageEditPlus": ["clip", "prompt"],
         "UNETLoader": ["unet_name", "weight_dtype"], "CLIPLoader": ["clip_name", "type"],
@@ -176,6 +178,13 @@ FAKE_COMFY = textwrap.dedent('''\
                 name = f"{prefix}_{len(history) + 1:03d}_{i + 1:05d}_.png"
                 open(os.path.join(out, name), "wb").write(png(16 if frames else 1))
                 images.append({"filename": name, "subfolder": "", "type": "output"})
+            for node in graph.values():
+                if node["class_type"] == "SaveLatent":
+                    # What SaveLatent writes: a file in out/, under the prefix's folder.
+                    prefix = node["inputs"]["filename_prefix"]
+                    os.makedirs(os.path.join(out, os.path.dirname(prefix)), exist_ok=True)
+                    open(os.path.join(out, f"{prefix}_{len(history) + 1:05d}_.latent"), "wb").write(
+                        f"latent of seed {seed}".encode())
             history[pid] = {"status": {"status_str": "success", "completed": True},
                             "outputs": {"save": {"images": images}}}
             return self.reply(200, {"prompt_id": pid})
@@ -389,6 +398,21 @@ class MediaTest(unittest.TestCase):
         self.assertEqual(graph["sampler"]["inputs"]["steps"], 8)
         self.assertEqual(graph["sampler"]["inputs"]["cfg"], 1.0)
         self.assertEqual(graph["latent"]["inputs"]["width"], 1024)
+
+    def test_each_picture_s_latent_is_saved_beside_it_and_handed_on(self):
+        kept = []
+        result = media.generate(self.settings, {"prompt": "a lighthouse at dusk", "count": "2", "model": "photo-xl",
+                                                "seed": "5"}, self.job,
+                                on_latent=lambda path, seed, n, spec: kept.append((os.path.basename(path), seed, n,
+                                                                                    open(path, "rb").read())))
+        graph = json.load(open(os.path.join(self.job, "graph.json")))
+        self.assertEqual(graph["save_latent"]["class_type"], "SaveLatent")
+        self.assertEqual(graph["save_latent"]["inputs"]["samples"], ["sampler", 0], "what the sampler made, before decoding")
+        self.assertEqual([(seed, n, said) for _, seed, n, said in kept],
+                         [(5, 1, b"latent of seed 5"), (6, 2, b"latent of seed 6")])
+        self.assertEqual(len(result["latents"]), 2)
+        self.assertTrue(all(path and path.endswith(".latent") for path in result["latents"]))
+        self.assertNotEqual(result["latents"][0], result["latents"][1], "each picture has its own")
 
     def test_a_picture_cut_off_part_way_is_given_as_far_as_it_got(self):
         # The first picture is drawn whole; the second stalls part way, and the job is stopped once its
@@ -962,6 +986,91 @@ class MediaTest(unittest.TestCase):
         self.assertEqual((graph["sampler"]["inputs"]["steps"], graph["sampler"]["inputs"]["cfg"]), (20, 7.5))
         self.assertEqual(graph["negative"]["inputs"]["text"], "summer")
         self.assertNotIn("picture2", graph, "it goes by no other picture")
+
+    def test_how_long_each_stage_of_a_drawing_took_is_told_from_when_comfyui_began_each_node(self):
+        marks = [(100.0, "checkpoint"), (102.0, "positive"), (102.5, "sampler"), (133.5, "decode"), (138.5, "save"),
+                 (139.0, None)]
+        stages = media.stage_times(marks)
+        self.assertEqual(stages, {"checkpoint": 2.0, "positive": 0.5, "sampler": 31.0, "decode": 5.0, "save": 0.5})
+        self.assertEqual(media.timing_said(stages, 8),
+                         "sampling 31 s (3.9 s a step), decoding 5.0 s, 3 s loading and saving")
+        # An encode (a pass that starts from a picture) is told, and a workflow nothing was heard of says nothing.
+        self.assertIn("encoding 12 s", media.timing_said({"encode": 12.0, "sampler": 30.0, "decode": 4.0}, 12))
+        self.assertEqual((media.stage_times([]), media.timing_said({})), ({}, ""))
+
+    def test_a_drawing_job_says_where_its_time_went_when_comfyui_told_it(self):
+        reply = self.d_timing([{"checkpoint": 20.0, "sampler": 30.0, "decode": 6.0, "save": 0.4},
+                               {"sampler": 32.0, "decode": 6.0, "save": 0.4}], 8)
+        self.assertIn("Each picture took 47 s: sampling 31 s (3.9 s a step), decoding 6.0 s, 10 s loading and saving.",
+                      reply)
+        self.assertEqual(self.d_timing([], 8), "")
+        self.assertIn("The picture took 36 s", self.d_timing([{"sampler": 30.0, "decode": 6.0}], 8))
+
+    def decoders(self):
+        """The decoder notes a server might have: a fast and a full one, as the starters are, and one of its own."""
+        none = {"sd15": "", "sdxl": "", "chroma": "", "about": ""}
+        self.settings.decoders = {"fast-decoder": dict(none, sd15="taesd", sdxl="taesdxl", chroma="taef1"),
+                                  "full-decoder": dict(none), "crisp": dict(none, sdxl="crisp-vae.safetensors")}
+        self.settings.fast_decoder, self.settings.full_decoder = "fast-decoder", "full-decoder"
+
+    def tiny_decoder_files(self, name):
+        for part in ("encoder", "decoder"):
+            self.write(os.path.join(self.settings.comfy_models, "vae_approx", f"{name}_{part}.safetensors"), "weights")
+
+    def test_a_picture_is_decoded_by_the_note_s_decoder_else_the_server_s_fast_one(self):
+        self.assertEqual(media.decoder_choice(self.settings, None, "sdxl"), (None, None), "no decoder notes: its own")
+        self.decoders()
+        self.assertEqual(media.decoder_choice(self.settings, None, "sdxl"), (None, None),
+                         "the server's own choice, its files missing: the model's own, not a failure")
+        self.tiny_decoder_files("taesdxl")
+        self.assertEqual(media.decoder_choice(self.settings, None, "sdxl"), ("taesdxl", "fast-decoder"))
+        self.assertEqual(media.decoder_choice(self.settings, None, "sdxl", role="full"), (None, "full-decoder"),
+                         "the full one, as set up, is the model's own")
+        self.assertEqual(media.decoder_choice(self.settings, "Full-Decoder", "sdxl"), (None, "full-decoder"),
+                         "a note's own choice, in any case")
+        with self.assertRaises(media.MediaError) as caught:
+            media.decoder_choice(self.settings, "crisp", "sdxl")
+        self.assertIn("crisp-vae.safetensors", str(caught.exception), "a decoder a note asked for, without its file")
+        self.write(os.path.join(self.settings.comfy_models, "vae", "crisp-vae.safetensors"), "weights")
+        self.assertEqual(media.decoder_choice(self.settings, "crisp", "sdxl"), ("crisp-vae.safetensors", "crisp"))
+        self.assertEqual(media.decoder_choice(self.settings, "crisp", "sd15"), (None, "crisp"), "empty for a family: its own")
+        with self.assertRaises(media.MediaError) as caught:
+            media.decoder_choice(self.settings, "nonesuch", "sdxl")
+        self.assertIn("full-decoder", str(caught.exception), "what it could have been")
+
+    def test_a_drawing_decodes_with_the_chosen_decoder_and_improving_both_ways_with_the_full_one(self):
+        self.decoders()
+        self.tiny_decoder_files("taesdxl")
+        media.generate(self.settings, {"prompt": "a lighthouse", "model": "photo-xl"}, self.job)
+        graph = json.load(open(os.path.join(self.job, "graph.json")))
+        self.assertEqual(graph["decoder"]["inputs"]["vae_name"], "taesdxl")
+        self.assertEqual(graph["decode"]["inputs"]["vae"], ["decoder", 0])
+        second = os.path.join(self.tmp.name, "second")
+        os.makedirs(second)
+        media.generate(self.settings, {"prompt": "a lighthouse", "model": "photo-xl", "decoder": "full-decoder"}, second)
+        graph = json.load(open(os.path.join(second, "graph.json")))
+        self.assertNotIn("decoder", graph)
+        self.assertEqual(graph["decode"]["inputs"]["vae"], ["checkpoint", 2], "the model's own")
+        # Fix hands and Finish both encode and decode: with the server's full decoder, a VAE file here.
+        self.settings.full_decoder = "crisp"
+        self.write(os.path.join(self.settings.comfy_models, "vae", "crisp-vae.safetensors"), "weights")
+        source = os.path.join(self.tmp.name, "pic.png")
+        chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+        with open(source, "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 64, 48, 8, 2, 0, 0, 0))
+                    + chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00")) + chunk(b"IEND", b""))
+        third = os.path.join(self.tmp.name, "third")
+        os.makedirs(third)
+        media.improve(self.settings, {"prompt": "a fox", "model": "photo-xl"}, [source], third, finish=True)
+        graphs = [json.loads(line) for line in open(os.path.join(third, "graphs.jsonl"))]
+        self.assertEqual(graphs[0]["full_vae"]["inputs"]["vae_name"], "crisp-vae.safetensors")
+        self.assertEqual(graphs[0]["latent"]["inputs"]["vae"], ["full_vae", 0], "encoded with it")
+        self.assertEqual(graphs[0]["decode"]["inputs"]["vae"], ["full_vae", 0], "and decoded with it")
+
+    @staticmethod
+    def d_timing(timings, steps):
+        from dispatcher.media_jobs import MediaJobs
+        return MediaJobs._timed(timings, steps)
 
 
 if __name__ == "__main__":

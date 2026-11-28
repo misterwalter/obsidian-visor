@@ -74,6 +74,9 @@ LINES = {
     "video": [("File", ""), ("Family", "wan"), ("Text encoder", ""), ("Steps", ""), ("CFG", ""), ("Sampler", ""),
               ("Scheduler", ""), ("Sigmas", ""), ("Shift", ""), ("Frames per second", ""), ("Size", ""), ("Prefix", ""),
               ("Prompt guide", ""), ("Negative", ""), ("Default", "no"), ("Download", ""), ("SHA-256", ""), ("Fetch", "no"), ("Delete", "no")],
+    # A decoder: what turns a drawing's latent into the picture, for each family of image model. A line names a tiny
+    # decoder (APPROX) or a VAE file; empty, it is the model's own.
+    "decoder": [("SD15", ""), ("SDXL", ""), ("Chroma", "")],
 }
 KINDS = tuple(LINES)
 # The kinds of model that are files in ComfyUI's models folder, and those that live in Ollama.
@@ -97,6 +100,12 @@ def one_file(family, text_encoder, vae):
     neither (an all-in-one merge). Otherwise it is three files: a diffusion model in diffusion_models/,
     its text encoder and its decoder."""
     return family.lower() in ONE_PICTURE_EDITS or not (text_encoder or vae)
+# The tiny decoders ComfyUI knows by name, when the models folder's vae_approx/ has their encoder and decoder files
+# (TAESD, by madebyollin): the first part of each file's name. The decoder note names one for a family of image model;
+# any other name is a VAE file in vae/.
+APPROX = {"taesd": "SD 1.5", "taesdxl": "SDXL", "taef1": "Flux and Chroma"}
+# What a decoder note has a line for: the image families (FAMILIES), in the order of its lines.
+DECODER_FAMILIES = ("sd15", "sdxl", "chroma")
 # The families of model that make video (media.video), each one checkpoint in the models folder's
 # checkpoints/: an LTX-Video one holds its decoder, and takes a T5 text encoder of its own (`Text
 # encoder:`); a Wan one, as an all-in-one merge, holds its text encoder and decoder too.
@@ -115,7 +124,10 @@ LEAD = {"language": "**A language model, `{name}`.** It writes and answers. A no
         "edit": "**An edit model, `{name}`.** It changes a picture by instruction. An Edit or Character set note "
                 "names it on its `Model:` line.",
         "video": "**A video model, `{name}`.** It makes a short video from what happens and a picture or video to "
-                 "start from. A Video note names it on its `Model:` line."}
+                 "start from. A Video note names it on its `Model:` line.",
+        "decoder": "**A decoder, `{name}`.** It turns what a drawing model made, its latent, into the picture. A tiny "
+                   "one is quick and a little rougher; a full one is slow and finer. An Image note names it on its "
+                   "`Decoder:` line, and `VISOR.md` says which one is the fast one and which the full one."}
 HOW = ("Its name is this note's file name{ollama}. Change a value after its colon: a minute after you stop editing, "
        "visor writes the note back in this form, with any line you left out added. `On this server` is visor's, "
        "what it found here. `## About` is yours: its first sentence is shown beside the model's name wherever "
@@ -149,8 +161,8 @@ _OLLAMA_DELETE = ("`Delete`, a box", "Ticked: visor removes it from Ollama when 
                                      "too stays. The note stays: tick `Fetch` to bring it back.", "Unticked")
 ROWS = {
     "language": [
-        ("`Thinks`, a box", "Ticked: it can think before it answers. A note asks it to with `Thinking:`.", "Unticked"),
-        ("`Max tokens:`", "The longest answer an agent asks it for at once.", "8192"),
+        ("`Thinks`, a box", "Indicates if the model can think before it answers. A note asks it to with `Thinking:`.", "Unticked"),
+        ("`Max tokens:`", "The longest single answer the model will be asked to give.", "8192"),
         ("`Fetch`, a box", "Ticked: visor gets the weights through Ollama (directly, not through the VPN).",
          "Unticked"),
         _OLLAMA_DELETE],
@@ -191,8 +203,8 @@ ROWS = {
                                         "ticks `Full quality`.", "None, 4"),
         (*_STEPS, "20, 2.5, euler, simple"),
         ("`Shift:`", "How its sampling leans towards the big shapes first.", "3"),
-        ("`Prompt guide:`", "How to write an instruction for it, in your words. The Prompt writer chosen in "
-                            "`VISOR.md` rewrites characters' appearances to suit it.", ""),
+        ("`Prompt guide:`", "An explanation of what inputs the model expects, usually a question of prose vs tags. The Prompt writer chosen in "
+                            "`VISOR.md` rewrites characters' appearances to match.", ""),
         *_FILE_ROWS],
     "video": [
         ("`File:`", "The model's file, in the models folder's `checkpoints/`.", ""),
@@ -205,7 +217,11 @@ ROWS = {
         ("`Frames per second:`, `Size:`", "The video's speed and size, as 832x480.", "Its family's own"),
         ("`Prefix:`, `Prompt guide:`, `Negative:`", "As for an image model: words before every prompt, how to write "
                                                     "one, and what to keep out.", ""),
-        *_FILE_ROWS]}
+        *_FILE_ROWS],
+    "decoder": [
+        ("`SD15:`, `SDXL:`, `Chroma:`", f"The decoder for an image model of that family: a tiny one, {', '.join('`' + n + '`' for n in APPROX)} "
+                                         "(files in the models folder's `vae_approx/`), or a VAE file in `vae/`. "
+                                         "Empty: the model's own.", "The model's own")]}
 
 
 def guide_text(name, model):
@@ -216,7 +232,8 @@ def guide_text(name, model):
         f"| {line} | {meaning.format(improves=improves)} | {default} |\n" for line, meaning, default in ROWS[kind])
     how = HOW.format(ollama=", and what it is registered as in Ollama" if kind in OLLAMA_KINDS else "")
     parts = [LEAD[kind].format(name=name) + " " + how, table.rstrip("\n")]
-    parts.append(RECIPE if kind == "language" else SEER_RECIPE if kind == "vision" else FETCH)
+    parts.append(RECIPE if kind == "language" else SEER_RECIPE if kind == "vision" else
+                 FETCH if kind in FILE_KINDS else "")
     article = "an" if kind[0] in "aeiou" else "a"
     return settings.guide(f"How {article} {kind} model's note works", "\n\n".join(p for p in parts if p))
 
@@ -334,6 +351,13 @@ def problems_of(model):
         number("shift", 0, 20, whole=False), yes_no("default"), yes_no("fetch")
     if kind == "vision":
         yes_no("default"), yes_no("fetch")
+    if kind == "decoder":
+        for family in DECODER_FAMILIES:
+            named = model.get(family, "")
+            if named and named.lower() not in APPROX and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._ -]*\.safetensors", named):
+                problems.append(f"`{family.upper() if family != 'chroma' else 'Chroma'}: {named}` is neither a tiny "
+                                f"decoder ({', '.join(APPROX)}) nor a .safetensors file in the models folder's vae/: "
+                                "name one, or leave it empty for the model's own.")
     if kind == "video":
         if not model["file"]:
             problems.append("`File:` is empty: say the model's file, as it is in the models folder's checkpoints/.")
@@ -402,8 +426,9 @@ def render(name, model, found="", problems=(), guide=True):
     names = [n for n, _ in LINES[model["kind"]]]
     lines += [f"{n}: {model.get(n.lower(), '')}".rstrip() for n in names if n.lower() not in SWITCHES]
     lines += [settings.UNUSED + line for line in model.get("unused") or []]
-    lines += [""] + [settings.toggle(n, (model.get(n.lower()) or "").lower() in YES, SWITCHES[n.lower()])
-                     for n in names if n.lower() in SWITCHES]
+    boxes = [settings.toggle(n, (model.get(n.lower()) or "").lower() in YES, SWITCHES[n.lower()])
+             for n in names if n.lower() in SWITCHES]
+    lines += ([""] + boxes if boxes else [])  # a decoder's note has none
     lines += ["", f"On this server: {found}".rstrip(), ""]
     if guide:
         lines += [guide_text(name, model).rstrip("\n"), ""]
@@ -562,6 +587,30 @@ def video_missing(spec, models_dir):
     if spec.get("text_encoder"):
         wanted.append(os.path.join(models_dir, "text_encoders", spec["text_encoder"]))
     return [path for path in wanted if not os.path.exists(path)]
+
+
+def decoders(found):
+    """The usable decoders as media.py takes them: {name: {"sd15", "sdxl", "chroma": what it names for that family
+    (lower case for a tiny decoder; "" for the model's own), "about"}}."""
+    return {name: dict({family: (model.get(family) or "").strip() for family in DECODER_FAMILIES},
+                       about=model.get("about", "")) for name, model in usable(found, "decoder").items()}
+
+
+def decoder_missing(decoder, family, models_dir):
+    """The files a decoder needs for an image model of this family that are not in the models folder: a tiny one
+    needs its encoder and its decoder in vae_approx/ (ComfyUI lists it only when both are there), a VAE its file."""
+    named = (decoder.get(family) or "").strip()
+    if not named:
+        return []
+    if named.lower() in APPROX:
+        folder, found = os.path.join(models_dir, "vae_approx"), []
+        for part in ("encoder", "decoder"):
+            here = [f for f in (os.listdir(folder) if os.path.isdir(folder) else [])
+                    if f.startswith(f"{named.lower()}_{part}.")]
+            found += [] if here else [os.path.join(folder, f"{named.lower()}_{part}.safetensors")]
+        return found
+    path = os.path.join(models_dir, "vae", named)
+    return [] if os.path.exists(path) else [path]
 
 
 def loras(found):

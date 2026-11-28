@@ -45,7 +45,9 @@ Only one run happens at a time. The dispatcher waits while any other run is in
 progress, including one started by hand. Any other job that should have the
 machine to itself takes visor's run lock, `flock ~/.local/state/visor/run.lock
 COMMAND`: visor waits for it too, and `STATUS.md` names the command it is
-waiting for.
+waiting for. Visor's own nightly Godot update (`godot-update`) takes the lock
+the same way, and `STATUS.md` names it as visor's, under **Downloads and
+updates**, with when it last ran and runs next.
 
 ## Shutting down
 

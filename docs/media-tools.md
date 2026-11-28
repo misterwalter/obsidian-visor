@@ -185,6 +185,35 @@ EOF
 - Each file you took must say `OK`; `--ignore-missing` passes over the ones you
   did not.
 
+**Tiny decoders (optional).** Visor's `fast-decoder` note (a `Kind: decoder`
+starter in `models/`) decodes a picture with TAESD, a decoder about a fiftieth
+the size of the model's own, in a fraction of the time and a little rougher
+([Pictures](media.md)). ComfyUI offers one only when both its files are in
+`models/comfy/vae_approx/`, about 5 MB each, from madebyollin's Hugging Face
+repositories:
+
+| For | Files, in `models/comfy/vae_approx/` | From | SHA-256 |
+|---|---|---|---|
+| SD 1.5 models | `taesd_encoder.safetensors` | `huggingface.co/madebyollin/taesd`, the file of that name | `160d90c61c3a5ce50fe2cbe6404b3429f5763772d61b38523cc37e1525b4e19f` |
+| | `taesd_decoder.safetensors` | the same | `f0fb51dd10d41c26612c070fa0b52ea0215a5ff90792134b4971109dd713c019` |
+| SDXL models | `taesdxl_encoder.safetensors` | `huggingface.co/madebyollin/taesdxl`, the file of that name | `9f37c0b28f72ec4ca835dc7dbf05255bdf323cde8cf12a304674f106466c98ef` |
+| | `taesdxl_decoder.safetensors` | the same | `f6013131e7eb412ef20113f1acc2ea7d3e47e53196ca0530fa65d9b61d814b61` |
+
+```bash
+cd /srv/code/tools/models/comfy && mkdir -p vae_approx
+for f in taesd_encoder taesd_decoder; do curl -fL -o vae_approx/$f.safetensors https://huggingface.co/madebyollin/taesd/resolve/main/$f.safetensors; done
+for f in taesdxl_encoder taesdxl_decoder; do curl -fL -o vae_approx/$f.safetensors https://huggingface.co/madebyollin/taesdxl/resolve/main/$f.safetensors; done
+```
+
+- Without a pair, the fast decoder falls back to the model's own for that
+  family, and the decoder's note says what is missing; a note that names the
+  decoder itself (`Decoder:`) is told so instead of drawing.
+- Chroma's (`taef1`): `huggingface.co/madebyollin/taef1` holds only the
+  diffusers-format file, not a pair in ComfyUI's layout, and visor takes no
+  `.pth` (it can run code when loaded). So Chroma stays on its own decoder
+  until a `.safetensors` pair is in `vae_approx/` as `taef1_encoder` and
+  `taef1_decoder`.
+
 ## Poses: rtmlib
 
 `Pose from:` on an `Image:` note, `Skeleton:` and `Motion:` notes. Visor runs

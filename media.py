@@ -82,6 +82,9 @@ class Settings:
         self.edit_models, self.default_edit = {}, None
         # The models that make video, and the one a Video note gets.
         self.video_models, self.default_video = {}, None
+        # The decoders (models.py, kind decoder): {name: what it names for each family}, and which one is the fast
+        # one, drawn with when a note names none, and which the full one, that a finished picture is improved with.
+        self.decoders, self.fast_decoder, self.full_decoder = {}, None, None
 
 
 def settings_from(config_path, state_dir):
@@ -93,6 +96,9 @@ def settings_from(config_path, state_dir):
     settings.image_models, settings.default_image = models.images(found)
     settings.edit_models, settings.default_edit = models.edits(found)
     settings.video_models, settings.default_video = models.videos(found)
+    settings.decoders = models.decoders(found)
+    settings.fast_decoder = "fast-decoder" if "fast-decoder" in settings.decoders else None
+    settings.full_decoder = "full-decoder" if "full-decoder" in settings.decoders else None
     return settings
 
 
@@ -464,6 +470,9 @@ DMD2 = "dmd2_sdxl_4step_lora_fp16.safetensors"
 POSE_CONTROL = {"sdxl": "controlnet-openpose-sdxl-xinsir.safetensors",
                 "sd15": "control_v11p_sd15_openpose_fp16.safetensors"}
 NEGATIVE = "lowres, blurry, deformed, bad anatomy, extra limbs, watermark, text, signature"
+# Where ComfyUI saves a picture's latent, in the job's out/ (SaveLatent): kept by latents.py, so that the picture
+# can be decoded again, or its hands redrawn, without sampling it again.
+LATENT_PREFIX = "latents/visor"
 
 
 def built_in(settings):
@@ -551,6 +560,28 @@ def image_spec(options, image_models, default=None):
     }
 
 
+def decoder_choice(settings, asked, family, role="fast"):
+    """What a drawing of this family is decoded with: (the VAE or tiny decoder's name, or None for the model's own,
+    and the decoder note's name, or None when no decoder is in use). `asked` is the note's `Decoder:`; left out, it is
+    the server's fast decoder (role "fast") or its full one (role "full"). No decoder notes at all: the model's own.
+    A decoder the note names whose files this server lacks is an error; the server's own choice, when its files are
+    missing, falls back to the model's own decoder (its note says what is missing), so that no note stops for want of
+    a file it never asked for."""
+    decoders = settings.decoders or {}
+    name = (asked or (settings.fast_decoder if role == "fast" else settings.full_decoder) or "").strip().lower()
+    if not decoders or not name:
+        return None, None
+    if name not in decoders:
+        raise MediaError(f"`Decoder: {name}` is not a decoder visor knows: use {', '.join(sorted(decoders))}.")
+    missing = models.decoder_missing(decoders[name], family, settings.comfy_models)
+    if missing and not asked:
+        return None, None
+    if missing:
+        raise MediaError(f"the decoder `{name}` needs `{os.path.basename(missing[0])}` for this model, and "
+                         f"`{os.path.dirname(missing[0]).rsplit(os.sep, 1)[-1]}/` on this server does not have it.")
+    return decoders[name].get(family) or None, name
+
+
 def pose_strength(value):
     if value is None or str(value).strip() == "":
         return 0.8
@@ -589,8 +620,10 @@ def comfy_graph(spec):
         "model": model, "positive": positive, "negative": negative, "latent_image": ["latent", 0],
         "seed": spec["seed"], "steps": spec["steps"], "cfg": spec["cfg"], "sampler_name": spec["sampler"],
         "scheduler": spec["scheduler"], "denoise": 1.0}}
-    graph["decode"] = {"class_type": "VAEDecode", "inputs": {"samples": ["sampler", 0], "vae": vae}}
+    graph["decode"] = {"class_type": "VAEDecode", "inputs": {"samples": ["sampler", 0], "vae": _decoder(graph, spec, vae)}}
     graph["save"] = {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "visor"}}
+    graph["save_latent"] = {"class_type": "SaveLatent", "inputs": {"samples": ["sampler", 0],
+                                                                    "filename_prefix": LATENT_PREFIX}}
     return graph
 
 
@@ -646,7 +679,7 @@ def comfy_sizes(paths):
 def _chroma_graph(spec):
     """Chroma's own workflow, as its author publishes it for ComfyUI: the model, the T5 text
     encoder and the Flux decoder are separate files, and sampling is the custom kind."""
-    return {
+    graph = {
         "unet": {"class_type": "UNETLoader", "inputs": {"unet_name": spec["file"],
                                                         "weight_dtype": "default"}},
         "shift": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["unet", 0], "shift": 1.0}},
@@ -668,7 +701,11 @@ def _chroma_graph(spec):
             "latent_image": ["latent", 0]}},
         "decode": {"class_type": "VAEDecode", "inputs": {"samples": ["sampler", 0], "vae": ["vae", 0]}},
         "save": {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "visor"}},
+        "save_latent": {"class_type": "SaveLatent", "inputs": {"samples": ["sampler", 0],
+                                                                "filename_prefix": LATENT_PREFIX}},
     }
+    graph["decode"]["inputs"]["vae"] = _decoder(graph, spec, ["vae", 0])
+    return graph
 
 
 class _UnixHTTP(http.client.HTTPConnection):
@@ -708,6 +745,42 @@ def _ask(sock, job, method, path, body=None):
 CLIENT = "visor"
 
 
+def stage_times(marks):
+    """How long each node of a workflow took, in seconds, by its name, from when ComfyUI said each began
+    (`[(time, node)]`, the last a None: the end). A node it did not run (kept from the last picture) is absent;
+    {} when the marks are too few to say."""
+    stages = {}
+    for (began, node), (ended, _) in zip(marks, marks[1:]):
+        if node:
+            stages[node] = stages.get(node, 0.0) + (ended - began)
+    return stages
+
+
+# What each node of the workflows here is called (comfy_graph, finish_graph, hands_graph), by what it does.
+SAMPLING, DECODING, ENCODING, SAVING = ("sampler",), ("decode",), ("encode",), ("save",)
+
+
+def timing_said(stages, steps=None):
+    """What the stages of a drawing took, for the note: `sampling 31 s (3.9 s a step), decoding 5 s, 2 s besides`.
+    "" when nothing was heard."""
+    if not stages:
+        return ""
+    def total(names):
+        return sum(stages.get(n, 0.0) for n in names)
+    sampling, decoding, encoding = total(SAMPLING), total(DECODING), total(ENCODING)
+    rest = sum(stages.values()) - sampling - decoding - encoding
+    parts = []
+    if sampling:
+        parts.append(f"sampling {sampling:.0f} s" + (f" ({sampling / steps:.1f} s a step)" if steps else ""))
+    if encoding:
+        parts.append(f"encoding {encoding:.0f} s")
+    if decoding:
+        parts.append(f"decoding {decoding:.1f} s")
+    if rest >= 0.5:
+        parts.append(f"{rest:.0f} s loading and saving")
+    return ", ".join(parts)
+
+
 class _Previews(threading.Thread):
     """What ComfyUI tells visor while it draws, over its websocket: how far the picture has got
     (step, of steps) and a preview of it as it stands. With `--preview-method auto` the preview is a
@@ -719,6 +792,7 @@ class _Previews(threading.Thread):
         self.sock_path, self.sock = sock_path, None
         self.step = None      # (step, steps) of the picture being drawn
         self.preview = None   # (image bytes, extension)
+        self.marks = []       # [(time, node)]: when each node of the workflow began; node None when it ended
 
     def run(self):
         try:
@@ -770,6 +844,8 @@ class _Previews(threading.Thread):
             if said.get("type") == "progress":
                 step = said.get("data") or {}
                 self.step = (step.get("value"), step.get("max"))
+            elif said.get("type") == "executing":
+                self.marks.append((time.time(), (said.get("data") or {}).get("node")))
             return
         event = int.from_bytes(data[:4], "big")
         if event == 1:  # a preview: its format (1 JPEG, 2 PNG), then the picture
@@ -797,14 +873,16 @@ def _free_port():
         return s.getsockname()[1]
 
 
-def generate(settings, options, job, on_progress=None, on_image=None, on_unfinished=None, on_ready=None):
+def generate(settings, options, job, on_progress=None, on_image=None, on_unfinished=None, on_ready=None,
+             on_latent=None):
     """Draw images: Count: of them, from Seed: upwards. Returns {"files", "spec", "seeds"}.
     options["pose"], if given, is the path of a pose skeleton image; it is copied into
     the job for ComfyUI to load. on_image(path, seed, n) is called as each is done; when the
     job is cut off (stopped, out of time, or ComfyUI failing) part way through a picture,
     on_unfinished(path, seed, n, step, steps) is given ComfyUI's last preview of it, before
     the error is raised. step and steps are None when ComfyUI did not say. on_ready(seconds) once
-    ComfyUI is up; on_progress(n, step, steps) as picture n gets further."""
+    ComfyUI is up; on_progress(n, step, steps) as picture n gets further; on_latent(path, seed, n, spec) after
+    on_image, with the latent the picture was decoded from and the spec it was drawn with."""
     pose = options.get("pose")
     if pose:
         if not os.path.isfile(pose):
@@ -813,12 +891,13 @@ def generate(settings, options, job, on_progress=None, on_image=None, on_unfinis
         shutil.copyfile(pose, os.path.join(job, "input", "pose" + os.path.splitext(pose)[1].lower()))
         options = dict(options, pose="pose" + os.path.splitext(pose)[1].lower())
     spec = image_spec(options, settings.image_models, settings.default_image)
+    spec["decode_with"], spec["decoder"] = decoder_choice(settings, options.get("decoder"), spec["kind"])
     if spec["pose"] and spec["kind"] not in POSE_CONTROL:
         raise MediaError(f"`{spec['name']}` cannot take a pose: the pose controls are for the SDXL and SD 1.5 models.")
     # One image at a time, each from the next seed, so that a large count neither fills
     # memory nor holds everything back until the end: on_image gets each as it is done,
     # and a stop between images keeps the ones made.
-    files, seeds = [], []
+    files, seeds, timings, latents = [], [], [], []
     with _comfy_server(settings, job, spec) as comfy:
         if on_ready:
             on_ready(comfy.started_in)
@@ -826,6 +905,7 @@ def generate(settings, options, job, on_progress=None, on_image=None, on_unfinis
             if i and os.path.exists(os.path.join(job, "stop")):
                 break
             this = dict(spec, seed=(spec["seed"] + i) % 2**32)
+            had = set(_files_under(os.path.join(job, "out", "latents")))
             try:
                 (made,) = comfy.run(comfy_graph(this), _numbered(on_progress, i + 1))
             except MediaError:
@@ -835,9 +915,14 @@ def generate(settings, options, job, on_progress=None, on_image=None, on_unfinis
                 raise
             files.append(made)
             seeds.append(this["seed"])
+            timings.append(dict(comfy.stages))
+            new = sorted(set(_files_under(os.path.join(job, "out", "latents"))) - had)
+            latents.append(new[-1] if new else None)
             if on_image:
                 on_image(made, this["seed"], i + 1)
-    return {"files": files, "spec": spec, "seeds": seeds}
+            if on_latent and latents[-1]:
+                on_latent(latents[-1], this["seed"], i + 1, this)
+    return {"files": files, "spec": spec, "seeds": seeds, "timings": timings, "latents": latents}
 
 
 # ── Improving an image: finish (a higher-resolution pass) and fix hands (redrawn) ──
@@ -868,11 +953,24 @@ def check_improvable(settings, options):
                          "draw with it, or tick one of those models.")
 
 
+def _decoder(graph, spec, own):
+    """The VAE the final decode uses: the spec's decode_with (a tiny decoder's name or a VAE file), loaded; else
+    `own`, the model's own, as the caller has it."""
+    if not spec.get("decode_with"):
+        return own
+    graph["decoder"] = {"class_type": "VAELoader", "inputs": {"vae_name": spec["decode_with"]}}
+    return ["decoder", 0]
+
+
 def _loaded_model(graph, spec):
     """The checkpoint, with the LoRA, CLIP skip and v-prediction the spec asks for: the
-    front of every workflow. Returns (model, clip, vae) references."""
+    front of every workflow. Returns (model, clip, vae) references. With the spec's vae_file, a pass that encodes
+    and decodes a picture (improve) does both with it, a VAE file or the full decoder's own."""
     graph["checkpoint"] = {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": spec["file"]}}
     model, clip, vae = ["checkpoint", 0], ["checkpoint", 1], ["checkpoint", 2]
+    if spec.get("vae_file"):
+        graph["full_vae"] = {"class_type": "VAELoader", "inputs": {"vae_name": spec["vae_file"]}}
+        vae = ["full_vae", 0]
     if spec["lora"]:
         graph["lora"] = {"class_type": "LoraLoader", "inputs": {
             "model": model, "clip": clip, "lora_name": spec["lora"], "strength_model": 1.0, "strength_clip": 1.0}}
@@ -958,6 +1056,8 @@ def improve(settings, options, images, job, hands=False, finish=False, on_progre
         raise MediaError("nothing to improve: tick `Fix hands`, `Finish`, or both.")
     check_improvable(settings, options)
     spec = image_spec(dict(options, pose=None), settings.image_models, settings.default_image)
+    # Both ways through the full decoder: a picture first decoded with a tiny one is no place to start from.
+    spec["vae_file"], spec["decoder"] = decoder_choice(settings, None, spec["kind"], role="full")
     os.makedirs(os.path.join(job, "input"), exist_ok=True)
     results, notes = [], []
     with _comfy_server(settings, job, spec) as comfy:
@@ -1015,6 +1115,7 @@ class _comfy_server:
         self.settings, self.job, self.spec = settings, job, spec
         self.server, self.previews = None, None
         self.started_in = None  # seconds ComfyUI took to start and answer
+        self.stages = {}        # seconds each node of the last workflow took, by the node's name (stage_times)
 
     def __enter__(self):
         settings, job, spec = self.settings, self.job, self.spec
@@ -1080,6 +1181,8 @@ class _comfy_server:
         before = set(_files_under(os.path.join(job, "out"))) if saved else set()
         if self.previews:
             self.previews.step = self.previews.preview = None  # what is heard from here on is this workflow's
+            self.previews.marks = []
+        self.stages = {}
         status, reply = _ask(sock, job, "POST", "/prompt", {"prompt": graph, "client_id": CLIENT})
         if status != 200 or "prompt_id" not in reply:
             raise MediaError(f"ComfyUI turned the workflow down: {json.dumps(reply)[:800]}")
@@ -1095,6 +1198,7 @@ class _comfy_server:
             _, history = _ask(sock, job, "GET", f"/history/{prompt_id}")
             entry = history.get(prompt_id)  # absent until the workflow has finished, one way or the other
             if entry:
+                self.stages = stage_times(self.previews.marks if self.previews else [])
                 state = entry.get("status") or {}
                 if state.get("status_str") == "error":
                     raise MediaError("ComfyUI failed: " + json.dumps(state.get("messages"))[-800:])

@@ -53,6 +53,8 @@ class ModelNotes:
         self.media.image_models, self.media.default_image = models.images(self.model_notes)
         self.media.edit_models, self.media.default_edit = models.edits(self.model_notes)
         self.media.video_models, self.media.default_video = models.videos(self.model_notes)
+        self.media.decoders = models.decoders(self.model_notes)
+        self.media.fast_decoder, self.media.full_decoder = self.fast_decoder, self.full_decoder
 
     @property
     def default_model(self):
@@ -65,6 +67,22 @@ class ModelNotes:
         """The model that reviews a build: the one chosen in VISOR.md (or visor.conf) while visor
         knows it, else the default model."""
         return self.chosen_reviewer if self.chosen_reviewer in self.models else self.default_model
+
+    @property
+    def fast_decoder(self):
+        """The decoder a drawing gets when its note names none: the one chosen in VISOR.md (or visor.conf) while visor
+        knows it, else the starter `fast-decoder`; None while there is no decoder note at all."""
+        decoders = self.media.decoders
+        return (self.chosen_fast_decoder if self.chosen_fast_decoder in decoders else
+                "fast-decoder" if "fast-decoder" in decoders else None)
+
+    @property
+    def full_decoder(self):
+        """The decoder a finished picture is improved with, and decoded again with when asked: the one chosen in
+        VISOR.md (or visor.conf) while visor knows it, else the starter `full-decoder`; None while there is none."""
+        decoders = self.media.decoders
+        return (self.chosen_full_decoder if self.chosen_full_decoder in decoders else
+                "full-decoder" if "full-decoder" in decoders else None)
 
     @property
     def prompt_writer(self):
@@ -140,16 +158,18 @@ class ModelNotes:
         added = []
         for name, (model, _, source) in sorted(starters.items()):
             target = os.path.join(self.models_folder, os.path.basename(source))
+            # (a decoder has two starters, the fast one and the full one: both are offered together)
             if model and model["kind"] not in have and name not in marked and not os.path.exists(target):
                 copy_in(source, target)
-                have.add(model["kind"])
+                if model["kind"] != "decoder":
+                    have.add(model["kind"])
                 added.append((name, model["kind"]))
         marked |= {name for name, _ in added}
         if marked != offered:
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(sorted(marked), f)
         if added:
-            self.log("the models folder had no " + " and no ".join(f"{kind} model" for _, kind in added)
+            self.log("the models folder had no " + " and no ".join(dict.fromkeys(f"{kind} model" for _, kind in added))
                      + ": wrote the starter " + ", ".join(f"`{name}.md`" for name, _ in added)
                      + ", with `Fetch` unticked until you tick it")
             self.load_models()
@@ -203,6 +223,13 @@ class ModelNotes:
                 said = [fetch.problem(item, self.download_hosts) for item in models.files(model, self.media.comfy_models)
                         if item["target"] in missing]
                 problems = problems + [problem for problem in said if problem]
+        elif model["kind"] == "decoder" and not problems:
+            missing = [path for family in models.DECODER_FAMILIES
+                       for path in models.decoder_missing(model, family, self.media.comfy_models)]
+            found = ("yes" if not missing else
+                     f"not complete: this server has no `{os.path.basename(missing[0])}` in "
+                     f"`{os.path.basename(os.path.dirname(missing[0]))}/`" + (f" (nor {len(missing) - 1} more)"
+                                                                           if len(missing) > 1 else ""))
         else:
             found = ""
         if self.deleted_said.get(name) and not _ticked(model, "fetch") and not _ticked(model, "delete"):
