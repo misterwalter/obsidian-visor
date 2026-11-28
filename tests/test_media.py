@@ -1064,8 +1064,31 @@ class MediaTest(unittest.TestCase):
         media.improve(self.settings, {"prompt": "a fox", "model": "photo-xl"}, [source], third, finish=True)
         graphs = [json.loads(line) for line in open(os.path.join(third, "graphs.jsonl"))]
         self.assertEqual(graphs[0]["full_vae"]["inputs"]["vae_name"], "crisp-vae.safetensors")
-        self.assertEqual(graphs[0]["latent"]["inputs"]["vae"], ["full_vae", 0], "encoded with it")
+        self.assertEqual(graphs[0]["encode"]["inputs"]["vae"], ["full_vae", 0], "encoded with it")
         self.assertEqual(graphs[0]["decode"]["inputs"]["vae"], ["full_vae", 0], "and decoded with it")
+
+    def test_a_picture_is_decoded_again_from_its_kept_latent_without_sampling(self):
+        self.decoders()
+        latent = os.path.join(self.tmp.name, "kept.latent")
+        with open(latent, "wb") as f:
+            f.write(b"latent of seed 5")
+        done = []
+        result = media.redecode(self.settings, {"model": "photo-xl"}, [(latent, "src.png")], self.job,
+                                on_image=lambda source, new, n: done.append((source, os.path.exists(new), n)))
+        self.assertEqual(done, [("src.png", True, 1)])
+        (graph,) = [json.loads(line) for line in open(os.path.join(self.job, "graphs.jsonl"))]
+        self.assertEqual(graph["latent"]["class_type"], "LoadLatent")
+        self.assertNotIn("sampler", graph, "nothing is sampled")
+        self.assertEqual(graph["decode"]["inputs"]["vae"], ["checkpoint", 2], "the full decoder as set up: the model's own")
+        self.assertEqual(result["spec"]["decoder"], "full-decoder")
+        second = os.path.join(self.tmp.name, "second")
+        os.makedirs(second)
+        self.settings.full_decoder = "crisp"
+        self.write(os.path.join(self.settings.comfy_models, "vae", "crisp-vae.safetensors"), "weights")
+        media.redecode(self.settings, {"model": "photo-xl"}, [(latent, "src.png")], second)
+        (graph,) = [json.loads(line) for line in open(os.path.join(second, "graphs.jsonl"))]
+        self.assertEqual(graph["full_vae"]["inputs"]["vae_name"], "crisp-vae.safetensors")
+        self.assertNotIn("checkpoint", graph, "no model is loaded for a VAE file")
 
     @staticmethod
     def d_timing(timings, steps):

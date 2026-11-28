@@ -136,7 +136,7 @@ LINES = {
               line("Size"), line("Count", "1"),
               line("Seed"), line("Steps"), line("Negative"), line("Pose"), line("Pose from"),
               line("Pose parts", "body"), line("Pose strength", "0.8"), line("Fix", box=True), line("Finish", "no", box=True),
-              line("Characters")],
+              line("Redecode", "no", box=True), line("Characters")],
     "edit": [line("Edit", given=True), line("Negative"), line("Model", models="edit"), line("Count", "1"), line("Seed"),
              QUALITY, line("Size", "full"), line("Redraw", "100%"), line("Characters")],
     "character set": [line("Character set", given=True), line("Negative"), line("Model", models="edit"), line("Count", "8"),

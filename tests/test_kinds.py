@@ -20,7 +20,7 @@ class KindsTest(unittest.TestCase):
         tidied = kinds.tidy(note, "image")
         self.assertEqual(tidied, "Image: a fox in snow\nUNUSED Project: game\n- [x] Full quality\n\n"
                                  "Model:\nDecoder:\nSize:\nCount: 1\nSeed:\nSteps:\nNegative:\nPose:\nPose from:\nPose parts: body\n"
-                                 "Pose strength: 0.8\n- [ ] Fix hands\n- [ ] Finish\n\nCharacters:\nRetain Logs (days):\nRepeat: no\nOn repeat:\n\n"
+                                 "Pose strength: 0.8\n- [ ] Fix hands\n- [ ] Finish\n- [ ] Redecode\n\nCharacters:\nRetain Logs (days):\nRepeat: no\nOn repeat:\n\n"
                                  "Rain, wide shot.\n")
         self.assertEqual(kinds.tidy(tidied, "image"), tidied, "a tidy note stays as it is")
 

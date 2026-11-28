@@ -80,6 +80,11 @@ models, and the job's scratch folder (`~/.local/state/visor/media/<job>/`).
   steps), cleared with the nightly log clearing; 0 keeps none. The reply says
   where each picture's time went, from when ComfyUI began each node: loading,
   sampling (a step's share), encoding and decoding (`media.stage_times`).
+- `Redecode`, a box on an Image note that already has images (`media.redecode`):
+  each picture whose latent is still kept is decoded again with the server's
+  full decoder, in seconds and with no sampling, into `<note> decoded <n>.png`
+  beside the original; one whose latent is gone is said. The improve graphs'
+  encode node is named `encode`, so the timing line tells how long encoding took.
 - A line that chooses a model (`Model:`, `Image model:`, `Edit model:`,
   `Decoder:`) is written by tidying as a group of boxes, one for each model of
   that kind, each a link to the model's note; the one the note named, or the

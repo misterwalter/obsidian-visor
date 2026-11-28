@@ -1000,9 +1000,9 @@ def finish_graph(spec, image_name):
     graph["image"] = {"class_type": "LoadImage", "inputs": {"image": image_name}}
     graph["bigger"] = {"class_type": "ImageScaleBy", "inputs": {"image": ["image", 0], "upscale_method": "lanczos",
                                                                  "scale_by": FINISH_SCALE}}
-    graph["latent"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["bigger", 0], "vae": vae}}
+    graph["encode"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["bigger", 0], "vae": vae}}
     graph["sampler"] = {"class_type": "KSampler", "inputs": {
-        "model": model, "positive": ["positive", 0], "negative": ["negative", 0], "latent_image": ["latent", 0],
+        "model": model, "positive": ["positive", 0], "negative": ["negative", 0], "latent_image": ["encode", 0],
         "seed": spec["seed"], "steps": max(spec["steps"], 12 if spec["fast"] else 20), "cfg": spec["cfg"],
         "sampler_name": spec["sampler"], "scheduler": spec["scheduler"], "denoise": FINISH_DENOISE}}
     graph["decode"] = {"class_type": "VAEDecode", "inputs": {"samples": ["sampler", 0], "vae": vae}}
@@ -1028,8 +1028,8 @@ def hands_graph(spec, image_name, boxes, width, height):
             "destination": mask, "source": [f"box{i}", 0], "x": box["x"], "y": box["y"], "operation": "or"}}
         mask = [f"mask{i}", 0]
     graph["soft"] = {"class_type": "GrowMask", "inputs": {"mask": mask, "expand": 6, "tapered_corners": True}}
-    graph["latent"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["image", 0], "vae": vae}}
-    graph["masked"] = {"class_type": "SetLatentNoiseMask", "inputs": {"samples": ["latent", 0], "mask": ["soft", 0]}}
+    graph["encode"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["image", 0], "vae": vae}}
+    graph["masked"] = {"class_type": "SetLatentNoiseMask", "inputs": {"samples": ["encode", 0], "mask": ["soft", 0]}}
     graph["sampler"] = {"class_type": "KSampler", "inputs": {
         "model": model, "positive": ["positive", 0], "negative": ["negative", 0], "latent_image": ["masked", 0],
         "seed": spec["seed"] + 1, "steps": max(spec["steps"], 12 if spec["fast"] else 24), "cfg": spec["cfg"],
@@ -1089,6 +1089,42 @@ def improve(settings, options, images, job, hands=False, finish=False, on_progre
             if on_image:
                 on_image(source, results[-1][1], notes[-1], i + 1)
     return {"files": results, "spec": spec, "notes": notes}
+
+
+def redecode_graph(spec, latent_name):
+    """A picture decoded again from its saved latent: nothing is sampled. The decoder is the spec's vae_file when it
+    names one, else the model's own, which is loaded with its checkpoint."""
+    graph = {"latent": {"class_type": "LoadLatent", "inputs": {"latent": latent_name}}}
+    if spec.get("vae_file"):
+        graph["full_vae"] = {"class_type": "VAELoader", "inputs": {"vae_name": spec["vae_file"]}}
+        vae = ["full_vae", 0]
+    else:
+        graph["checkpoint"] = {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": spec["file"]}}
+        vae = ["checkpoint", 2]
+    graph["decode"] = {"class_type": "VAEDecode", "inputs": {"samples": ["latent", 0], "vae": vae}}
+    graph["save"] = {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "redecoded"}}
+    return graph
+
+
+def redecode(settings, options, latents, job, on_progress=None, on_image=None):
+    """Decode pictures again, with the server's full decoder, from the latents kept when they were drawn: no
+    sampling, so a picture first decoded by a tiny decoder takes seconds, not minutes. latents: [(latent file,
+    source picture)], all of the model `options` names. on_image(source, new png, n) as each is done. Returns
+    {"files": [(source, new png)], "spec", "timings"}."""
+    spec = image_spec(dict(options, pose=None, prompt=options.get("prompt") or "-"), settings.image_models,
+                      settings.default_image)
+    spec["vae_file"], spec["decoder"] = decoder_choice(settings, None, spec["kind"], role="full")
+    os.makedirs(os.path.join(job, "input"), exist_ok=True)
+    results = []
+    with _comfy_server(settings, job, spec) as comfy:
+        for i, (latent, source) in enumerate(latents):
+            name = f"redecode{i}.latent"
+            shutil.copyfile(latent, os.path.join(job, "input", name))
+            (out,) = comfy.run(redecode_graph(spec, name), on_progress)
+            results.append((source, out))
+            if on_image:
+                on_image(source, out, i + 1)
+    return {"files": results, "spec": spec, "timings": [getattr(comfy, "stages", None)]}
 
 
 def _weights_for(settings, spec):

@@ -425,6 +425,9 @@ def image(ctx):
     lines += [settings.toggle("Finish", False, "a second pass at 1.5 times the size, for sharper detail; a few "
                                                f"minutes more; {works}"), ""]
     lines += [settings.toggle(settings.BOXED["fix"][0], False, f"finds each hand and redraws it; {works}"), ""]
+    lines += [settings.toggle("Redecode", False, "on a note with images, decodes each again with the server's full "
+                                                  "decoder from its saved latent (`Keep latents` in `VISOR.md`): "
+                                                  "seconds a picture, nothing redrawn"), ""]
     lines += ["Count: 1", "", "Pose from: ", "Pose: ", ""]
     lines += settings.group("Pose parts", ("body", "wholebody"), None, {
         "body": "the default: limbs and head", "wholebody": "hands and face as well"}) + [""]

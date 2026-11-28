@@ -210,6 +210,7 @@ class MediaJobs:
         finish = (header["finish"] or "").strip().lower() in ("yes", "true", "on")
         if header["fix"] and not fix_hands:
             raise media.MediaError(f"`Fix: {header['fix']}` is not one visor knows: tick `Fix hands` instead.")
+        redecode = (header["redecode"] or "").strip().lower() in ("yes", "true", "on")
         if fix_hands or finish:
             media.check_improvable(self.media, options)
         # Improvements asked for on a note that already has images: improve copies of those,
@@ -217,6 +218,10 @@ class MediaJobs:
         existing = [self._in_media(n) for n in re.findall(r"!\[\[([^\]|]+\.png)(?:\|[^\]]*)?\]\]", earlier)]
         # (an unfinished picture's preview is no picture to improve)
         existing = [p for p in existing if p and " unfinished " not in os.path.basename(p)]
+        if redecode:
+            if not existing:
+                raise media.MediaError("`Redecode` decodes the note's pictures again, and this note has none yet.")
+            return self._redecode_images(name, options, existing, job)
         if (fix_hands or finish) and existing:
             return self._improve_images(name, options, existing, job, fix_hands, finish)
         traced = None
@@ -364,6 +369,42 @@ class MediaJobs:
                           for kept, seed in saved)
         return (f"## Video, {_stamp()}\n\n{said}\n\n{shown}\n\nTo follow on from a clip, start a new Video note "
                 f"with `From: ![[{saved[-1][0]}]]`: it starts where this one ends.\n")
+
+    def _redecode_images(self, name, options, images, job):
+        """The note's pictures decoded again with the server's full decoder, from the latents kept when they were
+        drawn, kept beside the originals as `<note> decoded <n>.png`. A picture whose latent is gone (cleared after
+        `Keep latents` days, or never kept) is said, not drawn afresh."""
+        os.makedirs(job, exist_ok=True)
+        took, log = time.time(), self.live_log(name, "image")
+        by_model, missing = {}, []
+        for path in images:
+            latent, facts = latents.find(self.state_dir, name, os.path.basename(path))
+            if latent is None:
+                missing.append(os.path.basename(path))
+            else:
+                by_model.setdefault(facts["model"], []).append((latent, path))
+        if not by_model:
+            raise media.MediaError("none of the note's pictures has its latent any more: " + ", ".join(missing) +
+                                   f". They are kept for `Keep latents` days in VISOR.md ({self.keep_latents} now).")
+        self._doing(name, log, f"Decoding again: {sum(len(v) for v in by_model.values())} pictures from their latents")
+        kept, decoder = [], None
+        for model, pairs in by_model.items():
+            def arrived(source, new, n):
+                (saved,) = self._keep(name, "decoded", [new])
+                kept.append((source, saved))
+                self.made_so_far.append(f"![[{saved}]] decoded again")
+                self._doing(name, log, f"Decoding again: {len(kept)} done", f"![[{saved}]]")
+            result = media.redecode(self.media, dict(options, model=model), pairs, os.path.join(job, model), on_image=arrived)
+            decoder = result["spec"].get("decoder")
+        lines = [f"## Decoded again, {_stamp()}", "",
+                 f"{len(kept)} picture{'s' if len(kept) != 1 else ''} · decoded by "
+                 + (self.model_link(decoder) if decoder else "each model's own decoder")
+                 + f" · took {round(time.time() - took)} seconds. The originals are unchanged.", ""]
+        if missing:
+            lines += ["No latent kept for " + ", ".join(missing) + ".", ""]
+        for source, saved in kept:
+            lines += [f"From {self.link(source)}:", "", f"![[{saved}]]", ""]
+        return "\n".join(lines)
 
     def _improve_images(self, name, options, images, job, fix_hands, finish):
         """Improved copies of images, kept beside the originals as `<note> improved <n>.png`: each kept,

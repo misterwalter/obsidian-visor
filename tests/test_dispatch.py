@@ -1691,6 +1691,36 @@ class DispatchTest(unittest.TestCase):
         self.assertEqual(open(os.path.join(media_dir, "pic image 1.png"), "rb").read(), b"original")
         self.assertEqual(open(os.path.join(media_dir, "pic improved 1.png"), "rb").read(), b"better")
 
+    def test_redecode_on_a_note_with_images_decodes_them_again_from_their_latents(self):
+        import latents
+        os.makedirs(os.path.join(self.tasks, "media"), exist_ok=True)
+        for n in (1, 2):
+            with open(os.path.join(self.tasks, "media", f"pic image {n}.png"), "wb") as f:
+                f.write(b"original")
+        kept = os.path.join(self.tmp.name, "kept.latent")
+        with open(kept, "wb") as f:
+            f.write(b"latent")
+        latents.keep(self.d.state_dir, "pic.md", "pic image 1.png", kept, {"model": "anime-xl", "family": "sdxl"})
+        self.note("inbox", "pic.md", "Image: a fox\nModel: anime-xl\nRedecode: yes\n\n---\n\n"
+                  "## Images, earlier\n\n![[pic image 1.png]]\n\n![[pic image 2.png]]\n\n## Your reply\n")
+        seen = {}
+        def fake_redecode(settings, options, pairs, job, on_progress=None, on_image=None):
+            seen.update(model=options["model"], pairs=[(os.path.basename(s), os.path.basename(l)) for l, s in pairs])
+            os.makedirs(job, exist_ok=True)
+            made = self.made(job, "redecoded0.png", b"finer")
+            on_image(pairs[0][1], made, 1)
+            return {"files": [(pairs[0][1], made)], "spec": {"name": "anime-xl", "decoder": None}}
+        with mock.patch.object(dispatch.media, "redecode", fake_redecode), \
+             mock.patch.object(dispatch.media, "generate", side_effect=AssertionError("must not draw anew")):
+            self.d.once()
+        note = self.read("output", "pic.md")
+        self.assertEqual(seen["model"], "anime-xl")
+        self.assertEqual(seen["pairs"], [("pic image 1.png", "pic image 1.latent")], "only the one that kept its latent")
+        self.assertIn("## Decoded again, ", note)
+        self.assertIn("![[pic decoded 1.png]]", note)
+        self.assertIn("No latent kept for pic image 2.png.", note)
+        self.assertEqual(open(os.path.join(self.tasks, "media", "pic", "pic decoded 1.png"), "rb").read(), b"finer")
+
     def test_finish_on_a_fresh_note_draws_then_improves(self):
         self.note("inbox", "pic.md", "Image: a fox\nModel: anime-xl\nFinish: yes\n")
         def fake_generate(settings, options, job, on_progress=None, on_image=None, on_unfinished=None, on_ready=None,
@@ -5721,7 +5751,7 @@ class DispatchTest(unittest.TestCase):
     def test_models_being_fetched_waiting_or_failed_are_listed_as_their_notes_say(self):
         notes = {}
         for name, line in (("fetching", "downloading `big.safetensors`, since 2026-11-27 10:00"),
-                           ("queued", "waiting to be fetched, when visor is next idle"),
+                           ("queued", "waiting to be fetched, one download at a time, even while a job runs"),
                            ("broken", "not downloaded: `x.safetensors`: the download failed: 404"),
                            ("here", "yes")):
             notes[name] = ({"kind": "image", "fetch": "yes"}, [],
@@ -5736,7 +5766,8 @@ class DispatchTest(unittest.TestCase):
             said = "\n".join(self.d.upkeep_status())
         self.assertIn("**Now**\n\n- Model [[fetching]]: downloading `big.safetensors`, since 2026-11-27 10:00, "
                       f"{tools.size_said(3_000_000)} so far.", said)
-        self.assertIn("**Waiting**\n\n- Model [[queued]]: waiting to be fetched, when visor is next idle.", said)
+        self.assertIn("**Waiting**\n\n- Model [[queued]]: waiting to be fetched, one download at a time, even while "
+                      "a job runs.", said)
         self.assertIn("**Did not work**\n\n- Model [[broken]]: not downloaded: `x.safetensors`: the download "
                       "failed: 404.", said)
         self.assertNotIn("[[here]]", said)
@@ -5783,9 +5814,75 @@ class DispatchTest(unittest.TestCase):
             self.assertIn("Nothing is being fetched, installed or updated, and nothing waits to be.",
                           self.d.upkeep_status())
 
+    # Downloads beside jobs: what takes only the network and the disk does not wait for idle
+
+    def _photo_xl_to_fetch(self):
+        """The photo-xl image model's note, with Fetch ticked and a download a fake curl answers."""
+        fake_curl = os.path.join(self.tmp.name, "curl")
+        with open(fake_curl, "w") as f:
+            f.write("#!/usr/bin/env python3\nimport sys\na = sys.argv[1:]\n"
+                    "open(a[a.index('--output') + 1], 'wb').write(b'weights')\n")
+        os.chmod(fake_curl, 0o755)
+        with open(self.config, "a") as f:
+            f.write(f"curl = {fake_curl}\n")
+        self.give_image_models()
+        path = os.path.join(self.tasks, "models", "photo-xl.md")
+        with open(path) as f:
+            text = f.read()
+        sha = __import__("hashlib").sha256(b"weights").hexdigest()
+        with open(path, "w") as f:
+            f.write(text.replace("Download:\n", "Download: https://huggingface.co/a/b/resolve/main/photoXL_v9.safetensors\n")
+                        .replace("SHA-256:\n", f"SHA-256: {sha}\n").replace("- [ ] Fetch", "- [x] Fetch"))
+        self.d.sync_models()
+        return path
+
+    def test_a_model_s_download_starts_while_a_job_holds_visor_and_the_notes_wait_for_the_pass_after(self):
+        path = self._photo_xl_to_fetch()
+        before = open(path).read()
+        self.d.fetch_models(idle=False, notes=False)
+        self.assertEqual(self.d.fetching["file"], "photoXL_v9.safetensors", "a download does not wait for idle")
+        self.assertEqual(open(path).read(), before, "the note is left to the pass after the job")
+        self.d.fetching["process"].wait()
+        self.d.fetch_models(idle=False, notes=False)
+        self.assertIsNone(self.d.fetching)
+        target = os.path.join(self.d.media.comfy_models, "checkpoints", "photoXL_v9.safetensors")
+        self.assertEqual(open(target, "rb").read(), b"weights")
+        self.d.sync_models()
+        self.assertIn("\nOn this server: yes", open(path).read())
+
+    def test_while_a_job_runs_ollama_pulls_but_registers_nothing_from_a_recipe(self):
+        started = []
+        def popen(command, **_):
+            started.append(command[1])
+            return mock.Mock(poll=lambda: None)
+        with mock.patch.object(self.d, "_in_ollama", return_value=set()), \
+                mock.patch.object(dispatch_model_notes.subprocess, "Popen", popen):
+            with mock.patch.object(self.d, "_ollama_job", return_value=("create", "digest")):
+                self.assertFalse(self.d._register_next(local_only=False, pulls_only=True, notes=False))
+                self.assertEqual(started, [], "a recipe waits for idle")
+            with mock.patch.object(self.d, "_ollama_job", return_value=("pull", None)):
+                self.assertTrue(self.d._register_next(local_only=False, pulls_only=True, notes=False))
+        self.assertEqual(started, ["pull"])
+        self.assertEqual(self.d.fetching["what"], "being pulled")
+
+    def test_downloads_are_looked_in_on_while_a_job_runs_and_only_then(self):
+        looked = []
+        with mock.patch.object(dispatch, "DOWNLOAD_LOOK", 0), \
+                mock.patch.object(self.d, "fetch_models", lambda **asked: looked.append(asked)):
+            self.d.holding_lock = True
+            self.d.downloads_beside_jobs(looks=2)
+            self.assertEqual(looked, [{"idle": False, "notes": False}] * 2)
+            self.d.holding_lock = False
+            self.d.downloads_beside_jobs(looks=1)
+            self.assertEqual(len(looked), 2, "between jobs the main loop does it, with the notes")
+            self.d.holding_lock, self.d.paused = True, True
+            self.d.downloads_beside_jobs(looks=1)
+            self.assertEqual(len(looked), 2, "nor while paused")
+
 
 import tools  # noqa: E402
 import dispatcher.status as dispatch_status  # noqa: E402
+import dispatcher.model_notes as dispatch_model_notes  # noqa: E402
 
 
 if __name__ == "__main__":
