@@ -15,8 +15,8 @@ three files, and the first run failed for that reason.
   instruction: how to work, the test commands, and the project's own rules from
   its `AGENTS.md` or `CLAUDE.md`. The harness keeps the system prompt whole when
   it summarises a long conversation. The first message does not survive a
-  summary, and an agent that had lost its test command went looking for Godot
-  across the system.
+  summary, and an agent that had lost its test command went looking for its
+  test program across the system.
 - **Only the task in the prompt.**
 - **Three or four tools:** a build, writing or chat round has bash, read, edit
   and write; a plan or analysis round bash, read and ls. pi's own grep and find

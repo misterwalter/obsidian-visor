@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Tools: a note in tools/ naming a repository, installed by visor into walls of its own (tools.py,
-dispatcher/tool_notes.py, tool_wall.sh, doors/app-door.py). GitHub is a folder of repositories here, and
-flatpak a stand-in that keeps a list of apps and says what it was asked to run; the walls are real."""
+"""Tools: a note in tools/, which says where its program comes from and holds the scripts that check, test and
+use it, installed by visor into walls of its own (tools.py, dispatcher/tool_notes.py, tool_wall.sh,
+doors/app-door.py). GitHub is a folder of repositories here, and flatpak a stand-in that keeps a list of apps and
+says what it was asked to run; the walls are real."""
 
 import json
 import os
@@ -32,6 +33,11 @@ FAKE_FLATPAK = textwrap.dedent('''\
         print(open(app).read().strip())
     elif args[0] == "install":
         open(os.path.join(APPS, args[-1]), "w").write("c0ffee" * 6 + "\\n")
+    elif args[0] == "update":
+        app = os.path.join(APPS, args[-1])
+        newer = os.path.join(APPS, args[-1] + ".newer")
+        if os.path.exists(newer):
+            os.replace(newer, app)
     elif args[0] == "run":
         given = [a for a in args[1:] if not a.startswith("--")]
         print("the app ran with:", " ".join(args[1:]), flush=True)
@@ -68,23 +74,121 @@ def fake_xvfb(folder):
 
 
 GUIDE = "Run `hello` to be greeted. " * 40
+FENCE = "```"
+
+
+def block(code, language="bash"):
+    return f"{FENCE}{language}\n{code.rstrip()}\n{FENCE}\n"
+
+
+def tool_note(settings_lines, sections="", about="Says hello."):
+    """A tool's note as an owner writes it: About, then the settings, then its sections."""
+    return f"## About\n\n{about}\n\n## Settings\n\n{settings_lines}\n\n{sections}"
+
+
+# The hello tool's own sections: its program, data.txt, comes from its repository; its command, setup and
+# self-test from the note.
+HELLO = ("## Guide\n\n" + GUIDE + "\n\n## Setup\n\n" + block("echo built > {tool}/built.txt")
+         + "\n## Self-test\n\n" + block("hello") + "\n## Commands\n\n### hello\n\n"
+         + block("# Says hello, once setup has run\ncat /opt/tools/hello/built.txt /opt/tools/hello/data.txt\n"
+                 "echo hello"))
 
 
 class ToolNoteTest(unittest.TestCase):
-    def test_a_note_reads_back_as_it_was_written(self):
-        tool = dict(tools.blank(), repo="me/hello", branch="dev", network="vpn", fetch="yes", about="Says hello.")
-        read, problems = tools.read(tools.render("hello", tool, "no", report=["> [!info] What it gives a run",
-                                                                              "> - Commands: `hello`", ""]))
+    def test_a_note_reads_back_as_it_was_written_its_own_sections_kept_exactly(self):
+        sections = (HELLO + "\n## Check (*.greeting)\n\n" + block("greet-check {file}")
+                    + "\n## Notes of mine\n\nAnything, kept as I wrote it.\n")
+        tool, problems = tools.read(tool_note("Repo: me/hello\nBranch: dev\nNetwork: vpn\n- [x] Fetch", sections))
+        self.assertEqual(problems, [])
+        written = tools.render("hello", tool, "no", report=["> [!info] What it gives a run", "> - Commands: `hello`", ""])
+        self.assertTrue(written.startswith("## About\n\nSays hello.\n\n## Settings\n\n"), written)
+        self.assertTrue(written.rstrip().endswith("Anything, kept as I wrote it."))
+        self.assertIn(sections.strip(), written, "every section after the settings, exactly as the owner wrote it")
+        read, problems = tools.read(written)
         self.assertEqual(problems, [])
         self.assertEqual({k: read[k] for k in ("repo", "branch", "network", "fetch", "update", "delete", "about")},
                          {"repo": "me/hello", "branch": "dev", "network": "vpn", "fetch": "yes", "update": "no",
                           "delete": "no", "about": "Says hello."})
+        self.assertEqual(read["parts"], tool["parts"])
+        self.assertEqual(tools.render("hello", read, "no", report=["> [!info] What it gives a run",
+                                                                   "> - Commands: `hello`", ""]), written,
+                         "and written back the same")
+
+    def test_its_sections_are_read_by_their_headings(self):
+        sections = ("## Guide\n\nUse it well.\n\n## Rules\n\nTyped GDScript.\n\n## Starter\n\n### start.greeting\n\n"
+                    + block("hello\n", "") + "\n## Prepare\n\n" + block("greet-import")
+                    + "\n## Tests\n\n" + block("greet-test") + "\n## Check (*.gd)\n\n" + block("check-all")
+                    + "\n## Final (*.greeting)\n\n### Check it\n\n" + block("greet-check {file}")
+                    + "\n### Its words (shown as written)\n\n" + block("cat {file}")
+                    + "\n## Commands\n\n### greet\n\n" + block("echo hi") + "\n### probe\n\n"
+                    + block("print('hi')", "python") + "\n## Files\n\n### lib/greet.gd\n\n"
+                    + block("extends Node\n\tfunc _ready():\n\t\tpass", "gdscript"))
+        parts = tools.read(tool_note("Flatpak: godot = org.godotengine.Godot", sections))[0]["parts"]
+        self.assertEqual(parts["guide"], "Use it well.")
+        self.assertEqual(parts["rules"], "Typed GDScript.")
+        self.assertEqual(parts["starter"], [("start.greeting", "", "hello")])
+        self.assertEqual((parts["prepare"], parts["tests"]), ("greet-import", "greet-test"))
+        self.assertEqual(parts["check"], {"files": "*.gd", "run": "check-all"})
+        self.assertFalse(tools.each_file(parts["check"]["run"]), "a check with no {file} looks at the whole workspace")
+        self.assertEqual(parts["final"], [{"files": "*.greeting", "run": "greet-check {file}", "show": "quote"},
+                                          {"files": "*.greeting", "run": "cat {file}", "show": "text"}])
+        self.assertEqual([c[:2] for c in parts["commands"]], [("greet", "bash"), ("probe", "python")])
+        self.assertEqual(parts["files"], [("lib/greet.gd", "gdscript", "extends Node\n\tfunc _ready():\n\t\tpass")],
+                         "tabs kept")
+        with tempfile.TemporaryDirectory() as folder:
+            manifest = tools.write_note_files(folder, {"settings": dict(tools.blank(), flatpak="godot = org.x.Godot"),
+                                                       "parts": parts})
+            self.assertEqual(open(os.path.join(folder, tools.COMMANDS_DIR, "probe")).read(),
+                             "#!/usr/bin/env python3\nprint('hi')\n", "a block's language gives its #! line")
+            self.assertTrue(os.access(os.path.join(folder, tools.COMMANDS_DIR, "greet"), os.X_OK))
+            self.assertEqual(open(os.path.join(folder, "lib", "greet.gd")).read(),
+                             "extends Node\n\tfunc _ready():\n\t\tpass\n")
+            self.assertEqual(open(os.path.join(folder, ".visor", "rules.md")).read(), "Typed GDScript.\n")
+            self.assertEqual(manifest["starter"], ".visor/starter/start.greeting")
+            self.assertEqual(manifest["needs"]["flatpak"], {"godot": "org.x.Godot"})
+            self.assertEqual((manifest["prepare"], manifest["tests"]), ("greet-import", "greet-test"))
+
+    def test_the_starter_tool_notes_read_with_nothing_wrong(self):
+        folder = os.path.join(tools.HERE, "examples", "tools")
+        for name in sorted(os.listdir(folder)):
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                tool, problems = tools.read(f.read())
+            self.assertEqual(problems, [], name)
+            self.assertFalse(tools.ticked(tool, "fetch"), f"{name}: nothing is installed until the owner ticks it")
+            self.assertTrue(tool["about"], name)
+        with open(os.path.join(folder, "godot.md"), encoding="utf-8") as f:
+            godot = tools.read(f.read())[0]
+        self.assertEqual(tools.apps_of_line(godot["flatpak"]), {"godot": "org.godotengine.Godot"})
+        self.assertEqual([name for name, _, _ in godot["parts"]["commands"]],
+                         ["gut-test", "godot-check", "godot-check-all", "godot-run", "godot-doc", "godot-import"])
+        self.assertFalse(tools.each_file(godot["parts"]["check"]["run"]), "every script, at once")
+        self.assertTrue(godot["parts"]["tests"] and godot["parts"]["prepare"] and godot["parts"]["rules"])
 
     def test_what_is_wrong_with_a_note_is_said(self):
-        _, problems = tools.read("Repo:\nNetwork: maybe\n")
-        self.assertEqual(len(problems), 2)
-        self.assertIn("`Repo:` is empty", problems[0])
-        self.assertIn("`Network: maybe` must be one of no, vpn, direct", problems[1])
+        _, problems = tools.read(tool_note("Repo: not a repo\nNetwork: maybe\nFlatpak: godot = nope\nDisplay: yes",
+                                           "## Commands\n\n" + block("echo no name") + "\n## Setup\n\nNo code here.\n"))
+        said = " ".join(problems)
+        for wanted in ("`Repo: not a repo` is not a repository", "`Network: maybe` must be one of no, vpn, direct",
+                       "`nope` in `Flatpak:` is not a flatpak app id", "no `### ` heading above it",
+                       "`## Setup` has no code block"):
+            self.assertIn(wanted, said)
+        _, problems = tools.read(tool_note("Network: no"))
+        self.assertIn("The note names nothing to install", " ".join(problems))
+
+    def test_a_note_written_the_old_way_is_read_and_written_back_the_new_way(self):
+        old = ("Repo: me/hello\nBranch: main\nNetwork: no\n\n- [x] Fetch\n- [ ] Update\n- [ ] Delete\n\n"
+               "On this server: yes\n\n## About\n\nMine.\n\n## README, from the repository\n\n### Hello\n")
+        tool, _ = tools.read(old)
+        self.assertEqual((tool["repo"], tool["fetch"], tool["about"]), ("me/hello", "yes", "Mine."))
+        written = tools.render("hello", tool, "no")
+        self.assertTrue(written.startswith("## About\n\nMine.\n\n## Settings\n"), written)
+        self.assertNotIn("README", written, "visor's old copy of a README is gone")
+
+    def test_a_hook_has_its_placeholders_filled_and_bash_s_own_left_alone(self):
+        self.assertEqual(tools.filled('check {file} "${file}" {task}', {"file": "a.gd", "task": "/t"}),
+                         'check a.gd "${file}" /t')
+        self.assertTrue(tools.each_file("check {file}"))
+        self.assertFalse(tools.each_file('for f in ${file}; do :; done'))
 
     def test_an_exit_status_says_what_it_most_often_means(self):
         self.assertEqual(tools.exit_said(1), "exit 1")
@@ -94,15 +198,6 @@ class ToolNoteTest(unittest.TestCase):
         self.assertEqual(tools.exit_said(137), "exit 137, killed (SIGKILL), most often for want of memory")
         self.assertEqual(tools.exit_said(143), "exit 143, stopped by SIGTERM")
         self.assertEqual(tools.exit_said(255), "exit 255")
-
-    def test_a_manifest_says_what_is_missing_from_it(self):
-        with tempfile.TemporaryDirectory() as folder:
-            os.makedirs(os.path.join(folder, "bin"))
-            problems = tools.manifest_problems({"name": "x", "commands": "bin", "guide": "../guide.md",
-                                                "needs": {"flatpak": ["not-an-id"]}}, folder)
-        self.assertTrue(any("`guide`" in p and "inside the repository" in p for p in problems), problems)
-        self.assertTrue(any("`not-an-id`" in p for p in problems), problems)
-        self.assertEqual(tools.apps_of({"flatpak": ["org.example.Painter"]}), {"painter": "org.example.Painter"})
 
     def test_the_app_door_starts_a_screen_of_the_server_s_xvfb_and_says_plainly_when_there_is_none(self):
         door = load_app_door()
@@ -126,18 +221,6 @@ class ToolNoteTest(unittest.TestCase):
                           {"files": "*.txt", "run": "c", "show": "quote"}])
         for wrong in ([], [{"run": "a"}], [{"files": "*", "run": "a", "show": "loud"}], "a", [{"files": "*"}]):
             self.assertIsNone(tools.steps_of(wrong), wrong)
-        with tempfile.TemporaryDirectory() as folder:
-            os.makedirs(os.path.join(folder, "bin"))
-            open(os.path.join(folder, "guide.md"), "w").close()
-            base = {"name": "x", "commands": "bin", "guide": "guide.md"}
-            self.assertEqual(tools.manifest_problems(dict(base, final=[{"files": "*", "run": "a"}, {"run": "b"}],
-                                                          needs={"apt": ["xvfb", "libfoo1"]}), folder), [])
-            problems = tools.manifest_problems(dict(base, final=[{"run": "a"}], needs={"apt": ["No Such!"],
-                                                                                      "display": True}), folder)
-        self.assertEqual(len(problems), 3, problems)
-        self.assertIn("`final`", problems[0])
-        self.assertIn("`needs.apt`", problems[1])
-        self.assertIn("`needs.display`", problems[2])
 
 
 @unittest.skipUnless(shutil.which("bwrap") and shutil.which("git") and shutil.which("socat"),
@@ -159,11 +242,7 @@ class ToolInstallTest(unittest.TestCase):
         self.repo = os.path.join(root, "github", "me", "hello")
         os.makedirs(self.repo)
         self.git("init", "--quiet", "--initial-branch=main")
-        self.commit({"visor-tool.json": json.dumps({"name": "hello", "commands": "bin", "guide": "guide.md",
-                                                     "setup": "echo built > {tool}/built.txt",
-                                                     "test": "hello"}),
-                     "bin/hello": "#!/bin/sh\n# Says hello, once setup has run\ncat /opt/tools/hello/built.txt && echo hello\n",
-                     "guide.md": GUIDE}, "First version")
+        self.commit({"data.txt": "the program's own data\n"}, "First version")
         self.config = os.path.join(root, "visor.conf")
         with open(self.config, "w") as f:
             f.write(textwrap.dedent(f"""\
@@ -195,8 +274,6 @@ class ToolInstallTest(unittest.TestCase):
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w") as f:
                 f.write(text)
-            if name.startswith("bin/"):
-                os.chmod(path, 0o755)
         self.git("add", "-A")
         self.git("commit", "--quiet", "-m", message)
 
@@ -206,6 +283,9 @@ class ToolInstallTest(unittest.TestCase):
         with open(path, "w") as f:
             f.write(text)
         return path
+
+    def hello(self, settings_lines="Repo: me/hello\n- [x] Fetch", sections=HELLO):
+        return self.note(tool_note(settings_lines, sections))
 
     def read(self, name="hello"):
         with open(os.path.join(self.tasks, "tools", name + ".md")) as f:
@@ -222,20 +302,23 @@ class ToolInstallTest(unittest.TestCase):
     def installed(self, name="hello"):
         return tools.current(self.agent_tools, name)
 
-    def test_a_tool_is_installed_from_its_note_tested_and_said_in_the_note(self):
-        self.note("Repo: me/hello\n- [x] Fetch\n")
+    def test_a_tool_is_installed_from_its_note_and_repository_tested_and_said_in_the_note(self):
+        self.hello()
         self.tend()
         folder = self.installed()
-        self.assertIsNotNone(folder, self.logged)
+        self.assertIsNotNone(folder, self.read())
         self.assertEqual(open(os.path.join(folder, "built.txt")).read(), "built\n")
+        self.assertEqual(open(os.path.join(folder, "data.txt")).read(), "the program's own data\n")
         self.assertFalse(os.path.exists(os.path.join(folder, ".git")))
         note = self.read()
+        self.assertTrue(note.startswith("## About\n\nSays hello.\n\n## Settings\n"), note)
         self.assertIn("On this server: yes: `", note)
         self.assertIn("First version", note)
         self.assertIn("its self-test passed", note)
         self.assertIn("> - Commands: `hello`, Says hello, once setup has run", note)
-        self.assertIn(f"> - Its standing guide: about {round(len(GUIDE) / 4):,} tokens", note)
+        self.assertIn(f"> - Its standing guide: about {round(len(GUIDE.strip()) / 4):,} tokens", note)
         self.assertIn("- [x] Fetch", note)
+        self.assertIn(HELLO.strip(), note, "the note's own sections stay as written")
         self.assertIn("`hello`: yes: `", "\n".join(self.d.tools_section()))
         # Looked at again when visor next looks for its own updates: nothing new, nothing done.
         self.clock += self.d.wait("update_every")
@@ -243,47 +326,74 @@ class ToolInstallTest(unittest.TestCase):
         self.assertEqual(self.installed(), folder)
         self.assertTrue(any("up to date" in line for line in self.logged), self.logged)
 
-    def test_it_follows_its_branch_and_keeps_the_version_before_until_a_new_one_passes(self):
-        self.note("Repo: me/hello\n- [x] Fetch\n")
+    def test_a_tool_with_no_repository_is_its_note_alone(self):
+        sections = ("## Commands\n\n### greet\n\n" + block("# Greets\necho greetings") + "\n## Self-test\n\n"
+                    + block("greet"))
+        self.note(tool_note("- [x] Fetch", sections), name="greeter")
+        self.tend()
+        folder = self.installed("greeter")
+        self.assertIsNotNone(folder, self.read("greeter"))
+        self.assertIn("On this server: yes: version `", self.read("greeter"))
+        status, said = tools.walled("greeter", folder, "greet", tools.COMMANDS_DIR, self.tmp.name)
+        self.assertEqual((status, said.strip()), (0, "greetings"))
+
+    def test_a_changed_script_installs_it_again_and_a_changed_guide_is_only_read_again(self):
+        self.hello()
         self.tend()
         first = self.installed()
-        self.commit({"bin/hello": "#!/bin/sh\n# Says hello\necho broken; exit 3\n"}, "Break it")
+        self.note(self.read().replace("Run `hello` to be greeted.", "Run hello.", 1))
+        self.tend()
+        self.assertEqual(self.installed(), first, "a guide alone installs nothing")
+        self.assertTrue(open(os.path.join(first, ".visor", "guide.md")).read().startswith("Run hello."))
+        self.note(self.read().replace("echo hello", "echo hello there"))
+        self.tend()
+        second = self.installed()
+        self.assertNotEqual(second, first, "a changed script is a new version")
+        self.assertTrue(os.path.isdir(first), "the version before stays, for a round still using it")
+        self.note(self.read().replace("echo hello there", "echo hi"))
+        self.tend()
+        self.assertFalse(os.path.exists(first), "and the one before that goes")
+        self.assertTrue(os.path.isdir(second))
+
+    def test_it_follows_its_branch_and_keeps_the_version_before_until_a_new_one_passes(self):
+        self.hello(sections=HELLO.replace("echo hello", "grep -q good /opt/tools/hello/data.txt && echo hello"))
+        self.commit({"data.txt": "good\n"}, "Good data")
+        self.tend()
+        first = self.installed()
+        self.assertIsNotNone(first, self.read())
+        self.commit({"data.txt": "broken\n"}, "Break it")
         self.clock += self.d.wait("update_every")
         self.tend()
         self.assertEqual(self.installed(), first)
         note = self.read()
-        self.assertRegex(note, r"could not be installed, so runs keep this one: its self-test failed \(exit 3\) "
-                               r"after (under a second|\d+ s): `hello`")
+        self.assertRegex(note, r"could not be installed, so runs keep this one: its self-test failed \(exit 1\) "
+                               r"after (under a second|\d+ s)")
         self.assertIn("> [!failure] What it printed, at the end", note)
-        self.assertIn("> broken", note)
         # The same broken commit is not tried again at every look.
         self.clock += self.d.wait("update_every")
         self.tend()
         self.assertEqual(self.installed(), first)
-        self.commit({"bin/hello": "#!/bin/sh\n# Says hello\necho hello again\n"}, "Mend it")
+        self.commit({"data.txt": "good again\n"}, "Mend it")
         self.clock += self.d.wait("update_every")
         self.tend()
         self.assertNotEqual(self.installed(), first)
-        self.assertFalse(os.path.exists(first))
         note = self.read()
         self.assertIn("Mend it", note)
         self.assertIn("> - New since the version before: Mend it (`", note)
         self.assertNotIn("[!failure]", note)
 
     def test_update_looks_now_and_clears(self):
-        self.note("Repo: me/hello\n- [x] Fetch\n")
+        self.hello()
         self.tend()
-        self.commit({"guide.md": "Shorter."}, "Shorten the guide")
+        self.commit({"data.txt": "newer\n"}, "Newer data")
         self.note(self.read().replace("- [ ] Update", "- [x] Update"))
         self.tend()
-        self.assertIn("Shorten the guide", self.read())
+        self.assertIn("Newer data", self.read())
         self.assertIn("- [ ] Update", self.read())
 
     def test_its_self_test_cannot_change_the_tool_and_its_setup_can(self):
-        self.commit({"visor-tool.json": json.dumps({"name": "hello", "commands": "bin", "guide": "guide.md",
-                                                     "setup": "echo built > {tool}/built.txt",
-                                                     "test": "touch {tool}/changed"})}, "Write in the tool")
-        self.note("Repo: me/hello\n- [x] Fetch\n")
+        self.hello(sections=HELLO.replace("\n## Self-test\n\n" + block("hello"),
+                                          "\n## Self-test\n\n" + block("touch {tool}/changed")))
         self.tend()
         self.assertIsNone(self.installed())
         note = self.read()
@@ -291,13 +401,10 @@ class ToolInstallTest(unittest.TestCase):
         self.assertIn("Read-only file system", note)
         self.assertEqual(os.listdir(os.path.join(self.agent_tools, "hello")), [".lock"])
 
-    def test_flatpak_apps_go_through_the_door_and_a_missing_one_is_installed_as_network_allows(self):
-        self.commit({"visor-tool.json": json.dumps({
-            "name": "hello", "commands": "bin", "guide": "guide.md",
-            "needs": {"flatpak": {"fakeapp": "org.example.FakeApp"}},
-            "setup": "cd {job} && fakeapp --path {tool} --out={job}/pages && echo built > {tool}/built.txt",
-            "test": "hello"})}, "Use an app")
-        self.note("Repo: me/hello\n- [x] Fetch\n")
+    def test_flatpak_apps_go_through_the_door_a_missing_one_is_installed_as_network_allows_and_kept_up_to_date(self):
+        sections = HELLO.replace(block("echo built > {tool}/built.txt"), block(
+            "cd {job} && fakeapp --path {tool} --out={job}/pages && echo built > {tool}/built.txt"))
+        self.hello("Repo: me/hello\nFlatpak: fakeapp = org.example.FakeApp\n- [x] Fetch", sections)
         self.tend()
         self.assertIsNone(self.installed())
         self.assertIn("it runs `org.example.FakeApp`, a flatpak app this server does not have, and with "
@@ -318,72 +425,24 @@ class ToolInstallTest(unittest.TestCase):
         self.assertIn(f"--filesystem={part}", run["args"])
         self.assertTrue(any(a.startswith("--out=") and a.endswith("/scratch/pages") for a in run["args"]), run)
         self.assertTrue(run["cwd"].endswith("/scratch"), run)
-        self.assertIn("> - Runs `org.example.FakeApp`, from flatpak (`c0ffeec0ff`)", self.read())
-
-    def test_its_readme_shows_below_about_and_is_never_read_back_as_the_owner_s(self):
-        self.commit({"README.md": "# Hello\n\nFor whoever runs the agents.\n\n## Costs\n\n```\n# not a heading\n```\n"},
-                    "A README")
-        self.note("Repo: me/hello\n- [x] Fetch\n")
-        self.tend()
-        note = self.read()
-        about, _, readme = note.partition(tools.README_HEAD)
-        self.assertIn("## About", about)
-        self.assertIn("### Hello\n", readme)
-        self.assertIn("#### Costs\n", readme)
-        self.assertIn("\n# not a heading\n", readme, "a code block is left as it is")
-        self.assertEqual(tools.read(note)[0]["about"], "")
-        # The owner's About stays theirs, and the README is written once, below it.
-        self.note(note.replace(tools.ABOUT_HINT, "Mine."))
-        self.tend()
-        note = self.read()
-        self.assertEqual(tools.read(note)[0]["about"], "Mine.")
-        self.assertEqual(note.count(tools.README_HEAD), 1)
-        # A new version's README replaces it.
-        self.commit({"README.md": "# Hello, again\n"}, "A new README")
+        self.assertIn("> - Runs `org.example.FakeApp`, from flatpak (`c0ffeec0ff`), kept up to date", self.read())
+        # At visor's next look for updates, the app is updated, and a new version of it is a new version of the tool.
+        open(os.path.join(self.apps, "org.example.FakeApp.newer"), "w").write("beef" * 10 + "\n")
         self.clock += self.d.wait("update_every")
         self.tend()
-        self.assertIn("### Hello, again", self.read())
-        self.assertNotIn("For whoever runs the agents.", self.read())
-
-    def test_its_own_settings_are_lines_of_its_note_and_a_changed_one_installs_it_again(self):
-        self.commit({"visor-tool.json": json.dumps({
-            "name": "hello", "commands": "bin", "guide": "guide.md",
-            "options": {"Greeting": {"default": "hello", "means": "What it says"}},
-            "setup": "echo built > {tool}/built.txt && cp {tool}/.visor-options.json {tool}/seen.json",
-            "test": "hello"})}, "Settings")
-        self.note("Repo: me/hello\n- [x] Fetch\n")
-        self.tend()
-        first = self.installed()
-        self.assertIsNotNone(first, self.read())
-        note = self.read()
-        self.assertIn("Network: no\nGreeting: hello\n", note)
-        self.assertIn("| `Greeting:` | What it says | hello |", note)
-        self.assertEqual(json.load(open(os.path.join(first, "seen.json"))), {"greeting": "hello"})
-        # Nothing changed: nothing done.
-        self.clock += self.d.wait("update_every")
-        self.tend()
-        self.assertEqual(self.installed(), first)
-        # A changed value: the same commit, installed again with it.
-        self.note(note.replace("Greeting: hello", "Greeting: hi there"))
-        self.tend()
-        again = self.installed()
-        self.assertNotEqual(again, first)
-        self.assertEqual(json.load(open(os.path.join(again, "seen.json"))), {"greeting": "hi there"})
-        self.assertIn("Greeting: hi there\n", self.read())
-        self.assertEqual(json.load(open(os.path.join(again, tools.OPTIONS_FILE))), {"greeting": "hi there"})
+        self.assertIn(["update", "--user", "--noninteractive", "-y", "org.example.FakeApp"],
+                      [json.loads(line)["args"] for line in open(self.asked)])
+        self.assertNotEqual(self.installed(), folder)
+        self.assertIn("> - Runs `org.example.FakeApp`, from flatpak (`beefbeefbe`)", self.read())
 
     def test_a_failed_install_says_why_in_the_note_with_what_its_apps_did(self):
         open(os.path.join(self.apps, "org.example.FakeApp"), "w").write("c0ffee\n")
-        self.commit({"visor-tool.json": json.dumps({
-            "name": "hello", "commands": "bin", "guide": "guide.md",
-            "needs": {"flatpak": {"fakeapp": "org.example.FakeApp"}},
-            "setup": "fakeapp --abort {tool}"})}, "Crash")
-        self.note("Repo: me/hello\n- [x] Fetch\n")
+        self.hello("Repo: me/hello\nFlatpak: fakeapp = org.example.FakeApp\n- [x] Fetch",
+                   HELLO.replace(block("echo built > {tool}/built.txt"), block("fakeapp --abort {tool}")))
         self.tend()
         self.assertIsNone(self.installed())
         note = self.read()
-        self.assertRegex(note, r"its setup failed \(exit 134, a crash \(SIGABRT\)\) after (under a second|\d+ s): "
-                               r"`fakeapp --abort \{tool\}`")
+        self.assertRegex(note, r"its setup failed \(exit 134, a crash \(SIGABRT\)\) after (under a second|\d+ s)")
         self.assertIn("> [!failure] What it printed, at the end", note)
         self.assertIn("> the app ran with:", note)
         self.assertIn("> [!failure] What the app door saw: each app it ran then, and how that ended", note)
@@ -391,7 +450,7 @@ class ToolInstallTest(unittest.TestCase):
         self.assertRegex(note, r"> \[\d\d:\d\d:\d\d\] fakeapp: exit ")
 
     def test_delete_removes_it_and_keeps_the_note(self):
-        self.note("Repo: me/hello\n- [x] Fetch\n")
+        self.hello()
         self.tend()
         self.assertIsNotNone(self.installed())
         self.note(self.read().replace("- [ ] Delete", "- [x] Delete").replace("- [x] Fetch", "- [ ] Fetch"))
@@ -402,24 +461,23 @@ class ToolInstallTest(unittest.TestCase):
         self.assertIn("- [ ] Delete", note)
         self.assertIn("- [ ] Fetch", note)
         self.assertIn("Deleted from this server on", note)
+        self.assertIn(HELLO.strip(), note, "and its sections with it")
 
-    def test_a_repository_with_no_manifest_or_no_such_branch_is_said_in_the_note(self):
-        self.note("Repo: me/hello\nBranch: nowhere\n- [x] Fetch\n")
+    def test_a_repository_with_no_such_branch_is_said_in_the_note(self):
+        self.hello("Repo: me/hello\nBranch: nowhere\n- [x] Fetch")
         self.tend()
         self.assertIn("On this server: no: the repository has no branch `nowhere`: check `Branch:`.", self.read())
-        self.git("rm", "--quiet", "visor-tool.json")
-        self.git("commit", "--quiet", "-m", "No manifest")
-        self.note(self.read().replace("Branch: nowhere", "Branch: main"))
-        self.tend()
-        self.assertIn("the repository has no `visor-tool.json` at its top", self.read())
 
     def test_a_note_with_problems_says_them_and_installs_nothing(self):
-        self.note("Repo:\n- [x] Fetch\n")
+        self.hello("Repo: not a repo\n- [x] Fetch")
         self.tend()
-        self.assertIn("> [!warning] Visor cannot install this tool until this is fixed\n> - `Repo:` is empty",
+        self.assertIn("> [!warning] Visor cannot install this tool until this is fixed\n> - `Repo: not a repo`",
                       self.read())
+        self.assertTrue(self.read().startswith("## About\n\nSays hello.\n\n> [!warning]"), "said under About")
         self.assertIsNone(self.d.tool_job)
         self.assertIn("## Tools", "\n".join(self.d.tools_section()))
+        self.d.sync_tools()
+        self.assertEqual(self.read().count("[!warning]"), 1, "said once, however often it is written back")
 
     def fake_apt(self, packages):
         """apt-get and apt-cache stand-ins, first on the PATH: Ubuntu's archive is a folder of packages built here,
@@ -465,14 +523,12 @@ class ToolInstallTest(unittest.TestCase):
         os.environ["PATH"] = fakes + os.pathsep + path
         self.addCleanup(os.environ.__setitem__, "PATH", path)
 
-    @unittest.skipUnless(shutil.which("dpkg-deb") and shutil.which("dpkg-query"), "needs.apt needs dpkg")
+    @unittest.skipUnless(shutil.which("dpkg-deb") and shutil.which("dpkg-query"), "Apt: needs dpkg")
     def test_ubuntu_packages_it_needs_are_fetched_as_network_allows_and_unpacked_for_its_walls(self):
         self.fake_apt({"visor-greeter": {"usr/bin/greeter": "#!/bin/sh\necho greeted, with $LD_LIBRARY_PATH\n",
                                          "usr/lib/x86_64-linux-gnu/libgreet.so.1": ""}})
-        self.commit({"visor-tool.json": json.dumps({"name": "hello", "commands": "bin", "guide": "guide.md",
-                                                     "needs": {"apt": ["visor-greeter"]}, "test": "greeter"})},
-                    "Needs a package")
-        self.note("Repo: me/hello\n- [x] Fetch\n")
+        self.hello("Repo: me/hello\nApt: visor-greeter\n- [x] Fetch",
+                   HELLO.replace("\n## Self-test\n\n" + block("hello"), "\n## Self-test\n\n" + block("greeter")))
         self.tend()
         self.assertIsNone(self.installed())
         self.assertIn("it needs `visor-greeter` from Ubuntu's archive, and with `Network: no` visor may not fetch them",
@@ -485,10 +541,9 @@ class ToolInstallTest(unittest.TestCase):
         self.assertEqual(asked, [["download", "visor-greeter"]], "only what this machine lacks: not libc6")
         self.assertTrue(os.path.isfile(os.path.join(folder, tools.APT_DIR, "root", "usr", "bin", "greeter")))
         self.assertFalse(os.path.exists(os.path.join(folder, tools.APT_DIR, "root.debs")), "the packages themselves go")
-        note = self.read()
-        self.assertIn("> - Ubuntu packages, unpacked for it and never installed: `visor-greeter` 1.0-1", note)
+        self.assertIn("> - Ubuntu packages, unpacked for it and never installed: `visor-greeter` 1.0-1", self.read())
         # Its self-test ran the program in the tool's wall, with the package's libraries found.
-        status, said = tools.walled("hello", folder, "greeter", "bin", self.tmp.name)
+        status, said = tools.walled("hello", folder, "greeter", tools.COMMANDS_DIR, self.tmp.name)
         self.assertEqual(status, 0, said)
         self.assertIn("greeted, with /opt/tools/hello/.visor-apt/root/usr/lib/x86_64-linux-gnu:", said)
 
@@ -500,11 +555,8 @@ class ToolInstallTest(unittest.TestCase):
         os.environ["PATH"] = fakes + os.pathsep + path
         self.addCleanup(os.environ.__setitem__, "PATH", path)
         open(os.path.join(self.apps, "org.example.FakeApp"), "w").write("c0ffee\n")
-        self.commit({"visor-tool.json": json.dumps({
-            "name": "hello", "commands": "bin", "guide": "guide.md",
-            "needs": {"flatpak": {"fakeapp": "org.example.FakeApp"}, "display": True},
-            "test": "fakeapp --draw {job}"})}, "Draws")
-        self.note("Repo: me/hello\n- [x] Fetch\n")
+        self.hello("Repo: me/hello\nFlatpak: fakeapp = org.example.FakeApp\nDisplay: yes\n- [x] Fetch",
+                   HELLO.replace("\n## Self-test\n\n" + block("hello"), "\n## Self-test\n\n" + block("fakeapp --draw {job}")))
         self.tend()
         folder = self.installed()
         self.assertIsNotNone(folder, self.read())
@@ -525,6 +577,21 @@ def load_model_door():
     return module
 
 
+# The greeting tool's note, for a round given it: a starter, a check as the agent saves, steps after the round,
+# a step before the agent starts, tests, rules, and its flatpak app.
+GREETING = ("## Guide\n\nWrite a greeting, starting with hello.\n\n## Rules\n\nGreet kindly.\n\n"
+            "## Starter\n\n### start.greeting\n\n" + block("hello", "")
+            + "\n## Prepare\n\n" + block("echo prepared > {job}/prepared.txt")
+            + "\n## Tests\n\n" + block("grep -q hello {job}/*.greeting && echo all greetings pass")
+            + "\n## Check (*.greeting)\n\n" + block("greet-check {file}")
+            + "\n## Final (*.greeting)\n\n### Draw it\n\n" + block("greet-draw {file}")
+            + "\n## Commands\n\n### hello\n\n" + block("# Says hi\necho hi")
+            + "\n### greet-check\n\n" + block('# Checks a greeting\ngrep -q "^hello" "$1" || { echo "$1: a greeting '
+                                             'starts with hello"; exit 1; }')
+            + "\n### greet-draw\n\n" + block('# Draws a greeting\nprintf PNG > "${1%.greeting}.png" && echo "drew '
+                                            '${1##*/}"'))
+
+
 @unittest.skipUnless(shutil.which("bwrap") and shutil.which("socat"), "a run with tools needs bubblewrap and socat")
 class ToolRunTest(unittest.TestCase):
     """A round given a tool: its folder and commands in the agent's wall, its flatpak app through the app door, what
@@ -534,24 +601,9 @@ class ToolRunTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         root = self.tmp.name
         self.tool = os.path.join(root, "agent-tools", "hello", "abc-1")
-        files = {
-            tools.MANIFEST: json.dumps({"name": "hello", "commands": "bin", "guide": "guide.md", "starter": "start.greeting",
-                                        "needs": {"flatpak": {"fakeapp": "org.example.FakeApp"}},
-                                        "check": {"files": "*.greeting", "run": "greet-check {file}"},
-                                        "final": {"files": "*.greeting", "run": "greet-draw {file}"}}),
-            "guide.md": "Write a greeting, starting with hello.",
-            "start.greeting": "hello\n",
-            "bin/hello": "#!/bin/sh\n# Says hi\necho hi\n",
-            "bin/greet-check": '#!/bin/sh\n# Checks a greeting\ngrep -q "^hello" "$1" || { echo "$1: a greeting starts '
-                               'with hello"; exit 1; }\n',
-            "bin/greet-draw": '#!/bin/sh\n# Draws a greeting\nprintf PNG > "${1%.greeting}.png" && echo "drew ${1##*/}"\n'}
-        for name, text in files.items():
-            path = os.path.join(self.tool, name)
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w") as f:
-                f.write(text)
-            if name.startswith("bin/"):
-                os.chmod(path, 0o755)
+        tool, problems = tools.read(tool_note("Flatpak: fakeapp = org.example.FakeApp", GREETING))
+        self.assertEqual(problems, [])
+        tools.write_note_files(self.tool, tools.definition(tool))
         self.work = os.path.join(root, "work", "run1")
         os.makedirs(os.path.join(self.work, ".git"))
         self.out = os.path.join(root, "results", "tools")
@@ -573,10 +625,11 @@ class ToolRunTest(unittest.TestCase):
         self.assertIn("Whenever you save a file a tool checks, visor checks it for you", prompt)
         self.assertIn("## hello\n\nIts folder, read-only: /opt/tools/hello\n", prompt)
         self.assertIn("- `greet-check`: Checks a greeting\n", prompt)
-        self.assertIn("to copy and change rather than start from nothing: /opt/tools/hello/start.greeting", prompt)
+        self.assertIn("to copy and change rather than start from nothing: /opt/tools/hello/.visor/starter/start.greeting",
+                      prompt)
         self.assertIn("Write a greeting, starting with hello.", prompt)
         self.assertEqual(open(os.path.join(self.out, "binds")).read(), f"{self.tool}\t/opt/tools/hello\n")
-        self.assertEqual(open(os.path.join(self.out, "path")).read(), "/opt/tools/hello/bin\n")
+        self.assertEqual(open(os.path.join(self.out, "path")).read(), "/opt/tools/hello/.visor/commands\n")
         door = json.load(open(os.path.join(self.out, "door.json")))
         self.assertEqual(door, {"apps": {"fakeapp": "org.example.FakeApp"}, "screens": [],
                                 "maps": [f"/opt/tools/hello={self.tool}:ro", f"{self.work}={self.work}"]})
@@ -584,7 +637,21 @@ class ToolRunTest(unittest.TestCase):
                          ["greet-check {file}"])
         self.assertEqual([[s["run"] for s in c["steps"]] for c in json.load(open(os.path.join(self.out, "finals.json")))],
                          [["greet-draw {file}"]])
+        self.assertEqual([c["run"] for c in json.load(open(os.path.join(self.out, "prepare.json")))],
+                         ["echo prepared > {job}/prepared.txt"])
+        self.assertEqual(open(os.path.join(self.out, "rules.md")).read(), "Greet kindly.\n")
         self.assertTrue(os.access(os.path.join(self.out, "apps", "fakeapp"), os.X_OK))
+
+    def test_its_step_before_the_agent_and_its_tests_run_on_the_whole_workspace(self):
+        log = open(os.path.join(self.tmp.name, "hooks.log"), "w+")
+        self.assertEqual(tools.run_hooks(self.out, self.work, "prepare", log=log), 0)
+        self.assertEqual(open(os.path.join(self.work, "prepared.txt")).read(), "prepared\n")
+        open(os.path.join(self.work, "a.greeting"), "w").write("goodbye\n")
+        self.assertEqual(tools.run_hooks(self.out, self.work, "tests", log=log), 1)
+        open(os.path.join(self.work, "a.greeting"), "w").write("hello\n")
+        self.assertEqual(tools.run_hooks(self.out, self.work, "tests", log=log), 0)
+        log.seek(0)
+        self.assertIn("all greetings pass", log.read())
 
     def test_in_the_agent_s_wall_the_tool_is_read_only_its_commands_run_and_its_app_goes_through_the_door(self):
         import getpass
@@ -607,13 +674,14 @@ class ToolRunTest(unittest.TestCase):
                 break
             time.sleep(0.05)
         env = dict(os.environ, HOME=home, VISOR_TOOL_BINDS=os.path.join(self.out, "binds"),
-                   VISOR_TOOL_PATH="/opt/tools/hello/bin")
+                   VISOR_TOOL_PATH="/opt/tools/hello/.visor/commands")
         done = subprocess.run([os.path.join(tools.HERE, "wall.sh"), self.work, wall, logs, "rw", "bash", "-c",
                                f'echo "$PATH"; hello; touch /opt/tools/hello/x 2>&1; '
                                f'cd {self.work} && fakeapp --path /opt/tools/hello --out={self.work}/pages'],
                               capture_output=True, text=True, env=env, timeout=60)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertTrue(done.stdout.startswith("/run/visor/apps:/opt/tools/hello/bin:/opt/visor/inside:"), done.stdout)
+        self.assertTrue(done.stdout.startswith("/run/visor/apps:/opt/tools/hello/.visor/commands:/opt/visor/inside:"),
+                        done.stdout)
         self.assertIn("\nhi\n", done.stdout)
         self.assertIn("Read-only file system", done.stdout)
         run = [json.loads(line) for line in open(self.asked)][-1]
@@ -644,6 +712,27 @@ class ToolRunTest(unittest.TestCase):
         door.with_tool_checks(asked)
         self.assertEqual(door.told[-1][1], "Visor checked cards/a.greeting again with `greet-check cards/a.greeting`: "
                                            "no problems now.")
+
+    def test_a_check_of_the_whole_workspace_runs_once_when_what_it_covers_changes(self):
+        door = load_model_door().Door
+        entry = json.load(open(os.path.join(self.out, "checks.json")))[0]
+        script = 'cd {job}\nfor f in *.greeting; do grep -q "^hello" "$f" || echo "$f"; done'
+        door.tool_checks = [dict(entry, run=script, each=tools.each_file(script))]
+        self.assertFalse(door.tool_checks[0]["each"])
+        door.work, door.told, door.tool_seen, door.tool_told = self.work, [], {}, {}
+        for name in ("a", "b"):
+            open(os.path.join(self.work, f"{name}.greeting"), "w").write("hello\n")
+        asked = {"messages": [{"role": "user", "content": "go"}]}
+        door.with_tool_checks(asked)
+        self.assertEqual(door.told, [], "a first look that finds nothing says nothing")
+        open(os.path.join(self.work, "b.greeting"), "w").write("goodbye\n")
+        door.with_tool_checks(asked)
+        (_, said), = door.told
+        self.assertIn("Visor checked the `*.greeting` files with hello's check after your last change. It passed, "
+                      "and it said this:\n\nb.greeting", said)
+        open(os.path.join(self.work, "b.greeting"), "w").write("hello again\n")
+        door.with_tool_checks(asked)
+        self.assertIn("again with hello's check: no problems now.", door.told[-1][1])
 
     def test_after_the_round_what_it_made_is_checked_again_and_an_errand_s_files_are_kept(self):
         old = os.path.join(self.work, "old.greeting")

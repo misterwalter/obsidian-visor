@@ -21,7 +21,7 @@ import retention
 import server_note
 
 from dispatcher.notes import (
-                              _changed, _is_godot, _stamp, append_to_note, flagged, FOLDERS, HERE, move,
+                              _changed, _stamp, append_to_note, flagged, FOLDERS, HERE, move,
                               parse_header, REPLY_HEADING, split_note, write_file)
 
 
@@ -257,7 +257,6 @@ class Config:
             return
         fresh = projects.panel(name, project, models, self.default_model,
                                remote="" if project["folder"] else self._remote(name),
-                               godot=not project["folder"] and _is_godot(project["source"]),
                                problems=problems, changes=listed)
         if fresh != text:
             if not os.path.isdir(os.path.dirname(path)):
@@ -420,14 +419,14 @@ class Config:
             raise ProjectError(f"cloning `{repo}` from GitHub took more than half an hour, and was stopped.")
         if cloned.returncode != 0:
             raise ProjectError(f"could not clone `{repo}` from GitHub: {cloned.stderr.strip()[-400:]}")
-        tests = (header["tests"] or "").strip() or ("" if _is_godot(target) else projects.detect_tests(target) or "")
-        kind = "a Godot project" if _is_godot(target) else "not a Godot project"
-        said = f"Cloned `{repo}` to `{target}`: {kind}."
+        tests = (header["tests"] or "").strip() or projects.detect_tests(target) or ""
+        said = f"Cloned `{repo}` to `{target}`."
         if tests:
             said += (f" Its tests run with `{tests}`" + ("" if header["tests"] else ", which visor found") + ".")
-        elif not _is_godot(target):
+        else:
             said += (" Visor found no way to run its tests. Before it can build, write the command on the "
-                     f"`Tests:` line of its note, `{name}.md`, or `Tests: none` to build without tests.")
+                     f"`Tests:` line of its note, `{name}.md`; or give it a tool with tests of its own on its "
+                     "`Tools:` line (`Tools: godot` for a Godot project); or `Tests: none` to build without tests.")
         return {"source": target, "folder": False, "tests": tests, "model": model}, said
 
     def unwritable(self):

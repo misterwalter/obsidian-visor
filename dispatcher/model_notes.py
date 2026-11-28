@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 import urllib.request
 
@@ -256,7 +257,7 @@ class ModelNotes:
             way, why_not = self.internet()
             if way is None:
                 return f"waiting for a way to the internet: {why_not}"
-            return "waiting to be fetched, when visor is next idle"
+            return "waiting to be fetched, one download at a time, even while a job runs"
         return f"not downloaded: no `{missing[0]}`"
 
     def _ollama_has(self, tags, name):
@@ -316,7 +317,8 @@ class ModelNotes:
                     f"the new name; that other `{tag}` is then listed in `VISOR.md`, under the models no note names")
         job = self._ollama_job(name, model, tags)
         if job:
-            return "waiting to be " + ("registered from its Modelfile" if job[0] == "create" else "pulled") +                    ", when visor is next idle"
+            return ("waiting to be registered from its Modelfile, when visor is next idle" if job[0] == "create" else
+                    "waiting to be pulled, one download at a time, even while a job runs")
         if self._ollama_has(tags, tag):
             if model["kind"] != "language":
                 return "yes"
@@ -338,9 +340,17 @@ class ModelNotes:
         return (f"no: its recipe is made `FROM {models.recipe_from(model)}`, which is not on this server; "
                 "tick `Fetch` to have it downloaded")
 
-    def fetch_models(self, idle):
-        """Look in on a download, and start the next one when visor is idle: a model whose note
-        has `Fetch` ticked, whose file is missing, and which has not failed since visor started."""
+    def fetch_models(self, idle, notes=True):
+        """Look in on a download, and start the next: a model whose note has `Fetch` ticked, whose file is
+        missing, and which has not failed since visor started. A download (a file, or `ollama pull`), which takes
+        only the network and the disk, starts whether a job is running or not; registering a model from its
+        recipe (`ollama create`), deleting and tidying wait for visor to be idle. With notes, the model notes
+        are written as it goes; the look taken during a job (dispatch.py) leaves them to the pass after it.
+        Called from the main loop and that look both, one at a time."""
+        with self.__dict__.setdefault("_fetch_lock", threading.RLock()):
+            return self._fetch_models(idle, notes)
+
+    def _fetch_models(self, idle, notes):
         if self.fetching:
             done = self.fetching["process"].poll()
             if done is None:
@@ -365,15 +375,17 @@ class ModelNotes:
                 key = (name, self.fetching["file"]) if self.fetching.get("file") else name
                 self.fetch_said[key] = (self.fetching["asked"], said)
             self.fetching = None
-            self.sync_models()
+            if notes:
+                self.sync_models()
             return
-        if not idle:
-            return
-        # What a note needs and this server already has the weights for comes first, since it takes moments and
-        # a job may be waiting on it; then what the owner asked to be deleted or noted; then downloads.
-        if self._register_next(local_only=True) or self._delete_next() or self._tend_loose():
-            return
-        if self._register_next(local_only=False):
+        if idle:
+            # What a note needs and this server already has the weights for comes first, since it takes moments
+            # and a job may be waiting on it; then what the owner asked to be deleted or noted; then downloads.
+            if self._register_next(local_only=True, notes=notes) or self._delete_next() or self._tend_loose():
+                return
+            if self._register_next(local_only=False, notes=notes):
+                return
+        elif self._register_next(local_only=False, pulls_only=True, notes=notes):
             return
         way, _ = self.internet()
         if way is None:
@@ -402,13 +414,15 @@ class ModelNotes:
                 self.fetching = {"name": name, "file": item["file"], "part": part, "target": item["target"],
                                  "sha": item["sha-256"], "started": _stamp(), "asked": asked, "process": process}
                 self.log(f"fetching `{item['file']}` for model {name} from {item['download']}")
-                self.sync_models()
+                if notes:
+                    self.sync_models()
                 return
 
-    def _register_next(self, local_only):
+    def _register_next(self, local_only, pulls_only=False, notes=True):
         """Register one language or vision model from its recipe, or pull it, as its note asks; with local_only,
-        only one whose weights are already here, which takes moments. Ollama downloads directly, not through the
-        VPN: it is a service of its own, and cannot be led through the tunnel. Whether one was started."""
+        only one whose weights are already here, which takes moments; with pulls_only, only a pull, a download
+        alone, which may go on while a job runs. Ollama downloads directly, not through the VPN: it is a service
+        of its own, and cannot be led through the tunnel. Whether one was started."""
         tags = None
         for name, model in sorted({**self.language, **models.usable(self.model_notes, "vision")}.items()):
             tags = self._in_ollama() if tags is None else tags
@@ -421,7 +435,7 @@ class ModelNotes:
             if self.fetch_said.get(name, (None,))[0] == asked:
                 continue
             job = self._ollama_job(name, model, tags)
-            if not job or (local_only and not self._weights_here(model, tags)):
+            if not job or (local_only and not self._weights_here(model, tags)) or (pulls_only and job[0] != "pull"):
                 continue
             part = os.path.join(self.state_dir, "downloads", f"ollama-{slug(name)}")
             os.makedirs(os.path.dirname(part), exist_ok=True)
@@ -446,7 +460,8 @@ class ModelNotes:
                              "process": process}
             self.log(f"{' '.join(command[:3])}: model {name}")
             self.deleted_said.pop(name, None)
-            self.sync_models()
+            if notes:
+                self.sync_models()
             return True
         return False
 

@@ -24,6 +24,7 @@ import tools
 from dispatcher.notes import (
                               _changed, _link, _stamp, error_said, FLAG, HERE, IDLE, MEDIA_ROUNDS, SCHEDULED,
                               write_file)
+import dispatcher.server
 from dispatcher.server import lock_said, visor_job
 
 
@@ -36,9 +37,9 @@ QUEUE_ORDER = ("In the order it runs: yours (your notes, the game turns you aske
 
 # What STATUS.md says above its downloads and updates (upkeep_status).
 UPKEEP_SAID = ("What visor does beside your notes: the models and tools it fetches, its own updates, and the jobs "
-               "it set up to run on this server by themselves. A download or an install starts when visor is next "
-               "idle, one at a time, and carries on beside whatever runs next. Each model's and tool's own note "
-               "says more.")
+               "it set up to run on this server by themselves. A model's download starts at visor's next look, "
+               "one at a time, even while a job runs. Registering a model from its recipe, deleting one, and "
+               "installing a tool wait until visor is idle. Each model's and tool's own note says more.")
 RECENT_DAYS = 7          # how far back `Recent` in it goes
 STANDING_EVERY = 300     # seconds between asking systemd about the standing jobs
 
@@ -348,7 +349,7 @@ class Status:
         if kept and 0 <= self.now() - kept[0] < STANDING_EVERY:
             return kept[1]
         found = []
-        for timer in sorted(glob.glob(os.path.join(HERE, "systemd", "*.timer"))):
+        for timer in sorted(glob.glob(os.path.join(dispatcher.server.UNITS, "*.timer"))):
             name = os.path.basename(timer)[:-len(".timer")]
             shown = self._systemd_show(name)
             if shown:

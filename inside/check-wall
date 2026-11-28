@@ -116,12 +116,5 @@ if [ "$status" = 400 ]; then ok "model door passes chat requests"; else fail "mo
 status="$(http_status GET /api/tags)"
 if [ "$status" = 403 ]; then ok "model door refuses everything else"; else fail "model door: GET /api/tags got $status, expected 403"; fi
 
-answer="$("$(dirname "$(realpath "$0")")/door-request" bogus 2>&1)"; status=$?
-if [ "$status" = 2 ] && [[ "$answer" == *"accepts only"* ]]; then
-  ok "test door refuses unknown requests"
-else
-  fail "test door: unknown request got status $status: $answer"
-fi
-
 [ "$failed" = 0 ] && echo "WALL_OK"
 exit "$failed"

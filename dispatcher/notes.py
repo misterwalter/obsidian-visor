@@ -241,10 +241,6 @@ def _changed(path):
     return max(st.st_mtime, st.st_ctime)
 
 
-def _is_godot(source):
-    return os.path.exists(os.path.join(source, "project.godot"))
-
-
 # Repeating notes wait here between their runs (schedule.py says when); visor makes each folder when
 # it first needs it.
 SCHEDULED = schedule.SCHEDULED

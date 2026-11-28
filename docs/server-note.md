@@ -61,7 +61,7 @@ Each on/off setting is a single box: ticked is on, unticked is off.
   ([Tools](tools.md)).
 - **Health:** Ollama answering, and which version, the graphics card and what uses it, free disk
   for results and image models, free memory, anything `dispatch.py check`
-  finds missing, and visor's standing jobs (the nightly Godot update): when
+  finds missing, and visor's standing jobs (its systemd timers): when
   each last ran, how that ended, and when it runs next. What is being fetched,
   installed or updated now is in `STATUS.md`, under **Downloads and updates**.
 

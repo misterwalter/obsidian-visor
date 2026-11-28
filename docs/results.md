@@ -32,7 +32,7 @@ says how many runs are kept.
   - `harness-log/` the harness's own records, written from inside the sandbox
   - `system-prompt.txt`, `prompt.txt` exactly what the agent was told
   - `wall-check.log` the sandbox's self-check, run before the agent started
-  - `model-door.log`, `godot-door.log` what passed through the doors and what was refused
+  - `model-door.log`, `app-door.log` what passed through the doors and what was refused
   - `net-door.log` for a run given the web: every destination it connected to,
     and what was refused or failed
   - `memory.log` one line a minute: free memory, swapping, major page faults,

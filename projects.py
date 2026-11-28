@@ -41,7 +41,8 @@ NOTES = {
 REACH = network.LINES
 # What a note that names no project (an `Agent:` errand) stands at for each line it leaves out: every
 # setting's default, and no source, tests or model of its own.
-NONE = {"source": None, "folder": False, "tests": "", "model": None, retention.KEY: "", **{key: "" for key in REACH},
+NONE = {"source": None, "folder": False, "tests": "", "model": None, retention.KEY: "", "tools": "",
+        **{key: "" for key in REACH},
         **{key: choices[0] for key, choices in CHOICES.items()}}
 CHANGES = "## Changes"
 KEPT_CHANGES = 15
@@ -109,7 +110,8 @@ def load(path):
         if bool(source) == bool(folder):
             raise ValueError(f"{path}: [{section}] needs either source (a repository) or folder (a plain folder)")
         project = {"source": source or folder, "folder": bool(folder), "tests": entry.get("tests", ""),
-                   "model": (entry.get("model") or "").strip().lower() or None}
+                   "model": (entry.get("model") or "").strip().lower() or None,
+                   "tools": (entry.get("tools") or "").strip()}
         if (entry.get(retention.KEY) or "").strip():
             if retention.problem(entry[retention.KEY]):
                 raise ValueError(f"{path}: [{section}] {retention.problem(entry[retention.KEY])}")
@@ -132,7 +134,7 @@ def save(path, projects):
         project = projects[name]
         lines.append(f"[project {name}]")
         lines.append(("folder = " if project["folder"] else "source = ") + project["source"])
-        for key in ("tests", "model") + tuple(CHOICES) + tuple(REACH) + (retention.KEY,):
+        for key in ("tests", "model", "tools") + tuple(CHOICES) + tuple(REACH) + (retention.KEY,):
             if project.get(key):
                 lines.append(f"{key} = {project[key]}")
         lines.append("")
@@ -147,7 +149,7 @@ def own_model(project, models):
     return project["model"] if project["model"] in models else DEFAULT
 
 
-def panel(name, project, models, default_model, remote="", godot=False, problems=(), changes=()):
+def panel(name, project, models, default_model, remote="", problems=(), changes=()):
     """The project's own note, whole."""
     lines = [f"# {name}", ""]
     if project["folder"]:
@@ -173,18 +175,19 @@ def panel(name, project, models, default_model, remote="", godot=False, problems
                 lines += network.shown(reach, project.get(reach))
         else:
             lines += settings.group(key.capitalize(), CHOICES[key], project[key], NOTES[key]) + [""]
+    lines += [f"Tools: {project.get('tools') or ''}".rstrip(), "",
+              "The tools every round on this project is given, each a note in `tools/`: `Tools: godot`, several with "
+              "commas. A task note's own `Tools:` line takes their place, and `Tools: none` there gives it none. "
+              "Left empty, none.", ""]
     if project["folder"]:
         pass
-    elif godot:
-        lines += ["A Godot project: visor runs its GUT suite, and no test command is needed. GUT must be in the "
-                  "project, in `addons/gut/` (GUT 9.x, for Godot 4), with a `.gutconfig.json` at its top saying "
-                  'where the tests are, such as `{"dirs": ["res://test/"], "include_subdirs": true}`. A build\'s '
-                  "reply says what went wrong if they cannot run.", ""]
     else:
         lines += ["Tests: " + (f"`{project['tests']}`" if project["tests"] else ""),
                   "", "The command that runs the project's tests, from the repository's top folder, inside the "
                   "sandbox: before and after every build. Left empty, visor looks for one the first time it "
-                  "builds (pytest, unittest, npm, cargo, go or make) and writes here what it found. "
+                  "builds (pytest, unittest, npm, cargo, go or make) and writes here what it found. A tool with tests of "
+                  "its own, on the `Tools:` line above (`godot`, for a Godot project's GUT suite), stands in for "
+                  "one. "
                   "`Tests: none` builds without tests, and then nothing checks a build.", ""]
     lines += [f"{retention.LINE}: {project.get(retention.KEY) or ''}".rstrip(), "",
               "How long the logs of this project's notes are kept after each note's last run, in days: their "
@@ -203,7 +206,7 @@ def read_panel(text, project, models):
     choices = dict(CHOICES, model=(DEFAULT,) + tuple(models))
     standing = dict(project, model=own_model(project, models))
     wanted, problems = {}, []
-    for entry in settings.scan(top, tuple(choices) + ("tests", retention.KEY) + tuple(REACH))[0]:
+    for entry in settings.scan(top, tuple(choices) + ("tests", "tools", retention.KEY) + tuple(REACH))[0]:
         # A link read as the name of what it points to, `Model: [[gemma]]` (settings.named).
         key, written = entry["key"], settings.named(entry["value"])
         boxes = None if entry["boxes"] is None else [(on, settings.named(c).strip()) for on, c in entry["boxes"]]
@@ -217,6 +220,11 @@ def read_panel(text, project, models):
         if key == "tests":
             if not project["folder"] and boxes is None:
                 wanted[key] = written.strip().strip("`").strip()
+            continue
+        if key == "tools":
+            if boxes is None:
+                wanted[key] = ", ".join(settings.named(n).strip() for n in re.split(r"[,;]+", written)
+                                        if settings.named(n).strip())
             continue
         if key in REACH:
             value = written.strip().strip("`").strip()
@@ -242,7 +250,7 @@ def read_panel(text, project, models):
         if wanted.get(key, standing.get(key)) == standing.get(key):
             wanted[key] = "yes" if on else "no"
     # In the note's own order, whichever way each was read.
-    order = ["model"] + list(CHOICES) + list(REACH) + ["tests", retention.KEY]
+    order = ["model"] + list(CHOICES) + list(REACH) + ["tools", "tests", retention.KEY]
     changed = {key: wanted[key] for key in sorted(wanted, key=lambda k: order.index(k) if k in order else len(order))
                if wanted[key] != (standing.get(key) or "")}
     earlier = [line for line in listed.splitlines() if re.match(r"^- \d{4}-", line)]

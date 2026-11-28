@@ -38,14 +38,6 @@ is one (with_a_question): a user message given as parts of text is made plain te
 at all, one is put after the system prompt telling the model to carry on. Each time is logged
 (`NO USER MESSAGE`), and the runner counts them in the report.
 
-In a build on a Godot project (MODEL_DOOR_GODOT, the workspace), the door also keeps the project's
-scripts compiling in front of the agent, so that it need not remember to check (with_godot_check):
-before passing a request on, it looks whether any script has changed since it last looked, and if one
-has, checks them all (bin/godot-check-all, under the Godot lock). When what fails to compile is not
-what the agent was last told, it puts a message after everything the agent has so far: what no longer
-compiles, file, line and error, or that everything compiles again. Like the owner's messages, it is put
-back in the same place in every later request. Each time is logged (`GODOT CHECK`).
-
 For a run given tools (MODEL_DOOR_CHECKS, what tools.prepare kept of their checks; MODEL_DOOR_WORK, the
 workspace), it does the same for each file a tool's check covers (with_tool_checks): changed since the last
 look, the file is checked in the tool's own wall, with the run's app door (MODEL_DOOR_APPS, MODEL_DOOR_SHIMS),
@@ -82,8 +74,6 @@ BYTES_PER_TOKEN = 4.0
 MAX_BODY = 64 * 1024 * 1024
 # The token counts arrive at the end of a reply, streamed or not.
 TAIL_BYTES = 8192
-GODOT_CHECK = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "bin", "godot-check-all")
-MOST_ERRORS = 20   # lines of errors the agent is told at once
 USAGE = {name: re.compile(rb'"%s"\s*:\s*(\d+)' % name.encode()) for name in ("prompt_tokens", "completion_tokens")}
 
 
@@ -103,11 +93,6 @@ class Door(http.server.BaseHTTPRequestHandler):
     repeats = 0        # how many requests in a row have carried that same move
     talk = None        # the folder of the owner's messages (MODEL_DOOR_TALK); None: no talking
     placed = {}        # each owner's message delivered: its id -> where it goes in the conversation
-    godot = None       # the Godot project whose scripts are kept compiling (MODEL_DOOR_GODOT); None: none
-    godot_lock = None  # the Godot lock, so that one Godot runs at a time (MODEL_DOOR_GODOT_LOCK)
-    godot_check = GODOT_CHECK
-    godot_seen = None  # the scripts as they were when last checked: {path: (modified, size)}
-    godot_told = None  # what the agent was last told does not compile; None: told nothing yet
     told = []          # the door's own messages in the conversation: (where it goes, text)
     tool_checks = []   # the checks of the run's tools (MODEL_DOOR_CHECKS, tools.prepare); [] for none
     work = None        # the workspace they look in (MODEL_DOOR_WORK)
@@ -158,82 +143,31 @@ class Door(http.server.BaseHTTPRequestHandler):
             return cls.repeats
 
     @classmethod
-    def godot_scripts(cls):
-        """The project's scripts as they are now: {path: (modified, size)}; a plugin's, in addons/, left out."""
-        found = {}
-        for top, dirs, files in os.walk(cls.godot):
-            dirs[:] = [d for d in dirs if not d.startswith(".") and not (top == cls.godot and d == "addons")]
-            for name in files:
-                if name.endswith(".gd"):
-                    path = os.path.join(top, name)
-                    try:
-                        stat = os.stat(path)
-                    except OSError:
-                        continue
-                    found[os.path.relpath(path, cls.godot)] = (stat.st_mtime_ns, stat.st_size)
-        return found
-
-    @classmethod
-    def with_godot_check(cls, request):
-        """When a script has changed since the last look, every script checked, and the agent told what no longer
-        compiles, or that everything compiles again, when that is not what it was last told."""
-        messages = request.get("messages")
-        if not cls.godot or not isinstance(messages, list) or not messages:
-            return
-        scripts = cls.godot_scripts()
-        if scripts == cls.godot_seen:
-            return
-        cls.godot_seen = scripts
-        command = [cls.godot_check, cls.godot]
-        if cls.godot_lock:
-            command = ["flock", cls.godot_lock] + command
-        try:
-            done = subprocess.run(command, capture_output=True, text=True, timeout=300)
-        except (OSError, subprocess.SubprocessError) as error:
-            log(f"GODOT CHECK could not run: {error}")
-            return
-        if not re.search(r"^CHECKED \d+ scripts", done.stdout, re.MULTILINE):
-            log(f"GODOT CHECK gave no verdict: {(done.stdout + done.stderr).strip()[-300:]}")
-            return
-        errors = tuple(line for line in done.stdout.splitlines() if line.startswith("res://"))
-        if cls.godot_told is not None and errors == cls.godot_told:
-            return
-        first = cls.godot_told is None
-        cls.godot_told = errors
-        if not errors and first:
-            return
-        if not errors:
-            text = "Visor checked the project's scripts again: every one compiles now."
-        else:
-            listed = "\n".join(f"- {line}" for line in errors[:MOST_ERRORS])
-            more = f"\n- and {len(errors) - MOST_ERRORS} more" if len(errors) > MOST_ERRORS else ""
-            said = ("Visor checked the project's scripts, and these do not compile:" if first else
-                    "Visor checked the project's scripts after your last change, and these no longer compile:")
-            text = (f"{said}\n{listed}{more}\n\nFix them before you go on: a script that does not compile breaks "
-                    "every scene that uses it. godot-check FILE checks one again.")
-        log(f"GODOT CHECK: {len(errors)} error{'s' if len(errors) != 1 else ''} told")
-        with cls.calls_lock:
-            cls.told.append((len(messages), text))
-
-    @classmethod
     def with_tool_checks(cls, request):
         """Each file of the workspace a tool's check covers, checked when it has changed since the last look, in the
         tool's own wall (tools.check_file), and the agent told what was found when that is not what it was last
-        told of the file: the problems, or that there are none now."""
+        told of the file: the problems, or that there are none now. A check that names no file (entry["each"]
+        false) looks at the whole workspace once, when any file it covers has changed, and says nothing of a first
+        look that finds nothing."""
         messages = request.get("messages")
         if not cls.tool_checks or not cls.work or not isinstance(messages, list) or not messages:
             return
         for entry in cls.tool_checks:
+            changed = []
             for path in tools.changed_files(cls.work, entry["files"]):
                 try:
                     stat = os.stat(path)
                 except OSError:
                     continue
-                key = (entry["name"], path)
-                if cls.tool_seen.get(key) == (stat.st_mtime_ns, stat.st_size):
+                changed.append((path, (stat.st_mtime_ns, stat.st_size)))
+            each = entry.get("each", True)
+            looks = ([(path, (entry["name"], path), seen) for path, seen in changed] if each else
+                     [(None, (entry["name"], None), tuple(changed))] if changed else [])
+            for path, key, seen in looks:
+                if cls.tool_seen.get(key) == seen:
                     continue
-                cls.tool_seen[key] = (stat.st_mtime_ns, stat.st_size)
-                rel = os.path.relpath(path, cls.work)
+                cls.tool_seen[key] = seen
+                rel = os.path.relpath(path, cls.work) if path else f"the `{entry['files']}` files"
                 status, output = tools.check_file(entry, path, cls.work, cls.apps, cls.shims)
                 said = tools._tail(output, tools.CHECK_LINES).strip()
                 verdict = (status == 0, said)
@@ -241,17 +175,20 @@ class Door(http.server.BaseHTTPRequestHandler):
                     continue
                 before = cls.tool_told.get(key)
                 cls.tool_told[key] = verdict
-                run = tools.filled(entry["run"], {"file": rel})
+                if not each and before is None and status == 0 and not said:
+                    log(f"TOOL CHECK passed: {entry['name']} {rel} exit 0")
+                    continue
+                run = tools.run_said(entry, dict({"job": cls.work}, **({"file": rel} if path else {})))
                 # A check may pass and still say something: a warning does not change its exit status. What it
                 # says is told as something to deal with, whatever it is; only a check that says nothing is clean.
                 if status == 0 and not said:
-                    text = (f"Visor checked {rel} again with `{run}`: no problems now." if before else
-                            f"Visor checked {rel} with `{run}`: no problems.")
+                    text = (f"Visor checked {rel} again with {run}: no problems now." if before else
+                            f"Visor checked {rel} with {run}: no problems.")
                 elif status == 0:
-                    text = (f"Visor checked {rel} with `{run}` after your last change. It passed, and it said "
+                    text = (f"Visor checked {rel} with {run} after your last change. It passed, and it said "
                             f"this:\n\n{said}\n\nDeal with every warning in it before you go on.")
                 else:
-                    text = (f"Visor checked {rel} with `{run}` after your last change, and it found problems "
+                    text = (f"Visor checked {rel} with {run} after your last change, and it found problems "
                             f"(exit {status}):\n\n{said or '(it printed nothing)'}\n\nFix them before you go on.")
                 told = status != 0 or bool(said)
                 log(f"TOOL CHECK {'told' if told else 'passed'}: {entry['name']} {rel} exit {status}")
@@ -340,7 +277,6 @@ class Door(http.server.BaseHTTPRequestHandler):
         # An empty request is how the wall's self-check knocks; the model server rejects it.
         if asked_model is not None and asked_model != self.model:
             return self.refuse(f"this run's model is {self.model}, not {asked_model}")
-        self.with_godot_check(request)
         self.with_tool_checks(request)
         added = self.with_owner_messages(request)
         fixed = self.with_a_question(request)
@@ -436,9 +372,6 @@ def main():
     Door.model = model
     Door.calls_file = calls_file
     Door.talk = os.environ.get("MODEL_DOOR_TALK") or None
-    Door.godot = os.environ.get("MODEL_DOOR_GODOT") or None
-    Door.godot_lock = os.environ.get("MODEL_DOOR_GODOT_LOCK") or None
-    Door.godot_check = os.environ.get("MODEL_DOOR_GODOT_CHECK") or GODOT_CHECK
     if os.environ.get("MODEL_DOOR_CHECKS"):
         with open(os.environ["MODEL_DOOR_CHECKS"], encoding="utf-8") as f:
             Door.tool_checks = json.load(f)

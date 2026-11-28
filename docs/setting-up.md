@@ -15,7 +15,7 @@ cp examples/visor.conf ~/.config/visor/visor.conf
   your projects, so it stays on the server and out of this repository.
 - `install.sh` enables and starts this account's services: the dispatcher
   (`visor-dispatch`), the VPN tunnel (`visor-vpn`, only when its program and
-  settings are there) and a nightly Godot update. It says which it enabled,
+  settings are there). It says which it enabled,
   and for any it did not, why. It is safe to run again, and it downloads
   nothing but Opera's rules engine: the `diplomacy` package, from PyPI, once,
   when it is missing.
@@ -74,7 +74,8 @@ you delete is not offered again. One small model of each kind, enough for every
 kind of note on a modest machine: `small` (qwen3:8b) for agent rounds and chats,
 `looker` (qwen2.5vl:3b) to see pictures, `dreamshaper` (DreamShaper 8) to draw
 and `pix2pix` (InstructPix2Pix) to edit, about 18 GB in all. Each has `Fetch`
-unticked: tick it in its note and visor downloads it while idle. Until then a
+unticked: tick it in its note and visor downloads it, one download at a time,
+even while a job runs. Until then a
 job that needs it comes back at once, saying which note to change. The image and
 edit starters come from Hugging Face, checked against their published SHA-256s.
 Which models a server has, and what the owner calls them, stay in the notes and
@@ -136,7 +137,6 @@ Not done by `install.sh`, because each is an install you should approve yourself
 
 ```bash
 npm install -g --prefix ~/.npm-global @earendil-works/pi-coding-agent
-flatpak install --user flathub org.godotengine.Godot
 ollama pull <weights named on the FROM line of a Modelfile>
 ```
 
@@ -144,7 +144,9 @@ ollama pull <weights named on the FROM line of a Modelfile>
   current user, in `~/.npm-global`: the one folder of yours the wall shows a
   run, read-only, and where visor looks for it. Installed anywhere else, runs
   cannot find it. Add `@<version>` to the name to install one exact version.
-- `flatpak install --user` installs Godot for the current user only. No sudo.
+- Godot is a tool (`tools/godot.md`): tick its `Fetch`, with `Network: vpn` or
+  `direct`, and visor installs it from Flathub for the current user, with no
+  sudo, and keeps it up to date ([Godot projects](godot.md)).
 - `ollama pull` downloads model weights, about 50 GB each.
 
 `python3 dispatch.py check` says what this machine has of everything visor

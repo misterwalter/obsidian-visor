@@ -56,7 +56,7 @@ SWITCHES = {"thinks": "it can think before it answers: a note asks it to with `T
             "fast": "it has a fast mode, in a few steps with its add-on: used unless a note ticks `Full quality`",
             "v-pred": "it is a v-prediction model",
             "default": "a note that names no model of this kind gets this one",
-            "fetch": "visor downloads what is missing, when it is next idle",
+            "fetch": "visor downloads what is missing, one download at a time, even while a job runs",
             "delete": "visor deletes it from this server when it is next idle, and keeps this note"}
 
 # Each kind of model, and its lines: (name, what it stands at when the note leaves it out).
@@ -133,7 +133,7 @@ HOW = ("Its name is this note's file name{ollama}. Change a value after its colo
        "what it found here. `## About` is yours: its first sentence is shown beside the model's name wherever "
        "visor offers a choice of models.")
 FETCH = ("**Fetch.** Give the address the file downloads from and its SHA-256, and tick `Fetch`: visor downloads "
-         "it through the VPN when it is next idle, and keeps it only if the hash matches. A model of several files "
+         "it through the VPN, one download at a time and even while a job runs, and keeps it only if the hash matches. A model of several files "
          "has a row for each of the others under `## Downloads`.")
 RECIPE = ("**Its recipe**, a `## Modelfile` section at the end with a code block, is registered in Ollama under "
           "this note's name whenever it changes. `FROM` says which weights it is made from: a model in Ollama's "
@@ -150,7 +150,7 @@ _STEPS = ("`Steps:`, `CFG:`, `Sampler:`, `Scheduler:`", "How it draws: how many 
           "prompt, and ComfyUI's sampler and scheduler.")
 _FILE_ROWS = [("`Download:`, `SHA-256:`", "Where the main file comes from, and its hash, for `Fetch`.", ""),
               ("`Default`, a box", "Ticked: a note that names no model of this kind gets this one.", "Unticked"),
-              ("`Fetch`, a box", "Ticked: visor downloads what is missing when it is next idle.", "Unticked"),
+              ("`Fetch`, a box", "Ticked: visor downloads what is missing, one download at a time, even while a job runs.", "Unticked"),
               ("`Delete`, a box", "Ticked: visor deletes the files this note names from this server when it is next "
                                   "idle, keeping any another note names too, then unticks it and `Fetch`. The note "
                                   "stays: tick `Fetch` to download them again.", "Unticked")]

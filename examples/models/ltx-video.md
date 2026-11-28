@@ -17,7 +17,7 @@ Download: https://huggingface.co/Lightricks/LTX-Video/resolve/main/ltxv-2b-0.9.8
 SHA-256: 76aa8c4786af752fa6f951947129d5290c3c6c0b2fadcadea6b5e114ae2cad8f
 
 - [x] Default (a note that names no model of this kind gets this one)
-- [ ] Fetch (visor downloads what is missing, when it is next idle)
+- [ ] Fetch (visor downloads what is missing, one download at a time, even while a job runs)
 - [ ] Delete (visor deletes it from this server when it is next idle, and keeps this note)
 
 On this server:

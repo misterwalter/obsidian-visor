@@ -28,8 +28,8 @@ if ! "$OPERA/bin/python" -c "import diplomacy" > /dev/null 2>&1; then
   fi
 fi
 
-# Three things keep running beside the notes: the dispatcher, the VPN tunnel and a nightly Godot
-# update. Where there is a systemd user session they are its services. Without one, nothing here
+# Two things keep running beside the notes: the dispatcher and the VPN tunnel. Where there is a systemd
+# user session they are its services. Without one, nothing here
 # depends on systemd: each is an ordinary program, said below, to start at boot however this
 # machine starts programs.
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
@@ -37,16 +37,20 @@ if ! command -v systemctl > /dev/null || ! systemctl --user show-environment > /
   echo "no systemd user session, so nothing was enabled. Start these as this account at boot:"
   echo "  the dispatcher:   python3 $HERE/dispatch.py serve   (once ~/.config/visor/visor.conf exists)"
   echo "  the VPN tunnel:   /srv/code/tools/wireproxy/wireproxy -c $HOME/.config/visor/wireproxy.conf   (for runs given the web)"
-  echo "  nightly, Godot:   flock $HOME/.local/state/visor/run.lock flatpak update --user -y --noninteractive org.godotengine.Godot"
   exit 0
 fi
 
 mkdir -p "$HOME/.config/systemd/user" "$HOME/.local/state/visor"
-cp "$HERE"/systemd/godot-update.* "$HERE/systemd/visor-vpn.service" "$HOME/.config/systemd/user/"
+cp "$HERE/systemd/visor-vpn.service" "$HOME/.config/systemd/user/"
+# The nightly Godot update of visors before tools: Godot is a tool now (tools/godot.md), kept up to date with
+# them, so the timer goes.
+if [ -f "$HOME/.config/systemd/user/godot-update.timer" ]; then
+  systemctl --user disable --now godot-update.timer > /dev/null 2>&1
+  rm -f "$HOME/.config/systemd/user/godot-update.timer" "$HOME/.config/systemd/user/godot-update.service"
+  echo "the nightly Godot update timer is gone: Godot is a tool note now, kept up to date with the tools"
+fi
 sed "s|@VISOR@|$HERE|" "$HERE/systemd/visor-dispatch.service" > "$HOME/.config/systemd/user/visor-dispatch.service"
 systemctl --user daemon-reload
-systemctl --user enable --now godot-update.timer > /dev/null 2>&1
-echo "godot update timer enabled"
 
 # The dispatcher runs only once it has its settings; without them it would fail
 # on every start. It is started here if it is not running. After a self-update

@@ -63,8 +63,8 @@
 #               /opt/tools/NAME, its commands on the PATH, its flatpak apps through the app door
 #               (doors/app-door.py), its guide in the instructions; what the agent saves that its check
 #               covers is checked as it works (model-door.py), and what it made, after the round. Repeatable
-# --tests CMD   how to run the project's tests, for a project that is not Godot.
-#               A Godot project (one with project.godot) uses bin/gut-test.
+# --tests CMD   how to run the project's tests. Without it, a tool the run was given that has tests of its
+#               own runs them (a tool note's `## Tests`), as a Godot tool runs a project's GUT suite.
 #               `--tests none`: the project has none; a build is made, and nothing checks it
 set -u
 # What a run leaves in the notes (drafts, pictures) is the owner's group's to change too: the
@@ -263,7 +263,7 @@ if [ "$WEB" = yes ] || [ -n "$CHAN" ]; then
     exit 1
   fi
 fi
-# The test door hands these paths to socat, which splits its arguments on spaces and commas.
+# The doors are handed these paths, and a socket's path can hold nothing unusual.
 for path in "$WORK" "$WALL"; do
   [[ "$path" =~ ^[A-Za-z0-9_./-]+$ ]] \
     || { say "only letters, digits, dot, dash and underscore may appear in: $path"; exit 1; }
@@ -322,19 +322,33 @@ fi
 # Where this run's own work begins, for the checks on it afterwards.
 START="$(git rev-parse --verify --quiet HEAD || echo none)"
 
+if [ "$WRITES" = yes ]; then ACCESS="rw"; else ACCESS="ro"; fi
+
+# The tools the owner gave this run: what each needs, worked out from what its note said (tools.py prepare) into
+# $OUT/tools: the folders the wall shows, the PATH, the app door's apps, folders and screens, the checks, the steps
+# before the agent and the tests, the rules for a project with none, a copy of the task, what the agent is told.
+TOOL_TESTS=""; TOOL_PREPARE=""
+if [ ${#TOOLS[@]} -gt 0 ]; then
+  python3 "$HERE/tools.py" prepare "$OUT/tools" "$WORK" "$ACCESS" --task "$TASK" "${TOOLS[@]}" 2> "$OUT/tools.log" \
+    || { say "the tools could not be made ready: $(paste -sd' ' "$OUT/tools.log")"; exit 1; }
+  export VISOR_TOOL_BINDS="$OUT/tools/binds" VISOR_TOOL_PATH="$(cat "$OUT/tools/path")"
+  [ "$(jq length "$OUT/tools/tests.json")" -gt 0 ] && TOOL_TESTS=yes
+  [ "$(jq length "$OUT/tools/prepare.json")" -gt 0 ] && TOOL_PREPARE=yes
+fi
+
 # The project's own rules for contributors, whichever name it keeps them under.
 RULES=""
 for f in AGENTS.md CLAUDE.md; do
   [ -f "$f" ] && { RULES="$WORK/$f"; break; }
 done
-# A Godot project with none gets visor's defaults (godot/AGENTS-default.md), shown to the agent and never written
-# into the project; its own AGENTS.md always takes their place.
-[ -z "$RULES" ] && [ -f "$WORK/project.godot" ] && [ "$ROUND" != chat ] && RULES="$HERE/godot/AGENTS-default.md"
+# A project with none gets its tools' own rules, when a tool has some (a tool note's `## Rules`): shown to the
+# agent and never written into the project; its own AGENTS.md always takes their place.
+[ -z "$RULES" ] && [ -f "$OUT/tools/rules.md" ] && [ "$ROUND" != chat ] && RULES="$OUT/tools/rules.md"
 [ -n "$RULES" ] || [ "$FOLDER" = yes ] || [ "$ROUND" = chat ] || [ "$SCRATCH" = yes ] \
   || say "WARNING: no AGENTS.md or CLAUDE.md -- the agent gets no project rules"
 
-# What kind of project: Godot gets the import step, the test door and its own
-# instructions; anything else runs the test command it was given, inside the wall.
+# What kind of project: a repository runs the test command it was given, inside the wall, or its tools' own
+# tests; a chat, a scratch folder or a folder of notes has none.
 if [ "$ROUND" = chat ]; then
   KIND="chat"
   ENGINE="a conversation"
@@ -344,37 +358,21 @@ elif [ "$SCRATCH" = yes ]; then
 elif [ "$FOLDER" = yes ]; then
   KIND="folder"
   ENGINE="a folder of notes"
-elif [ -f "$WORK/project.godot" ]; then
-  KIND="godot"
-  command -v flatpak > /dev/null || { say "missing program: flatpak"; exit 1; }
-  ENGINE="godot $(godot-headless "$WORK" --version 2>/dev/null | tail -1)"
-  say "$ENGINE"
-  say "importing project"
-  godot-import "$WORK" > "$OUT/import.log" 2>&1
 else
   KIND="plain"
   ENGINE="$(python3 --version 2>&1)"
-  if [ -z "$TESTS" ] && [ "$ROUND" = build ]; then
-    say "this is not a Godot project, so a build round needs --tests CMD"; exit 1
+  if [ -z "$TESTS" ] && [ "$ROUND" = build ] && [ -z "$TOOL_TESTS" ]; then
+    say "a build round needs --tests CMD, or a tool with tests of its own"; exit 1
   fi
 fi
 # Rounds that measure the project's tests, before the agent and after: a build always (`--tests none` says the
 # project has none), and an errand on a repository that has them. The others change no code, or have none.
 TESTED=no
 [ "$ROUND" = build ] && TESTED=yes
-[ "$ROUND" = agent ] && { [ "$KIND" = godot ] || { [ "$KIND" = plain ] && [ -n "$TESTS" ] && [ "$TESTS" != none ]; }; } \
+[ "$ROUND" = agent ] && [ "$KIND" = plain ] && { { [ -n "$TESTS" ] && [ "$TESTS" != none ]; } \
+                                               || { [ -z "$TESTS" ] && [ -n "$TOOL_TESTS" ]; }; } \
   && TESTED=yes
 
-if [ "$WRITES" = yes ]; then ACCESS="rw"; else ACCESS="ro"; fi
-
-# The tools the owner gave this run: what each needs, worked out from its manifest (tools.py prepare) into
-# $OUT/tools: the folders the wall shows, the PATH, the app door's apps, folders and screens, the checks, a copy of
-# the task for them to check against, what it is told.
-if [ ${#TOOLS[@]} -gt 0 ]; then
-  python3 "$HERE/tools.py" prepare "$OUT/tools" "$WORK" "$ACCESS" --task "$TASK" "${TOOLS[@]}" 2> "$OUT/tools.log" \
-    || { say "the tools could not be made ready: $(paste -sd' ' "$OUT/tools.log")"; exit 1; }
-  export VISOR_TOOL_BINDS="$OUT/tools/binds" VISOR_TOOL_PATH="$(cat "$OUT/tools/path")"
-fi
 
 # visor's own commands this run has (inside/): said in its instructions (bin/commands-said), and set up below.
 # A chat talks and draws in its own ways; a folder project's files are all in the owner's notes already.
@@ -386,7 +384,6 @@ COMMANDS=()
 [ -n "$READING" ] && COMMANDS+=(browse)
 [ -n "$CHAN" ] && COMMANDS+=(chan)
 [ -n "$DRAW" ] && COMMANDS+=(image)
-[ "$KIND" = godot ] && COMMANDS+=(godot)
 
 # Standing instructions go in the system prompt, because a harness keeps that
 # whole when it summarises a long conversation. The first message does not
@@ -425,9 +422,7 @@ COMMANDS=()
   [ ${#COMMANDS[@]} -gt 0 ] && { echo; bash "$HERE/bin/commands-said" "${COMMANDS[@]}"; }
   # Each tool's commands and its own guide (tools.py prepare), kept whole through every summary, as these are.
   [ ${#TOOLS[@]} -gt 0 ] && { echo; cat "$OUT/tools/prompt.md"; }
-  if [ "$KIND" = godot ] && [ "$WRITES" = yes ]; then
-    echo; cat "$HERE/prompts/godot.md"
-  elif [ -n "$TESTS" ]; then
+  if [ -n "$TESTS" ]; then
     echo; echo "# Checking your work"
     if [ "$TESTS" = none ]; then
       echo "This project has no tests, so nothing will check your work after you. Where you can, run what you"
@@ -477,7 +472,7 @@ COMMANDS=()
     fi
   fi
   if [ -n "$RULES" ]; then
-    if [ "$RULES" = "$HERE/godot/AGENTS-default.md" ]; then
+    if [ "$RULES" = "$OUT/tools/rules.md" ]; then
       echo "Guidelines for this project follow. Obey them."
     else
       echo "Its own rules follow, from $(basename "$RULES"). Obey them."
@@ -560,10 +555,9 @@ else
   } > "$OUT/prompt.txt"
 fi
 
-# The doors in the wall: to the model, to Godot, and for a run given the web, to
+# The doors in the wall: to the model, to the tools' apps, and for a run given the web, to
 # the VPN tunnel. All are closed again as soon as the agent is done.
 mkdir -m 700 "$WALL" || { say "could not create $WALL"; exit 1; }
-[ "$KIND" = godot ] && echo "${ENGINE#godot }" > "$WALL/godot-version"   # read by inside/godot
 # The model's context length, as it is loaded (game.py): num_ctx in its Modelfile, the one place it
 # is set (models.py), but no more than its weights were trained for. With no num_ctx, Ollama uses its
 # own default, 4096 (models.OLLAMA_CONTEXT).
@@ -590,14 +584,14 @@ if [ "$TALKS" = yes ]; then
 fi
 # The flatpak apps the run's tools run, as commands in the wall (apps/, which wall.sh puts first on the PATH), and
 # the app door they ask: each app is run by flatpak in its own sandbox, with the tools' folders and the workspace
-# alone, one Godot at a time as for a Godot project (the same lock).
+# alone, one app at a time.
 APP_DOOR=""
 if [ ${#TOOLS[@]} -gt 0 ] && [ -d "$OUT/tools/apps" ]; then
   cp -r "$OUT/tools/apps" "$WALL/apps"
   mapfile -t APP_ARGS < <(jq -r '(.apps | to_entries[] | "--app", "\(.key)=\(.value)"), (.maps[] | "--map", .),
                                  (.screens // [] | .[] | "--screen", .)' \
                             "$OUT/tools/door.json")
-  python3 "$HERE/doors/app-door.py" "$WALL/apps.sock" --flatpak "${VISOR_FLATPAK:-flatpak}" --lock "$WALL/godot.lock" \
+  python3 "$HERE/doors/app-door.py" "$WALL/apps.sock" --flatpak "${VISOR_FLATPAK:-flatpak}" --lock "$WALL/apps.lock" \
     "${APP_ARGS[@]}" 2> "$OUT/app-door.log" &
   APP_DOOR=$!
 fi
@@ -605,22 +599,12 @@ fi
 TOOL_CHECKS=""
 [ ${#TOOLS[@]} -gt 0 ] && [ "$WRITES" = yes ] && [ "$(jq length "$OUT/tools/checks.json")" -gt 0 ] \
   && TOOL_CHECKS="$OUT/tools/checks.json"
-# In a build on a Godot project, the model door keeps the scripts compiling in front of the agent: it checks them
-# whenever one has changed, and tells the agent what no longer compiles (model-door.py).
-GODOT_WATCH=""
-[ "$KIND" = godot ] && [ "$WRITES" = yes ] && GODOT_WATCH="$WORK"
-MODEL_DOOR_TALK="$TALK" MODEL_DOOR_GODOT="$GODOT_WATCH" MODEL_DOOR_GODOT_LOCK="$WALL/godot.lock" \
-  MODEL_DOOR_CHECKS="$TOOL_CHECKS" MODEL_DOOR_WORK="$WORK" \
+MODEL_DOOR_TALK="$TALK" MODEL_DOOR_CHECKS="$TOOL_CHECKS" MODEL_DOOR_WORK="$WORK" \
   MODEL_DOOR_APPS="$([ -n "$APP_DOOR" ] && echo "$WALL/apps.sock")" MODEL_DOOR_SHIMS="$WALL/apps" \
   python3 "$HERE/doors/model-door.py" "$WALL/model.sock" "$MODEL_SERVER" "$MODEL" "$CALLS" "$WINDOW" \
   2> "$OUT/model-door.log" &
 MODEL_DOOR=$!
-# -t is how long socat keeps a connection open for the answer once the request
-# has arrived. Its default is half a second, and a test run takes longer.
-socat -t 3600 UNIX-LISTEN:"$WALL/godot.sock",fork EXEC:"$HERE/doors/godot-door $WORK $WALL/godot.lock" \
-  2> "$OUT/godot-door.log" &
-GODOT_DOOR=$!
-DOOR_LOGS=("$OUT/model-door.log" "$OUT/godot-door.log")
+DOOR_LOGS=("$OUT/model-door.log")
 [ -n "$APP_DOOR" ] && DOOR_LOGS+=("$OUT/app-door.log")
 MEDIA_DOOR=""
 if [ -n "$DRAW" ]; then
@@ -663,18 +647,14 @@ WATCHERS=""; DOORS_OPEN=1
 close_doors() {
   [ "$DOORS_OPEN" = 1 ] || return 0
   DOORS_OPEN=0
-  kill $MODEL_DOOR $GODOT_DOOR $NET_DOOR $CHAN_DOOR $MEDIA_DOOR $APP_DOOR $WATCHERS 2>/dev/null
+  # The app door stops any app it started that is still running (doors/app-door.py): none outlives the run.
+  kill $MODEL_DOOR $NET_DOOR $CHAN_DOOR $MEDIA_DOOR $APP_DOOR $WATCHERS 2>/dev/null
   [ -n "${TRIP_FILE:-}" ] && rm -f "$TRIP_FILE"
-  # A Godot the agent started through the test door must not outlive the run.
-  if [ "$KIND" = godot ] && flatpak ps --columns=application 2>/dev/null | grep -q org.godotengine.Godot; then
-    say "WARNING: Godot was still running after the agent; stopping it"
-    flatpak kill org.godotengine.Godot
-  fi
   rm -rf "$WALL"
 }
 trap close_doors EXIT
 doors_open() {
-  [ -S "$WALL/model.sock" ] && [ -S "$WALL/godot.sock" ] && { [ "$NET_GIVEN" = none ] || [ -S "$WALL/net.sock" ]; } && { [ -z "$CHAN" ] || [ -S "$WALL/chan.sock" ]; } && { [ -z "$DRAW" ] || [ -S "$WALL/media.sock" ]; } \
+  [ -S "$WALL/model.sock" ] && { [ "$NET_GIVEN" = none ] || [ -S "$WALL/net.sock" ]; } && { [ -z "$CHAN" ] || [ -S "$WALL/chan.sock" ]; } && { [ -z "$DRAW" ] || [ -S "$WALL/media.sock" ]; } \
     && { [ -z "$APP_DOOR" ] || [ -S "$WALL/apps.sock" ]; }
 }
 for _ in $(seq 1 50); do
@@ -713,16 +693,26 @@ web_visits() { visits ""; }
 # The model's answers to the agent, as the model door recorded them.
 answered() { jq -c 'select(.status == 200)' "$CALLS"; }
 
-# The project's tests. Godot's run outside the wall, inside flatpak's own sandbox;
-# any other project's run inside the wall, since a test is code the agent may have
-# written. Only a build round and an errand on a repository measure them (TESTED).
+# The project's tests: its own command, inside the wall, since a test is code the agent may have written; else
+# its tools' tests, each in its tool's own wall. Only a build round and an errand on a repository measure them
+# (TESTED).
 run_tests() {
-  if [ "$KIND" = godot ]; then
-    gut-test "$WORK"
-  else
+  if [ -n "$TESTS" ] && [ "$TESTS" != none ]; then
     "${WALLED[@]}" bash -c "$TESTS" < /dev/null
+  elif [ -n "$TOOL_TESTS" ]; then
+    # The tests of a tool the run was given (a tool note's `## Tests`), each in its tool's own wall.
+    python3 "$HERE/tools.py" hooks "$OUT/tools" "$WORK" tests "${TOOL_APPS[@]}" 2>&1
   fi
 }
+TOOL_APPS=()
+[ -n "$APP_DOOR" ] && TOOL_APPS=(--apps "$WALL/apps.sock" "$WALL/apps")
+# What the tools do before the agent starts (a tool note's `## Prepare`), on the round's files: what each said is
+# kept, and one that fails does not stop the round.
+if [ -n "$TOOL_PREPARE" ]; then
+  say "the tools prepare the round"
+  python3 "$HERE/tools.py" hooks "$OUT/tools" "$WORK" prepare "${TOOL_APPS[@]}" > "$OUT/tools/prepare.log" 2>&1 \
+    || say "WARNING: a tool's preparing failed: $(tail -n 2 "$OUT/tools/prepare.log" | paste -sd' ' -)"
+fi
 BEFORE="n/a"
 if [ "$ROUND" = build ] && [ "$TESTS" = none ]; then
   BEFORE="none"
@@ -942,7 +932,6 @@ TOO_LONG="$(grep -c 'TOO LONG' "$OUT/model-door.log")"
 [ "$TOO_LONG" = 0 ] || say "the model door turned away $TOO_LONG requests too long for the model's window"
 # Requests the harness sent with no message from the user, which some models' templates refuse (model-door.py).
 NO_QUESTION="$(grep -c 'NO USER MESSAGE' "$OUT/model-door.log")"
-GODOT_TOLD="$(grep -c 'GODOT CHECK: [1-9]' "$OUT/model-door.log")"
 TOOL_TOLD="$(grep -c '^model-door: TOOL CHECK told' "$OUT/model-door.log")"
 [ "$NO_QUESTION" = 0 ] || say "the model door gave $NO_QUESTION requests the user message they lacked"
 REFUSED=$(( $(refusals) - REFUSED_BY_CHECK ))
@@ -1106,8 +1095,6 @@ fi
   echo "- memory: least available $(awk 'NR > 1 && (m == "" || $2 < m) {m = $2} END{print m + 0}' "$OUT/memory.log") MB," \
        "fastest swapping $(awk 'NR > 1 && $4 > m {m = $4} END{print m + 0}' "$OUT/memory.log") MB/s"
   [ "$TOO_LONG" = 0 ] || echo "- too long: $TOO_LONG requests exceeded the model's $WINDOW-token window and were turned away"
-  [ "$GODOT_TOLD" = 0 ] || echo "- scripts that did not compile: the agent was told $GODOT_TOLD time$([ "$GODOT_TOLD" = 1 ] || echo s)," \
-       "as it worked"
   [ "$NO_QUESTION" = 0 ] || echo "- no user message: $NO_QUESTION requests came from the harness with none, which some" \
        "models refuse; the model door put one in (see model-door.log)"
   echo "- wall: $(grep -c '^ok' "$OUT/wall-check.log") checks passed before the agent started;" \

@@ -1,55 +1,45 @@
 #!/usr/bin/env python3
-"""Tools: programs from the owner's own GitHub repositories, for agents to use, each a note in the
-notes' tools folder, kept as a model's note is (models.py).
+"""Tools: programs for agents to use, each a note in the notes' tools folder. The note is the tool: it says
+where the program comes from, and holds the scripts that check, test and use it, each in a section named
+after when visor runs it. No repository carries anything for visor.
 
-    Repo: owner/my-tool                the repository: owner/name, or a name of `github_owner`'s
-    Branch: main                       the branch it follows
-    Network: no                        what its setup may reach: no, vpn or direct
-    - [x] Fetch                        install it, and follow its branch
-    - [ ] Update                       look for a new commit now
-    - [ ] Delete                       delete it from this server, keeping the note
+    ## About                            the owner's own words, first, kept exactly as written
+    ## Settings                         visor's to write back (the lines below), with `On this server`
+    Repo: owner/name   Branch: main     a GitHub repository, fetched and followed (optional)
+    Flatpak: app = org.example.App      flatpak apps it runs, each a command through the app door
+    Apt: some-package                   Ubuntu packages its programs need, unpacked, never installed
+    Display: yes                        a screen for its apps to draw on, the server's Xvfb
+    Carry: .cache                       kept from the version before, for setup to start from
+    Network: no                         what its setup may reach: no, vpn or direct
+    - [x] Fetch  - [ ] Update  - [ ] Delete
+    ## Guide                            the standing guide, for the agent's system prompt
+    ## Rules                            a project's rules when it has no AGENTS.md of its own
+    ## Starter                          ### a file name, then a code block: a file to copy
+    ## Setup                            a code block, run once a version, the tool's folder writable
+    ## Self-test                        run once a version, read-only: a version that fails is never used
+    ## Prepare                          run on the round's files before the agent starts
+    ## Check (*.json)                   as the agent saves a file the pattern covers; once for the whole
+                                        workspace when the script does not use {file}
+    ## Tests                            the round's tests, when its project has no `Tests:` of its own
+    ## Final (*.json)                   after the round, ### a step each (`(shown as written)`: its words
+                                        go in the reply as they are)
+    ## Commands                         ### a name, then a code block: a command for the agent
+    ## Files                            ### a path, then a code block: a file the scripts use
 
-Visor fetches the branch with the server's own GitHub access, directly, as it clones a project and
-updates itself, into a mirror of its own. It exports the branch's newest commit as a plain folder, with
-no history, under `agent_tools` (visor.conf), runs the tool's setup and its self-test there, each in a
-wall of its own (tool_wall.sh), and only then makes it the version runs get: `<agent_tools>/<name>/current`.
-The version before stays until then. It follows the branch from then on, whenever visor looks for its
-own updates, and tests a version again when a flatpak app it runs on changes.
+Visor fetches what the settings name (the repository with the server's own GitHub access, into a mirror of
+its own; the apps from Flathub; the packages from Ubuntu's archive, as `Network:` allows), writes the
+note's files beside them into a new version folder under `agent_tools` (visor.conf), with what it read of
+the note as its manifest, `.visor/tool.json` (MANIFEST), runs the setup and the self-test, each in a wall of
+its own (tool_wall.sh), and only then makes it the version runs get: `<agent_tools>/<name>/current`. A
+tool's folder is `/opt/tools/<name>` in every wall, so its scripts can name it. It follows its branch, and
+its apps' updates, whenever visor looks for its own updates; a changed script or setting installs it
+again; a changed guide or rule is read again, with nothing installed.
 
-What a tool needs and gives a run is the tool's own to say, in a manifest at the top of its repository,
-`visor-tool.json` (MANIFEST), which visor reads and checks but never runs outside a wall:
+A hook's code block is bash, with `{tool}`, `{job}`, `{file}`, `{dir}`, `{name}` and `{task}` filled in
+(never `${...}`, which is bash's own). A command or file keeps its block whole; one whose block names its
+language (bash, sh, python) and starts with no `#!` is given one.
 
-    {"name": "my-tool",
-     "commands": "agent/bin",                   a folder of programs a run can use (required)
-     "guide": "agent/guide.md",                 the standing guide, for the system prompt (required)
-     "topics": "agent/topics",                  the longer guide, read on demand
-     "starter": "agent/starter.json",           a small valid file for the agent to start from
-     "needs": {"flatpak": {"app": "org.example.App"}, "display": false, "apt": ["some-package"]},
-     "setup": "app --path {tool} --prepare",
-     "test": "my-tool-check {tool}/examples/sample.json",
-     "check": {"files": "*.json", "run": "my-tool-check {file} --task {task}"},   as the agent saves
-     "final": [{"files": "*.json", "run": "my-tool-check {file}"},                after, in order
-               {"run": "my-tool-script {file}", "show": "text"},
-               {"run": "my-tool-render {file} --out {dir}/{name}-out"}],
-     "carry": [".cache"]}                       kept from the version before, for setup to start from
-
-A note's `Tools:` line gives an agent's round the tools it names (see "A run with tools" below).
-
-A flatpak app a tool runs is reached through the app door (doors/app-door.py), run by flatpak in its own
-sandbox, as Godot projects reach Godot: inside a wall, the app is a command of the name the manifest
-gives it. A list of app ids names each command after the id's last part (`org.example.App`:
-`app`). One missing from this server is installed, from Flathub, when the note's `Network:` allows.
-
-`needs.display`: each of those apps is given a screen of its own to draw on each time it runs, this
-server's Xvfb, started by the app door. The one thing visor cannot install: a server without Xvfb fails
-the install, saying so.
-
-`needs.apt`: Ubuntu packages the tool's own programs need, fetched with `apt-get download`, which
-needs no root, with whatever they need that this server lacks, and unpacked into the tool's folder
-(APT_DIR), never installed: on the PATH, and the libraries found, in every wall the tool is in. A
-program that looks for its files at a fixed place in /usr does not find them there.
-
-They are fetched when the tool is installed, when the note's `Network:` allows.
+A note's `Tools:` line, or its project's, gives a round the tools it names (see "A run with tools" below).
 
 `python3 tools.py install SPEC` is the install itself, run by the dispatcher in the background
 (dispatcher/tool_notes.py): it writes how far it got to `stage`, and what came of it to `result.json`,
@@ -58,6 +48,7 @@ in the job's folder.
 
 import fcntl
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -71,29 +62,39 @@ import settings
 from autoshow import MEDIA, contents
 
 HERE = os.path.dirname(os.path.realpath(__file__))
-MANIFEST = "visor-tool.json"
+# In a tool's installed folder, visor's own: what it read of the note, and the files it wrote from it.
+VISOR_DIR = ".visor"
+MANIFEST = f"{VISOR_DIR}/tool.json"
+COMMANDS_DIR = f"{VISOR_DIR}/commands"
 ABOUT = "## About"
-ABOUT_HINT = "*(Optional. What this tool is for, in your own words.)*"
-# Below About, visor's copy of the README of the version installed (the manifest's `readme`), never read back.
-README_HEAD = "## README, from the repository"
-README = "README.md"
-README_LIMIT = 40_000
-# A setting of the tool's own, a line of its note (the manifest's `options`): its name, as the note writes it.
-OPTION = re.compile(r"[A-Za-z][A-Za-z0-9 -]{0,30}")
-# In a tool's installed folder, visor's own: the values of its own settings it was installed with.
-OPTIONS_FILE = ".visor-options.json"
+SETTINGS = "## Settings"
+ABOUT_HINT = "*(What this tool is for, in your own words: visor keeps this as you write it.)*"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,40}")
 REPO = re.compile(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?")
 BRANCH = re.compile(r"(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,100}")
+APP_ID = re.compile(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){2,}")
+COMMAND = re.compile(r"[a-z0-9][a-z0-9_.-]*")
 NETWORKS = {"no": "nothing: no network at all",
             "vpn": "the internet, through the server's VPN tunnel",
             "direct": "the internet, from the server's own address"}
 YES = ("yes", "true", "on")
-LINES = (("Repo", ""), ("Branch", "main"), ("Network", "no"))
-SWITCHES = {"fetch": "visor installs it when it is next idle, and follows its branch",
-            "update": "look for a new commit now, not at visor's next look for updates; then this clears",
+# The note's lines, in the order visor writes them, each with its value when left out.
+LINES = (("Repo", ""), ("Branch", "main"), ("Flatpak", ""), ("Apt", ""), ("Display", "no"), ("Carry", ""),
+         ("Network", "no"))
+SWITCHES = {"fetch": "visor installs it when it is next idle, and keeps it up to date",
+            "update": "look for a new version now, not at visor's next look for updates; then this clears",
             "delete": "visor deletes it from this server when it is next idle, and keeps this note"}
 WORDS = tuple(n.lower() for n, _ in LINES) + tuple(SWITCHES) + ("on this server",)
+# The note's sections, by what visor does with each (their headings, in lower case).
+HOOKS = ("setup", "self-test", "prepare", "tests")
+SECTIONS = ("about", "settings", "guide", "rules", "starter", "commands", "files") + HOOKS
+# A Final step whose ### heading says this has its words put in the reply as they are, not as a check's result.
+AS_WRITTEN = "shown as written"
+SHEBANGS = {"bash": "#!/usr/bin/env bash", "sh": "#!/bin/sh", "python": "#!/usr/bin/env python3",
+            "python3": "#!/usr/bin/env python3"}
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+# The placeholders a hook's command has filled in: `{file}`, but never bash's own `${file}`.
+PLACEHOLDER = re.compile(r"(?<!\$)\{(tool|job|file|dir|name|task)\}")
 # Where the scratch folder of a tool's setup and self-test is, inside its wall (tool_wall.sh); the tool's own folder
 # is at mount(name), there and in the agent's wall alike.
 JOB_INSIDE = "/job"
@@ -104,86 +105,258 @@ READING = (30, 50)
 # The longest a tool's own output is kept for its note, in lines.
 TAIL = 25
 DOOR_TAIL = 15   # lines of the app door's log a failed install's note shows: the apps it ran, and how each ended
-# In a tool's installed folder, visor's own: the Ubuntu packages its manifest's needs.apt names, unpacked.
+# In a tool's installed folder, visor's own: the Ubuntu packages its note's `Apt:` names, unpacked.
 APT_DIR = ".visor-apt"
 PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]+")
 
-GUIDE = """**A tool, `{name}`.** A program of yours from GitHub, for agents to use. Its name is this note's \
-file name. Change a value after its colon: a minute after you stop editing, visor writes the note back in \
-this form. `On this server` is visor's, what it found here, and so is what follows it. `## About` is yours.
+GUIDE = """**A tool, `{name}`.** A program for agents to use, and the scripts that check, test and use it. Its \
+name is this note's file name: in a wall, its folder is `/opt/tools/{name}`. `## About` is yours, and so is \
+every section after `## Settings`, kept exactly as you write them. Visor writes back `## Settings` alone: \
+change a value after its colon, and a minute after you stop editing, visor writes it back in this form. \
+`On this server` is visor's, what it found here, and so is what follows it.
 
 | Line | Meaning | If left out |
 |---|---|---|
-| `Repo:` | The repository: `owner/name`, or `name` alone for one of `github_owner`'s. Fetched with the server's \
-own GitHub access, the key it pushes run results with. | |
+| `Repo:` | A GitHub repository with the program: `owner/name`, or `name` alone for one of `github_owner`'s. \
+Fetched with the server's own GitHub access, the key it pushes run results with. | none |
 | `Branch:` | The branch visor installs, and follows. | main |
-| `Network:` | What the tool's setup may reach: `no`; `vpn`, the internet through the VPN tunnel; or `direct`, \
-from the server's own address. With `vpn` or `direct`, a flatpak app the tool needs and this server lacks \
-is installed from Flathub. What a run may reach is still its own note's to say. | no |
-| `Fetch`, a box | Ticked: visor installs it when it is next idle, and follows its branch from then on: a new \
-commit is installed when visor next looks for its own updates. | Unticked |
-| `Update`, a box | Ticked: look for a new commit now. Then it clears. | Unticked |
+| `Flatpak:` | Flatpak apps it runs, each a command in a run: `godot = org.godotengine.Godot`, several with \
+commas. Run by flatpak in their own sandbox, through a door; one missing is installed from Flathub when \
+`Network:` allows, and each is kept up to date. | none |
+| `Apt:` | Ubuntu packages its programs need, by name: fetched and unpacked into its folder, never installed. | none |
+| `Display:` | `yes`: its apps get a screen to draw on, the server's Xvfb. | no |
+| `Carry:` | Paths kept from the version before, for its setup to start from: a cache, say. | none |
+| `Network:` | What its setup may reach: `no`; `vpn`, the internet through the VPN tunnel; or `direct`, from \
+the server's own address. Installing a missing app, or packages, needs one. What a run may reach is still its \
+own note's to say. | no |
+| `Fetch`, a box | Ticked: visor installs it when it is next idle, and keeps it up to date from then on. | Unticked |
+| `Update`, a box | Ticked: look for a new version now. Then it clears. | Unticked |
 | `Delete`, a box | Ticked: visor deletes it from this server when it is next idle, then unticks it and \
 `Fetch`. The note stays: tick `Fetch` to install it again. | Unticked |
 
-**Installing.** Visor exports the branch's newest commit without its history, runs the tool's setup and \
-its self-test, each in a wall of its own, and only a version that passes is the one runs get: the one \
-before stays until then. The repository says what the tool needs and gives a run in `{manifest}` at its \
-top: see `docs/tools.md` in visor's repository. A tool can have settings of its own, lines below \
-`Network:` that it names there: they show once visor has read it, and a changed one installs the tool \
-again with it. Below `## About` is the README of the version installed, for whoever runs the agents."""
+**Sections**, each yours, read by their headings. A hook's code block is bash, with `{{tool}}`, `{{job}}`, \
+`{{file}}`, `{{dir}}`, `{{name}}` and `{{task}}` filled in.
+
+- `## Guide`: what the agent is told, in its system prompt. `## Rules`: a project's rules, when it has \
+no `AGENTS.md` of its own. Changing either is read again at the next round, with nothing installed.
+- `## Starter`: `### a-file.json`, then its code block: a small file that works, for the agent to copy.
+- `## Setup`: run once a version, with the tool's folder writable. `## Self-test`: run once a version, \
+read-only; a version that fails it is never used, and the one before stays.
+- `## Prepare`: run on the round's files before the agent starts. `## Tests`: the round's tests, before \
+and after, when its project has no `Tests:` of its own.
+- `## Check (*.json)`: run as the agent saves a file the pattern covers, and the agent is told what it \
+found when that changes. Without `{{file}}`, it checks the whole workspace once.
+- `## Final (*.json)`: after the round, for each file the round made that the pattern covers: `### a \
+step` each, in order, up to one that fails. `### Its script (shown as written)` puts what it printed in the \
+reply as it is.
+- `## Commands`: `### a-name`, then its code block: a command for the agent. Its first comment line says \
+what it does. `## Files`: `### a/path`, then its code block: a file the scripts use.
+
+**Installing.** Visor fetches what the settings name, writes the note's files beside them, runs the setup \
+and the self-test, each in a wall of its own, and only a version that passes is the one runs get."""
 
 
 # ── The note ──────────────────────────────────────────────────────────────────
 
 def blank():
     return dict({name.lower(): default for name, default in LINES}, fetch="no", update="no", delete="no",
-                about="")
+                about="", parts=blank_parts(), rest="")
 
 
-def option_key(name):
-    return re.sub(r"\s+", " ", name.strip().lower())
+def blank_parts():
+    """What a note's own sections hold, as visor reads them (sections_of)."""
+    return {"guide": "", "rules": "", "starter": [], "setup": "", "self-test": "", "prepare": "", "tests": "",
+            "check": None, "final": None, "commands": [], "files": []}
 
 
-def read(text, declared=None):
-    """What a tool's note says: (the tool's settings, problems). declared: the tool's own settings, as its
-    manifest names them ({name: {"default", "means"}}): their values are in tool["options"], by option_key,
-    each its default when the note has no line for it."""
-    top, _, about = text.partition("\n" + ABOUT)
-    about = about.partition("\n" + README_HEAD)[0]   # the README below About is visor's copy, never the owner's
-    top = settings.drop_guide(top)
-    # What visor wrote of the tool, below its settings, is visor's: never read back as settings.
-    top = re.sub(r"^>.*$", "", top, flags=re.MULTILINE)
+def _split(text):
+    """A note's top-level sections, by their `## ` headings outside code blocks: [(heading or None, raw text)],
+    the raw text with its heading line, so that the note can be put back together as it was."""
+    found, heading, lines, fence = [], None, [], None
+    for line in text.split("\n"):
+        mark = FENCE.match(line)
+        if fence:
+            if mark and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence) and not mark.group(2).strip():
+                fence = None
+        elif mark:
+            fence = mark.group(1)
+        elif line.startswith("## "):
+            found.append((heading, "\n".join(lines)))
+            heading, lines = line[3:].strip(), []
+        lines.append(line)
+    found.append((heading, "\n".join(lines)))
+    return found
+
+
+def _blocks(text):
+    """Each code block in a section, in order: [(the `### ` heading above it, or None; its language; its code)]."""
+    found, heading, fence, language, code = [], None, None, "", []
+    for line in text.split("\n"):
+        mark = FENCE.match(line)
+        if fence:
+            if mark and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence) and not mark.group(2).strip():
+                found.append((heading, language, "\n".join(code)))
+                fence, code = None, []
+            else:
+                code.append(line)
+        elif mark:
+            fence, language, code = mark.group(1), (mark.group(2).strip().split() or [""])[0].lower(), []
+        elif line.startswith("### "):
+            heading = line[4:].strip()
+    return found
+
+
+def _body(raw):
+    """A section's text, without its heading line."""
+    return raw.split("\n", 1)[1] if "\n" in raw else ""
+
+
+def _kind(heading):
+    """What a section is, by its heading: ("check", pattern), ("final", pattern), (one of SECTIONS, None), or
+    (None, None) for a section visor does not read."""
+    plain = re.sub(r"\s+", " ", (heading or "").strip().lower())
+    found = re.fullmatch(r"(check|final)\s*\((.+)\)", plain)
+    if found:
+        pattern = re.fullmatch(r"(?i)(check|final)\s*\((.+)\)", re.sub(r"\s+", " ", heading.strip())).group(2).strip()
+        return found.group(1), pattern
+    plain = {"self test": "self-test", "selftest": "self-test", "test": "tests"}.get(plain, plain)
+    return (plain, None) if plain in SECTIONS else (None, None)
+
+
+def sections_of(sections):
+    """What a note's own sections hold, read from _split's sections: (parts, problems). parts as blank_parts:
+    guide and rules as text; starter, commands and files as [(name, language, code)]; each hook's code; check as
+    {"files", "run"}; final as a list of steps {"files", "run", "show"}."""
+    parts, problems = blank_parts(), []
+    for heading, raw in sections:
+        kind, pattern = _kind(heading)
+        body = _body(raw)
+        if kind in ("guide", "rules"):
+            parts[kind] = body.strip()
+        elif kind in HOOKS or kind == "check":
+            code = "\n\n".join(code for _, _, code in _blocks(body) if code.strip())
+            if not code.strip():
+                problems.append(f"`## {heading}` has no code block: write what it runs in one, ```` ```bash ````.")
+            elif kind == "check":
+                parts["check"] = {"files": pattern, "run": code}
+            else:
+                parts[kind] = code
+        elif kind == "final":
+            steps = []
+            for title, _, code in _blocks(body):
+                if code.strip():
+                    shown = "text" if title and AS_WRITTEN in title.lower() else "quote"
+                    steps.append({"files": pattern, "run": code, "show": shown})
+            if not steps:
+                problems.append(f"`## {heading}` has no code block: give each step one, under a `### ` heading.")
+            parts["final"] = steps or None
+        elif kind in ("starter", "commands", "files"):
+            for title, language, code in _blocks(body):
+                if not title:
+                    problems.append(f"A code block in `## {heading}` has no `### ` heading above it, to say "
+                                    + ("the command's name." if kind == "commands" else "the file's name."))
+                elif kind == "commands" and not COMMAND.fullmatch(title):
+                    problems.append(f"`### {title}` in `## Commands` cannot be a command's name: lower-case "
+                                    "letters, digits, dots, dashes and underscores.")
+                elif kind != "commands" and not _inside(title):
+                    problems.append(f"`### {title}` in `## {heading}` must be a path inside the tool's folder.")
+                elif title.replace("\\", "/").split("/")[0] in (VISOR_DIR, APT_DIR):
+                    problems.append(f"`### {title}`: `{VISOR_DIR}/` and `{APT_DIR}/` are visor's own.")
+                else:
+                    parts[kind].append((title, language, code))
+            if kind == "starter" and len(parts["starter"]) > 1:
+                problems.append("`## Starter` holds one file: one `### ` heading and its code block.")
+    return parts, problems
+
+
+def read(text):
+    """What a tool's note says: (the tool, problems). The tool is its settings, by lower-case name; its boxes;
+    `about`, the owner's About as written; `parts`, what its own sections hold (sections_of); and `rest`, every
+    section after the settings exactly as written, for render to put back. A note written the old way, its
+    settings at the top and About at the bottom, is read too, and written back the new way."""
+    text = text.replace("\r\n", "\n")
+    sections = _split(text)
     tool = blank()
-    own = {option_key(name): spec.get("default", "") for name, spec in (declared or {}).items()}
-    tool["options"] = dict(own)
-    for entry in settings.scan(top, WORDS + tuple(own))[0]:
+    named = {(_kind(h)[0] if h else None): raw for h, raw in sections}
+    if "settings" in named:
+        top = _body(named["settings"])
+    else:
+        top = sections[0][1] if sections[0][0] is None else ""
+    about = _body(named["about"]) if "about" in named else ""
+    # Visor's own: its copy of a repository's README, once kept below About; its guide; what it found.
+    about = about.partition("\n## README, from the repository")[0]
+    about = re.sub(r"(?m)^> \[!warning\] Visor cannot install this tool until this is fixed\n(?:>.*(?:\n|$))*", "",
+                   about).strip()
+    tool["about"] = "" if about == ABOUT_HINT else about
+    top = settings.drop_guide(top)
+    top = re.sub(r"^>.*$", "", top, flags=re.MULTILINE)
+    for entry in settings.scan(top, WORDS)[0]:
         value = entry["value"].strip().strip("`").strip()
-        if entry["key"] in own and entry["boxes"] is None:
-            tool["options"][entry["key"]] = value
-        elif entry["key"] in tool and entry["key"] != "on this server" and entry["boxes"] is None:
+        if entry["key"] in tool and entry["key"] != "on this server" and entry["boxes"] is None:
             tool[entry["key"]] = value
     for key, on in settings.toggles(top, tuple(SWITCHES)).items():
         tool[key] = "yes" if on else "no"
-    tool["about"] = "" if about.strip() == ABOUT_HINT else about.strip()
-    return tool, problems_of(tool)
+    own = [(h, raw) for h, raw in sections if h is not None and _kind(h)[0] not in ("about", "settings")
+           and not h.lower().startswith("readme, from the repository")]
+    tool["rest"] = "\n".join(raw for _, raw in own).strip("\n")
+    tool["parts"], problems = sections_of(own)
+    return tool, problems_of(tool) + problems
+
+
+def apps_of_line(line):
+    """The flatpak apps a `Flatpak:` line names: {command: app id}. `godot = org.godotengine.Godot`, several with
+    commas; an id alone is a command named after its last part (`org.example.App` is `app`)."""
+    found = {}
+    for item in re.split(r"[,;]", line or ""):
+        item = item.strip().strip("`").strip()
+        if not item:
+            continue
+        command, _, app = item.partition("=")
+        command, app = (command.strip(), app.strip()) if app else (item.rsplit(".", 1)[-1].lower(), item)
+        found[command] = app
+    return found
+
+
+def packages_of(line):
+    return [p for p in re.split(r"[\s,;]+", line or "") if p]
+
+
+def carried_of(line):
+    return [p for p in re.split(r"[\s,;]+", line or "") if p]
 
 
 def problems_of(tool):
-    """What is wrong with a tool's note, said so the owner can fix it there."""
+    """What is wrong with a tool's settings, said so the owner can fix it there."""
     problems = []
-    if not tool["repo"]:
-        problems.append("`Repo:` is empty: say the repository, `owner/name`, or `name` alone for one of "
-                        "`github_owner`'s.")
-    elif not REPO.fullmatch(tool["repo"]):
+    if tool["repo"] and not REPO.fullmatch(tool["repo"]):
         problems.append(f"`Repo: {tool['repo']}` is not a repository: write it as `owner/name`.")
     if not BRANCH.fullmatch(tool["branch"] or "main"):
         problems.append(f"`Branch: {tool['branch']}` is not a branch's name.")
     if (tool["network"] or "no").lower() not in NETWORKS:
         problems.append(f"`Network: {tool['network']}` must be one of {', '.join(NETWORKS)}.")
+    for command, app in apps_of_line(tool["flatpak"]).items():
+        if not APP_ID.fullmatch(app):
+            problems.append(f"`{app}` in `Flatpak:` is not a flatpak app id, such as `org.example.App`.")
+        elif not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", command):
+            problems.append(f"`{command}` in `Flatpak:` cannot be a command's name: lower-case letters, digits, "
+                            "- and _.")
+    for package in packages_of(tool["apt"]):
+        if not PACKAGE.fullmatch(package):
+            problems.append(f"`{package}` in `Apt:` is not an Ubuntu package's name.")
+    if (tool["display"] or "no").lower() not in YES + ("no", "false", "off", ""):
+        problems.append(f"`Display: {tool['display']}` must be yes or no.")
+    elif ticked(tool, "display") and not apps_of_line(tool["flatpak"]):
+        problems.append("`Display: yes` is a screen for the flatpak apps the tool runs, and `Flatpak:` names none.")
+    for path in carried_of(tool["carry"]):
+        if not _inside(path):
+            problems.append(f"`{path}` in `Carry:` must be a path inside the tool's folder.")
     for key in SWITCHES:
         if tool[key].lower() not in YES + ("no", "false", "off", ""):
             problems.append(f"`{key.capitalize()}: {tool[key]}` must be yes or no.")
+    parts = tool.get("parts") or blank_parts()
+    if not (tool["repo"] or tool["flatpak"] or tool["apt"] or parts["commands"]):
+        problems.append("The note names nothing to install: say where the program comes from in `## Settings` "
+                        "(`Repo:`, `Flatpak:` or `Apt:`), or give the agent commands under `## Commands`.")
     return problems
 
 
@@ -191,64 +364,26 @@ def ticked(tool, box):
     return (tool.get(box) or "").lower() in YES
 
 
-def render(name, tool, found="", problems=(), report=(), declared=None, readme=""):
-    """A tool's note, whole: its settings, its own settings (declared, as its manifest names them), what visor
-    found, what it reported (lines of its own, callouts), a guide folded away, About, and below it the README
-    of the version installed."""
-    lines = []
+def render(name, tool, found="", problems=(), report=()):
+    """A tool's note, whole: About first, as the owner wrote it; what keeps visor from installing it; the settings,
+    what visor found and reported (lines of its own, callouts), and a guide folded away, as `## Settings`; then
+    every other section exactly as the owner wrote it (tool["rest"])."""
+    lines = [ABOUT, "", tool.get("about") or ABOUT_HINT, ""]
     if problems:
         lines += ["> [!warning] Visor cannot install this tool until this is fixed"]
         lines += [f"> - {problem}" for problem in problems] + [""]
+    lines += [SETTINGS, ""]
     lines += [f"{n}: {tool.get(n.lower()) or default}".rstrip() for n, default in LINES]
-    values = tool.get("options") or {}
-    rows = []
-    for option, spec in (declared or {}).items():
-        lines.append(f"{option}: {values.get(option_key(option), spec.get('default', ''))}".rstrip())
-        means = spec.get("means") or "One of the tool's own settings."
-        rows.append(f"| `{option}:` | {means} | {spec.get('default') or 'nothing'} |")
     lines += [""] + [settings.toggle(key.capitalize(), ticked(tool, key), note) for key, note in SWITCHES.items()]
     lines += ["", f"On this server: {found}".rstrip(), ""]
     lines += list(report)
-    guide = GUIDE.format(name=name, manifest=MANIFEST)
-    if rows:
-        guide = guide.replace("| Unticked |\n\n**Installing.**",
-                              "| Unticked |\n" + "\n".join(rows) + "\n\n**Installing.**", 1)
-    lines += [settings.guide(f"How a tool's note works", guide).rstrip("\n"), ""]
-    lines += [ABOUT, "", tool.get("about") or ABOUT_HINT, ""]
-    if readme.strip():
-        lines += [README_HEAD, "", "*The README of the version installed here, for whoever runs the agents: it "
-                  "is changed in the repository, and this copy with it.*", "", _lower_headings(readme).rstrip(), ""]
-    return "\n".join(lines)
+    lines += [settings.guide("How a tool's note works", GUIDE.format(name=name)).rstrip("\n"), ""]
+    rest = (tool.get("rest") or "").strip("\n")
+    return "\n".join(lines) + ("\n" + rest + "\n" if rest else "")
 
 
-def _lower_headings(text):
-    """A README's headings two levels down, under the note's own (`# Title` is `### Title`), code fences aside."""
-    out, fenced = [], False
-    for line in text.splitlines():
-        if line.lstrip().startswith(("```", "~~~")):
-            fenced = not fenced
-        elif not fenced and re.match(r"#{1,6} ", line):
-            hashes = len(line) - len(line.lstrip("#"))
-            line = "#" * min(6, hashes + 2) + line[hashes:]
-        out.append(line)
-    return "\n".join(out)
-
-
-def readme_of(folder, path):
-    """The README of an installed tool, as its note shows it: "" when it has none; cut when very long."""
-    try:
-        with open(os.path.join(folder, path or README), encoding="utf-8", errors="replace") as f:
-            text = f.read(README_LIMIT + 1)
-    except OSError:
-        return ""
-    if len(text) > README_LIMIT:
-        text = text[:README_LIMIT].rsplit("\n", 1)[0] + "\n\n*(Cut here: the rest is in the repository.)*"
-    return text
-
-
-def load(folder, declared=None):
-    """Every tool note in a folder: {name: (tool or None, problems, path)}, the name in lower case. declared:
-    {name: the tool's own settings, as its manifest names them}, for the tools visor has read a manifest of."""
+def load(folder):
+    """Every tool note in a folder: {name: (tool or None, problems, path)}, the name in lower case."""
     found = {}
     try:
         names = sorted(os.listdir(folder))
@@ -260,7 +395,7 @@ def load(folder, declared=None):
         if ext != ".md" or filename.startswith(".") or not os.path.isfile(path):
             continue
         with open(path, encoding="utf-8", errors="replace") as f:
-            tool, problems = read(f.read(), (declared or {}).get(stem.lower()))
+            tool, problems = read(f.read())
         if not NAME.fullmatch(stem):
             problems = [f"`{stem}` cannot be a tool's name: use letters, digits, dots and dashes."] + problems
         found[stem.lower()] = (tool, problems, path)
@@ -277,7 +412,99 @@ def repo_url(repo, github_url, owner):
     return github_url.format(repo=repo)
 
 
-# ── The manifest ──────────────────────────────────────────────────────────────
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def code_of(tool):
+    """A hash of what installing a tool depends on in its note: its settings (not its boxes) and every section
+    but About, Guide and Rules. Changed, the tool is installed again."""
+    parts = dict(tool.get("parts") or blank_parts())
+    parts.pop("guide", None)
+    parts.pop("rules", None)
+    return _digest({"settings": {n.lower(): tool.get(n.lower()) or d for n, d in LINES}, "parts": parts})[:16]
+
+
+def text_of(tool):
+    """A hash of a tool's Guide and Rules: changed, they are written into the version installed, and read again."""
+    parts = tool.get("parts") or blank_parts()
+    return _digest([parts["guide"], parts["rules"]])[:16]
+
+
+def definition(tool):
+    """What an install needs of a tool's note (the spec's `note`): its settings and its own sections."""
+    return {"settings": {n.lower(): tool.get(n.lower()) or d for n, d in LINES}, "parts": tool.get("parts"),
+            "code": code_of(tool), "text": text_of(tool)}
+
+
+# ── What an install writes of the note ────────────────────────────────────────
+
+def _code_file(language, code):
+    """A command's or a file's text, as written: line endings made Unix's (an editor on Windows can give it others,
+    which bash cannot read), and a `#!` line from its block's language when it has none."""
+    code = code.replace("\r\n", "\n").replace("\r", "\n")
+    code = code if code.endswith("\n") else code + "\n"
+    if not code.startswith("#!") and language in SHEBANGS:
+        code = SHEBANGS[language] + "\n" + code
+    return code
+
+
+def write_note_files(folder, note):
+    """Write what a tool's note holds into its version folder: its commands, its files, its starter, its guide and
+    rules, and the manifest visor reads at every round, MANIFEST. Returns the manifest."""
+    parts, given = note["parts"], note["settings"]
+    visor = os.path.join(folder, VISOR_DIR)
+    os.makedirs(os.path.join(folder, COMMANDS_DIR), exist_ok=True)
+    for name, language, code in parts["commands"]:
+        path = os.path.join(folder, COMMANDS_DIR, name)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(_code_file(language, code))
+        os.chmod(path, 0o755)
+    for relative, language, code in parts["files"] + [(os.path.join(VISOR_DIR, "starter", n), lang, c)
+                                                      for n, lang, c in parts["starter"]]:
+        path = os.path.join(folder, relative)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        text = _code_file(language, code) if language in SHEBANGS else code.replace("\r\n", "\n")
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text if text.endswith("\n") else text + "\n")
+        if text.startswith("#!"):
+            os.chmod(path, 0o755)
+    write_texts(folder, note)
+    manifest = {"name": os.path.basename(folder), "commands": COMMANDS_DIR, "guide": f"{VISOR_DIR}/guide.md",
+                "needs": {"flatpak": apps_of_line(given["flatpak"]), "display": (given["display"] or "").lower() in YES,
+                          "apt": packages_of(given["apt"])},
+                "carry": carried_of(given["carry"])}
+    if parts["rules"]:
+        manifest["rules"] = f"{VISOR_DIR}/rules.md"
+    if parts["starter"]:
+        manifest["starter"] = f"{VISOR_DIR}/starter/{parts['starter'][0][0]}"
+    for hook, key in (("setup", "setup"), ("self-test", "test"), ("prepare", "prepare"), ("tests", "tests")):
+        if parts[hook]:
+            manifest[key] = parts[hook]
+    if parts["check"]:
+        manifest["check"] = parts["check"]
+    if parts["final"]:
+        manifest["final"] = parts["final"]
+    with open(os.path.join(visor, "tool.json"), "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2)
+    return manifest
+
+
+def write_texts(folder, note):
+    """A tool's Guide and Rules, into its version folder: at install, and when only they changed (the version
+    stays, and they are read again at the next round)."""
+    parts = note["parts"]
+    os.makedirs(os.path.join(folder, VISOR_DIR), exist_ok=True)
+    for key in ("guide", "rules"):
+        path = os.path.join(folder, VISOR_DIR, f"{key}.md")
+        if parts[key]:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(parts[key].replace("\r\n", "\n").strip() + "\n")
+        elif os.path.exists(path):
+            os.remove(path)
+
+
+# ── The manifest, as an install wrote it ─────────────────────────────────────
 
 def apps_of(needs):
     """The flatpak apps a manifest's needs name: {command: app id}."""
@@ -309,88 +536,15 @@ def steps_of(final):
 
 
 def _inside(path):
-    """Whether a path a manifest gives stays inside the tool's folder."""
+    """Whether a path a note gives stays inside the tool's folder."""
     return (isinstance(path, str) and path.strip() != "" and not os.path.isabs(path)
             and ".." not in path.replace("\\", "/").split("/"))
 
 
-def manifest_problems(manifest, folder):
-    """What is wrong with a tool's manifest, against the exported folder it is in; [] when nothing."""
-    if not isinstance(manifest, dict):
-        return [f"`{MANIFEST}` must be a JSON object."]
-    problems = []
-    for key in ("name", "commands", "guide"):
-        if not manifest.get(key):
-            problems.append(f"`{MANIFEST}` has no `{key}`, which every tool needs.")
-    for key, kind in (("commands", "folder"), ("guide", "file"), ("topics", "folder"), ("starter", "file"),
-                      ("readme", "file")):
-        path = manifest.get(key)
-        if not path:
-            continue
-        if not _inside(path):
-            problems.append(f"`{key}` in `{MANIFEST}` must be a path inside the repository: `{path}` is not.")
-        elif not (os.path.isdir if kind == "folder" else os.path.isfile)(os.path.join(folder, path)):
-            problems.append(f"`{key}` in `{MANIFEST}` names `{path}`, and the repository has no such {kind}.")
-    for key in ("setup", "test"):
-        if manifest.get(key) is not None and not isinstance(manifest[key], str):
-            problems.append(f"`{key}` in `{MANIFEST}` must be a command, as text.")
-    check = manifest.get("check")
-    if check is not None and not (isinstance(check, dict) and isinstance(check.get("files"), str)
-                                  and isinstance(check.get("run"), str)):
-        problems.append(f"`check` in `{MANIFEST}` must say which files it checks and how: "
-                        '`{"files": "*.json", "run": "my-tool-check {file}"}`.')
-    if manifest.get("final") is not None:
-        steps = steps_of(manifest.get("final"))
-        if steps is None:
-            problems.append(f"`final` in `{MANIFEST}` must be a step, or a list of them, each saying how it runs, "
-                            'and the first which files: `[{"files": "*.json", "run": "my-tool-check {file}"}, '
-                            '{"run": "my-tool-script {file}", "show": "text"}]`.')
-    needs = manifest.get("needs") or {}
-    if not isinstance(needs, dict):
-        problems.append(f"`needs` in `{MANIFEST}` must be an object: `{{\"flatpak\": [...], \"display\": true}}`.")
-    else:
-        apt = needs.get("apt") or []
-        if not isinstance(apt, list) or not all(isinstance(p, str) and PACKAGE.fullmatch(p) for p in apt):
-            problems.append(f"`needs.apt` in `{MANIFEST}` must list Ubuntu packages by name, such as `[\"imagemagick\"]`.")
-        if needs.get("display") and not apps_of(needs):
-            problems.append(f"`needs.display` in `{MANIFEST}` is a screen for the flatpak apps the tool runs, and "
-                            "`needs.flatpak` names none.")
-        listed = needs.get("flatpak") or {}
-        if not isinstance(listed, (list, dict)):
-            problems.append(f"`needs.flatpak` in `{MANIFEST}` must list app ids, or map commands to them.")
-        for command, app in apps_of(needs).items():
-            if not re.fullmatch(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){2,}", app):
-                problems.append(f"`{app}` in `needs.flatpak` is not a flatpak app id, such as `org.example.App`.")
-            if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", command):
-                problems.append(f"`{command}` cannot be a command's name: lower-case letters, digits, - and _.")
-    carry = manifest.get("carry") or []
-    if not isinstance(carry, list) or not all(_inside(path) for path in carry):
-        problems.append(f"`carry` in `{MANIFEST}` must list paths inside the repository.")
-    options = manifest.get("options")
-    if options is not None and not isinstance(options, dict):
-        problems.append(f"`options` in `{MANIFEST}` must be an object, each setting a line of the tool's note: "
-                        '`{"Colour": {"default": "blue", "means": "What colour it draws in"}}`.')
-    for option, spec in (options if isinstance(options, dict) else {}).items():
-        if not OPTION.fullmatch(option) or option_key(option) in WORDS:
-            problems.append(f"`{option}` in `options` cannot be a line of the note: a word or a few, of letters, "
-                            "digits and dashes, and none of the note's own (Repo, Branch, Network...).")
-        elif not (isinstance(spec, dict) and isinstance(spec.get("default", ""), str)
-                  and isinstance(spec.get("means", ""), str)):
-            problems.append(f"`{option}` in `options` must say its `default` and what it `means`, as text.")
-    return problems
-
-
-def declared_of(manifest):
-    """A manifest's own settings, as the note writes them: {name: {"default", "means"}}."""
-    options = manifest.get("options")
-    return {name: {"default": spec.get("default", ""), "means": spec.get("means", "")}
-            for name, spec in options.items()} if isinstance(options, dict) else {}
-
-
-def option_values(declared, asked):
-    """The values a tool is installed with: each of its settings as the note asks, else its default."""
-    return {option_key(name): (asked or {}).get(option_key(name), spec.get("default", ""))
-            for name, spec in declared.items()}
+def each_file(run):
+    """Whether a check runs once for each file it covers (its command names `{file}`, `{dir}` or `{name}`), rather
+    than once for the whole workspace."""
+    return bool(re.search(r"(?<!\$)\{(file|dir|name)\}", run))
 
 
 def commands_of(folder, manifest):
@@ -551,61 +705,85 @@ class Install:
                 return self._run()
             except Failed as failed:
                 return {"ok": False, "said": failed.said, "output": _tail(failed.output),
-                        "door": _tail(failed.door, DOOR_TAIL), "commit": self.commit, "declared": self.declared}
+                        "door": _tail(failed.door, DOOR_TAIL), "commit": self.commit}
             finally:
                 if self.part and os.path.exists(self.part):
                     _remove(self.part)
 
     commit = None
-    declared = None   # the tool's own settings, once its manifest is read: kept even when the install fails
+    apps_said = ""   # what updating its flatpak apps said, when that did not work
+
+    def _proxy_env(self):
+        """The environment for flatpak to reach Flathub as the note's `Network:` allows: through the tunnel's proxy
+        with vpn; None with no, which lets it reach nothing."""
+        network = self.spec.get("network", "no")
+        if network not in ("vpn", "direct"):
+            return None
+        env = dict(os.environ)
+        if network == "vpn":
+            proxy = f"socks5h://{self.spec['vpn_proxy']}"
+            env.update(all_proxy=proxy, ALL_PROXY=proxy, https_proxy=proxy, http_proxy=proxy)
+        return env
+
+    def _update_apps(self, apps):
+        """Bring the flatpak apps a tool runs up to date, when its `Network:` allows: a new version of one is then a
+        new version of the tool, installed and tested again (_run). One that cannot be updated stays as it is."""
+        env = self._proxy_env()
+        if env is None:
+            return
+        for app in sorted(apps):
+            self.stage(f"updating `{app}` from Flathub")
+            try:
+                done = subprocess.run([self.flatpak, "update", "--user", "--noninteractive", "-y", app],
+                                      capture_output=True, text=True, timeout=3600, env=env)
+            except subprocess.TimeoutExpired:
+                self.apps_said = f"updating `{app}` took more than an hour, and was stopped"
+                continue
+            if done.returncode != 0:
+                self.apps_said = f"`flatpak update {app}` failed: {_tail(done.stdout + done.stderr, 2)}"
 
     def _run(self):
-        spec, was = self.spec, self.spec.get("installed") or {}
-        self.stage("fetching the branch")
-        commit, subject, when = self._fetch(spec["url"], spec["branch"])
+        """Fetch what the note's settings name, write the note's own files beside it, and set it up and test it:
+        the version runs get only once it passes. A version is its repository's commit (none without one), the
+        note's code (code_of) and its flatpak apps' commits: the same again, nothing is done."""
+        spec, was, note = self.spec, self.spec.get("installed") or {}, self.spec["note"]
+        commit, subject, when = None, "", ""
+        if spec.get("url"):
+            self.stage("fetching the branch")
+            commit, subject, when = self._fetch(spec["url"], spec["branch"])
         self.commit = commit
+        apps = apps_of_line(note["settings"]["flatpak"])
         apps_before = was.get("apps") or {}
         failed = spec.get("failed") or {}
-        if (was.get("commit") == commit and was.get("url") == spec["url"] and current(self.root, self.name)
-                and (was.get("options") or {}) == option_values(was.get("declared") or {}, spec.get("options"))
+        if spec.get("update_apps") and apps:
+            self._update_apps(apps_before or apps.values())
+        if (was.get("commit") == commit and was.get("url", "") == spec.get("url", "") and current(self.root, self.name)
+                and was.get("code") == note["code"] and set(apps_before) == set(apps.values())
                 and self._apps_now(apps_before) == apps_before):
-            return {"ok": True, "up_to_date": True, "commit": commit}
-        if failed.get("commit") == commit and failed.get("url") == spec["url"] and not spec.get("again"):
+            return {"ok": True, "up_to_date": True, "commit": commit, "apps_said": self.apps_said}
+        if (failed.get("commit") == commit and failed.get("url", "") == spec.get("url", "")
+                and failed.get("code") == note["code"] and not spec.get("again")):
             return {"ok": False, "unchanged": True, "commit": commit, "said": failed.get("said", "")}
-        self.stage(f"exporting `{commit[:7]}`")
-        # A folder of its own, even for the same commit installed again within the second (a changed setting).
-        base, n = os.path.join(self.home, f"{commit[:12]}-{time.strftime('%Y%m%d%H%M%S')}"), 2
+        # A folder of its own, even for the same version installed again within the second (a new app, say).
+        stem = (commit or note["code"])[:12]
+        base, n = os.path.join(self.home, f"{stem}-{time.strftime('%Y%m%d%H%M%S')}"), 2
         while os.path.exists(base) or os.path.exists(base + ".part"):
-            base, n = os.path.join(self.home, f"{commit[:12]}-{time.strftime('%Y%m%d%H%M%S')}-{n}"), n + 1
+            base, n = os.path.join(self.home, f"{stem}-{time.strftime('%Y%m%d%H%M%S')}-{n}"), n + 1
         self.part = base + ".part"
         os.makedirs(self.part)
-        exported = subprocess.Popen(["git", "-C", self.mirror, "archive", "--format=tar", commit],
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        untarred = subprocess.run(["tar", "-x", "--no-same-owner", "-C", self.part], stdin=exported.stdout,
-                                  capture_output=True, text=True)
-        exported.stdout.close()
-        if exported.wait() != 0 or untarred.returncode != 0:
-            raise Failed("visor could not export the commit: " +
-                         (exported.stderr.read().decode(errors="replace") + untarred.stderr).strip()[-300:])
-        try:
-            with open(os.path.join(self.part, MANIFEST), encoding="utf-8") as f:
-                manifest = json.load(f)
-        except FileNotFoundError:
-            raise Failed(f"the repository has no `{MANIFEST}` at its top, which says what the tool needs and "
-                         "gives a run: see `docs/tools.md` in visor's repository.")
-        except ValueError as error:
-            raise Failed(f"`{MANIFEST}` is not valid JSON: {error}.")
-        problems = manifest_problems(manifest, self.part)
-        if problems:
-            raise Failed(" ".join(problems))
-        self.declared = declared_of(manifest)
-        options = option_values(self.declared, spec.get("options"))
-        if self.declared:
-            # The tool's own settings, as the note asks, for its setup to read; and for runs, read-only then.
-            with open(os.path.join(self.part, OPTIONS_FILE), "w", encoding="utf-8") as f:
-                json.dump(options, f, indent=2)
-        needs = manifest.get("needs") or {}
-        apps = apps_of(needs)
+        if commit:
+            self.stage(f"exporting `{commit[:7]}`")
+            exported = subprocess.Popen(["git", "-C", self.mirror, "archive", "--format=tar", commit],
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            untarred = subprocess.run(["tar", "-x", "--no-same-owner", "-C", self.part], stdin=exported.stdout,
+                                      capture_output=True, text=True)
+            exported.stdout.close()
+            if exported.wait() != 0 or untarred.returncode != 0:
+                raise Failed("visor could not export the commit: " +
+                             (exported.stderr.read().decode(errors="replace") + untarred.stderr).strip()[-300:])
+        self.stage("writing the note's files")
+        manifest = write_note_files(self.part, note)
+        needs = manifest["needs"]
         self.stage("checking the flatpak apps it runs")
         versions = self._apps(apps)
         packages = {}
@@ -616,10 +794,6 @@ class Install:
             raise Failed("its apps need a screen to draw on, and this server has no Xvfb, the one thing visor "
                          "cannot install itself: install it on the server once (`sudo apt install xvfb` on "
                          "Ubuntu, Pop!_OS or Debian), then save this note again.")
-        # What the commands need to run, whatever the repository kept of it.
-        for command, _ in commands_of(self.part, manifest):
-            path = os.path.join(self.part, manifest["commands"], command)
-            os.chmod(path, os.stat(path).st_mode | 0o111)
         before = current(self.root, self.name)
         for path in manifest.get("carry") or []:
             source, target = os.path.join(before or "", path), os.path.join(self.part, path)
@@ -645,8 +819,7 @@ class Install:
                 what = "setup" if step == "setup" else "self-test"
                 raise Failed((f"its {what} took more than {limit // 60} minutes, and was stopped" if status == 124
                               else f"its {what} failed ({exit_said(status)}) after {took_said(seconds)}") +
-                             f": `{command}`" + ("" if output.strip() else ". It printed nothing"),
-                             output, self._door_log(door))
+                             ("" if output.strip() else ". It printed nothing"), output, self._door_log(door))
         self.stage("putting it in place")
         final = self.part[:-len(".part")]
         os.rename(self.part, final)
@@ -657,22 +830,25 @@ class Install:
             os.remove(fresh)
         os.symlink(os.path.basename(final), fresh)
         os.replace(fresh, link)
+        # The version before stays, as a round that began with it may still be using it; any older one goes.
         for other in os.listdir(self.home):
             path = os.path.join(self.home, other)
-            if other not in ("current", ".lock", os.path.basename(final)) and os.path.isdir(path):
+            if (other not in ("current", ".lock", os.path.basename(final)) and os.path.isdir(path)
+                    and (not before or os.path.realpath(path) != before)):
                 _remove(path)
         new = []
-        if was.get("commit") and was.get("commit") != commit:
+        if commit and was.get("commit") and was.get("commit") != commit:
             listed = _git("-C", self.mirror, "log", "--format=%h%x09%s", f"{was['commit']}..{commit}", "-20")
             new = [line.split("\t", 1) for line in listed.stdout.splitlines() if "\t" in line]
         return {"ok": True, "commit": commit, "installed": {
-            "commit": commit, "subject": subject, "when": when, "url": spec["url"], "branch": spec["branch"],
-            "dir": final, "size": size_of(final), "apps": versions, "commands": commands_of(final, manifest),
-            "guide_tokens": guide_tokens(final, manifest), "display": bool(needs.get("display")),
-            "packages": packages, "check": manifest.get("check"), "options": options, "declared": self.declared,
-            "readme": manifest.get("readme") or README,
+            "commit": commit, "subject": subject, "when": when, "url": spec.get("url", ""), "branch": spec["branch"],
+            "code": note["code"], "text": note["text"], "dir": final, "size": size_of(final), "apps": versions,
+            "commands": commands_of(final, manifest), "guide_tokens": guide_tokens(final, manifest),
+            "display": bool(needs.get("display")), "packages": packages, "check": manifest.get("check"),
             "final": steps_of(manifest.get("final")) if manifest.get("final") else None,
-            "tested": bool(manifest.get("test")), "seconds": timed, "new": new, "at": time.strftime("%Y-%m-%d %H:%M")}}
+            "prepare": bool(manifest.get("prepare")), "tests": bool(manifest.get("tests")),
+            "rules": bool(manifest.get("rules")), "tested": bool(manifest.get("test")), "seconds": timed, "new": new,
+            "at": time.strftime("%Y-%m-%d %H:%M")}}
 
     # Ubuntu packages, fetched with apt-get download, which needs no root, and unpacked: never installed.
 
@@ -853,10 +1029,18 @@ def mount(name):
 
 
 def filled(command, values):
-    """A manifest's command with its placeholders, `{tool}`, `{job}`, `{file}`..., filled in."""
-    for key, value in values.items():
-        command = command.replace("{" + key + "}", value)
-    return command
+    """A hook's command with its placeholders, `{tool}`, `{job}`, `{file}`..., filled in: those given, and never
+    bash's own `${file}`."""
+    return PLACEHOLDER.sub(lambda found: values.get(found.group(1), found.group(0)), command)
+
+
+def run_said(entry, values):
+    """How a hook's command is named where the agent or the owner reads it: as written, in backticks, when it is
+    one short line; else as the tool's own check (or step), its script being long."""
+    run = filled(entry["run"], values).strip()
+    if "\n" not in run and len(run) <= 120:
+        return f"`{run}`"
+    return f"{entry['name']}'s {'step' if entry.get('key') == 'final' else 'check'}"
 
 
 def make_shims(folder, apps):
@@ -966,9 +1150,11 @@ def checks(manifest, filename, key="check"):
 def check_file(entry, path, work, apps=None, shims=None, limit=CHECK_LIMIT):
     """Check one file of a run's workspace with a tool's check or a final step (entry: what prepare kept of it), in
     the tool's wall: the workspace at its own path, so that paths read the same inside and out, and the round's
-    task at TASK_INSIDE when prepare was given it. (status, output)."""
-    values = {"tool": mount(entry["name"]), "job": work, "file": path, "dir": os.path.dirname(path),
-              "name": os.path.basename(path).split(".")[0], "task": f"{TASK_INSIDE}/{TASK_FILE}"}
+    task at TASK_INSIDE when prepare was given it. With path None, the whole workspace: a check that names no file,
+    a tool's prepare, its tests. (status, output)."""
+    values = {"tool": mount(entry["name"]), "job": work, "task": f"{TASK_INSIDE}/{TASK_FILE}"}
+    if path:
+        values.update(file=path, dir=os.path.dirname(path), name=os.path.basename(path).split(".")[0])
     return walled(entry["name"], entry["dir"], filled(entry["run"], values), entry.get("commands"), work,
                   job_at=work, apps=apps, shims=shims, limit=limit, task=entry.get("task"))
 
@@ -1024,7 +1210,7 @@ def prepare(out, work, writes, given, task=None):
     from task), and what the agent is told (prompt.md). Returns the problems: a tool with no manifest."""
     os.makedirs(out, exist_ok=True)
     binds, path, apps, maps, check, final, told, problems = [], [], {}, [], [], [], [], []
-    screens = []
+    screens, before, tests, rules = [], [], [], []
     task_dir = None
     if task:
         task_dir = os.path.join(out, "task")
@@ -1050,12 +1236,24 @@ def prepare(out, work, writes, given, task=None):
         if task_dir:
             entry["task"] = task_dir
         if manifest.get("check"):
-            check.append(dict(entry, files=manifest["check"]["files"], run=manifest["check"]["run"], key="check"))
+            check.append(dict(entry, files=manifest["check"]["files"], run=manifest["check"]["run"], key="check",
+                              each=each_file(manifest["check"]["run"])))
+        # Left out, the steps after the round are the check, when it checks a file at a time.
         steps = steps_of(manifest.get("final")) if manifest.get("final") else (
             [dict(files=manifest["check"]["files"], run=manifest["check"]["run"], show="quote")]
-            if manifest.get("check") else None)
+            if manifest.get("check") and each_file(manifest["check"]["run"]) else None)
         if steps:
             final.append(dict(entry, steps=steps, key="final"))
+        if manifest.get("prepare"):
+            before.append(dict(entry, run=manifest["prepare"]))
+        if manifest.get("tests"):
+            tests.append(dict(entry, run=manifest["tests"]))
+        if manifest.get("rules"):
+            try:
+                with open(os.path.join(folder, manifest["rules"]), encoding="utf-8", errors="replace") as f:
+                    rules.append((name, f.read().strip()))
+            except OSError:
+                pass
         told += [f"## {name}", "", f"Its folder, read-only: {mount(name)}"]
         commands = commands_of(folder, manifest)
         if commands:
@@ -1088,11 +1286,38 @@ def prepare(out, work, writes, given, task=None):
     files = {"binds": "\n".join(binds) + "\n", "path": ":".join(path) + "\n",
              "door.json": json.dumps({"apps": apps, "maps": maps, "screens": screens}, indent=2),
              "checks.json": json.dumps(check, indent=2), "finals.json": json.dumps(final, indent=2),
+             "prepare.json": json.dumps(before, indent=2), "tests.json": json.dumps(tests, indent=2),
              "prompt.md": "\n".join(["# Tools", " ".join(lead), ""] + told).rstrip() + "\n"}
+    # A project's rules, from its tools, when it has none of its own (visor-run.sh): each tool's under its name.
+    if rules:
+        files["rules.md"] = (rules[0][1] if len(rules) == 1 else
+                             "\n\n".join(f"## From the tool `{name}`\n\n{text}" for name, text in rules)) + "\n"
+    elif os.path.exists(os.path.join(out, "rules.md")):
+        os.remove(os.path.join(out, "rules.md"))
     for filename, text in files.items():
         with open(os.path.join(out, filename), "w", encoding="utf-8") as f:
             f.write(text)
     return problems
+
+
+PREPARE_LIMIT, TESTS_LIMIT = 30 * 60, 30 * 60
+
+
+def run_hooks(out, work, kind, apps=None, shims=None, log=None):
+    """Run each tool's prepare (before the agent starts) or its tests (as the round's own tests) on the whole
+    workspace, in the tool's wall, one tool after another: what each printed goes to log, or stdout, headed by its
+    tool's name when there are several. Returns the exit status: 0 when every one passed, else the first
+    failure's."""
+    with open(os.path.join(out, f"{kind}.json"), encoding="utf-8") as f:
+        entries = json.load(f)
+    worst = 0
+    for entry in entries:
+        status, output = check_file(entry, None, work, apps, shims,
+                                    limit=PREPARE_LIMIT if kind == "prepare" else TESTS_LIMIT)
+        said = (f"── {entry['name']}'s {kind} ({exit_said(status)}) ──\n" if len(entries) > 1 else "") + output
+        (log or sys.stdout).write(said if said.endswith("\n") else said + "\n")
+        worst = worst or status
+    return worst
 
 
 STILL = "still.md"   # what the tools' checks still found when the agent finished (recheck), for the next part
@@ -1107,15 +1332,17 @@ def recheck(out, work, since, apps=None, shims=None):
         entries = json.load(f)
     lines, left = [], 0
     for entry in entries:
-        for path in changed_files(work, entry["files"], since):
-            rel = os.path.relpath(path, work)
+        changed = changed_files(work, entry["files"], since)
+        # A check that names no file looks at the whole workspace, once, when the round changed what it covers.
+        for path in changed if entry.get("each", True) else [None] * bool(changed):
+            rel = os.path.relpath(path, work) if path else "the workspace"
             status, output = check_file(entry, path, work, apps, shims)
             output = output.replace(work + "/", "").strip()
             if status == 0 and not output:
                 continue
             left += 1
-            run = filled(entry["run"], {"file": rel})
-            lines += [f"`{run}`" + (f" ({exit_said(status)})" if status else "") + ":", "", "```",
+            run = run_said(entry, {"file": rel} if path else {})
+            lines += [run + (f" ({exit_said(status)})" if status else "") + ":", "", "```",
                       _tail(output, FINAL_LINES) or "(it printed nothing)", "```", ""]
     still = os.path.join(out, STILL)
     if lines:
@@ -1146,11 +1373,11 @@ def final(out, work, since, show=None, apps=None, shims=None, pictures=None):
             failed = None
             before = pictures_of(work) if pictures else None
             for step in steps:
-                run = filled(step["run"], {"file": rel})
+                run = run_said(dict(entry, **step), {"file": rel})
                 if not fnmatch.fnmatch(os.path.basename(path), step["files"]):
                     continue
                 if failed:
-                    lines += [f"- `{rel}`, by {entry['name']}'s `{run}`: not run, as `{failed}` failed."]
+                    lines += [f"- `{rel}`, by {_by(entry['name'], run)}: not run, as {failed} failed."]
                     continue
                 status, output = check_file(dict(entry, **step), path, work, apps, shims, limit=FINAL_LIMIT)
                 output = output.replace(work + "/", "")
@@ -1181,9 +1408,14 @@ def _keep(path, show):
     shutil.copyfile(path, target)
 
 
+def _by(name, run):
+    """Who ran a step, for the reply: hello's `greet-check a.greeting`, or hello's step, for a long script."""
+    return f"{name}'s {run}" if run.startswith("`") else run
+
+
 def _step_said(rel, name, run, show, status, output):
     """What one final step found, for the reply: lines of final.md."""
-    head = f"- `{rel}`, by {name}'s `{run}`"
+    head = f"- `{rel}`, by {_by(name, run)}"
     if status != 0:
         lines = [head + ": **failed**" + (f", after {FINAL_LIMIT // 60} minutes" if status == 124
                                           else f" ({exit_said(status)})") + "."]
@@ -1219,6 +1451,11 @@ def main(argv):
         for problem in problems:
             print(problem, file=sys.stderr)
         return 1 if problems else 0
+    if len(argv) >= 5 and argv[1] == "hooks" and argv[4] in ("prepare", "tests"):
+        # tools.py hooks OUT WORK prepare|tests [--apps SOCKET SHIMS]: each tool's, on the whole workspace
+        rest = argv[5:]
+        apps, shims = (rest[1], rest[2]) if rest[:1] == ["--apps"] and len(rest) > 2 else (None, None)
+        return run_hooks(argv[2], argv[3], argv[4], apps, shims)
     if len(argv) >= 5 and argv[1] == "recheck":
         # tools.py recheck OUT WORK SINCE_FILE [--apps SOCKET SHIMS]
         rest = argv[5:]
@@ -1241,7 +1478,8 @@ def main(argv):
         print(final(argv[2], argv[3], os.stat(argv[4]).st_mtime, show, apps, shims, pictures))
         return 0
     if len(argv) != 3 or argv[1] != "install":
-        print("usage: tools.py install SPEC | prepare OUT WORK rw|ro NAME=FOLDER... | recheck OUT WORK SINCE_FILE "
+        print("usage: tools.py install SPEC | prepare OUT WORK rw|ro NAME=FOLDER... | hooks OUT WORK prepare|tests "
+              "[--apps SOCKET SHIMS] | recheck OUT WORK SINCE_FILE "
               "[--apps SOCKET SHIMS] | final OUT WORK SINCE_FILE "
               "[--show DIR] [--pictures DIR] [--apps SOCKET SHIMS]", file=sys.stderr)
         return 2

@@ -35,24 +35,24 @@ replaced, so that a model cannot tell whose machine it is on from where it is.
 A project's own history keeps the authors it has. `test_wall.py` checks this
 from inside a real wall.
 
-**Wall 2, around Godot** (`bin/godot-headless`). Tests are code the agent
-writes, and Godot runs them. As shipped, the Godot flatpak grants itself the
-whole filesystem, the network, and the right to run commands on the host.
-`flatpak run --sandbox` drops all of that, and the wrapper hands back the
-project folder alone.
+**Wall 2, around a tool's flatpak app** (the app door, `doors/app-door.py`).
+Tests are code the agent writes, and an app such as Godot runs them. As
+shipped, the Godot flatpak grants itself the whole filesystem, the network,
+and the right to run commands on the host. `flatpak run --sandbox` drops all
+of that, and the door hands back the wall's folders alone.
 
-**The doors.** Godot's flatpak cannot start inside wall 1, and the harness
-needs to reach the model, so the wall has two narrow openings, and a third for
-a run given some network:
+**The doors.** A flatpak app cannot start inside wall 1, and the harness
+needs to reach the model, so the wall has narrow openings: to the model, to
+the tools' apps, and for a run given some network, to it:
 
 - **The model door** passes `POST /v1/chat/completions` for the run's model and
   refuses everything else, and any request over 64 MB before reading it. The model server can also pull, push and delete
   models, and a pull is an outbound request to an address of the caller's
   choosing. The door records every call in `model-calls.jsonl`, outside the
   wall, so the count of calls and tokens does not rest on the agent's honesty.
-- **The test door** accepts `import`, `test`, `test NAME`, `testfn NAME`, `check FILE`,
-  `run FILE` and `doc NAME [WORD]`. It runs one Godot at a time, inside wall 2,
-  and sends back the output.
+- **The app door**, for a run given tools with flatpak apps, runs the app a
+  tool's command asks for, one at a time, inside wall 2, with the wall's
+  folders and nothing else, and sends back the output ([Tools](tools.md#the-walls)).
 - **The net door** is opened only when the note says `Web: yes`, `LAN:` or
   `Loopback:`, and leads only to what it says (`doors/net-door.py`, reading
   `LAN:` and `Loopback:` as the dispatcher does, `network.py`). From inside it is
@@ -99,8 +99,8 @@ confirms there is no net door. If any check fails, the agent is not started.
 from a repository, so each runs in a wall like the media tools': the tool's
 folder, a scratch folder, and nothing of the account's, with no network unless
 the tool's note gives its setup some, through the net door. The flatpak apps a
-tool runs start outside, through the app door, in flatpak's own sandbox, as
-Godot does for a Godot project. See [Tools](tools.md#the-walls).
+tool runs start outside, through the app door, in flatpak's own sandbox. See
+[Tools](tools.md#the-walls).
 
 **What the sandbox does not do:**
 

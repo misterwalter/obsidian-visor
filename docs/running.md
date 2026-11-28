@@ -45,9 +45,9 @@ Only one run happens at a time. The dispatcher waits while any other run is in
 progress, including one started by hand. Any other job that should have the
 machine to itself takes visor's run lock, `flock ~/.local/state/visor/run.lock
 COMMAND`: visor waits for it too, and `STATUS.md` names the command it is
-waiting for. Visor's own nightly Godot update (`godot-update`) takes the lock
-the same way, and `STATUS.md` names it as visor's, under **Downloads and
-updates**, with when it last ran and runs next.
+waiting for. A standing job of visor's own (a systemd timer in `systemd/`) that takes the
+lock is named as visor's, under **Downloads and updates**, with when it last ran
+and runs next.
 
 ## Shutting down
 
@@ -62,12 +62,12 @@ systemctl --user stop visor-dispatch
   `working/`.
 
 ```bash
-systemctl --user disable --now visor-dispatch visor-vpn godot-update.timer
+systemctl --user disable --now visor-dispatch visor-vpn
 ```
 
 - Turns visor off until you turn it back on. `disable` stops the services
   starting at boot, and `--now` also stops them now.
-- `systemctl --user enable --now visor-dispatch visor-vpn godot-update.timer`
+- `systemctl --user enable --now visor-dispatch visor-vpn`
   brings them back, as does `./install.sh`.
 
 Restarting or switching off the server needs no preparation beyond that:
@@ -119,10 +119,11 @@ Options for `visor-run.sh`:
 - `--thinking LEVEL` ask the model to think before it answers: `low`, `medium`
   or `high`. pi only, and only for a model whose note in `models/` says
   `Thinks` ticked. A note asks for it with `Thinking: yes` (medium) or a level.
-- `--tests CMD` how to run the tests of a project that is not Godot, for
-  example `--tests "python3 tests.py"`. Required for a build round on such a
-  project. The command runs inside the sandbox, before and after the agent.
-  A Godot project needs none: see [Godot projects](godot.md).
+- `--tests CMD` how to run the project's tests, for example
+  `--tests "python3 tests.py"`. Required for a build round, unless a tool the
+  run is given (`--tool`) has tests of its own, as the Godot tool runs a Godot
+  project's GUT suite ([Godot projects](godot.md)). The command runs inside the
+  sandbox, before and after the agent.
 
 Environment variables:
 

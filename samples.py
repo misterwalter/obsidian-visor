@@ -243,8 +243,9 @@ def build(ctx):
         _rows(ctx, BRANCH_ROW, SELF_ROW),
         "**Branches.** Builds never touch `main`. Each one is pushed to its own `visor/` branch, or to the branch "
         "the note names with `Branch:`, with a pull request, and a further build on the same note carries on "
-        "from that branch. A repository is built on only once it has a way to run its tests: a Godot project "
-        "runs its GUT suite, and any other needs `Tests:` in its own note.",
+        "from that branch. A repository is built on only once it has a way to run its tests: `Tests:` in its own "
+        "note, or a tool with tests of its own on its `Tools:` line (a Godot project's GUT suite, with `Tools: "
+        "godot`).",
         PROJECT_SETTINGS, BOXES, DAILY, AFTERWARDS, ctx["language"]])
     top = f"Project: {repo}\nBuild: \n\n" + "\n".join(
         settings.group("Model", list(ctx["models"]), None, ctx["models"])) + "\n\nBranch: \n\n"
@@ -298,7 +299,8 @@ def new_project(ctx):
         "| `GitHub`, ticked | Visor clones your GitHub repository of that name to the server. |\n"
         "| `GitHub: owner/repo` | Visor clones that repository instead. |\n"
         "| `Model: <model>` | The model for the project's notes when they name none, as its note in `models/` names it. |\n"
-        "| `Tests: <command>` | How to run the tests of a repository that is not Godot, so visor can build on it. |",
+        "| `Tests: <command>` | How to run the tests of a repository, so visor can build on it. A tool with tests of "
+        "its own, on the project's `Tools:` line, does without (`Tools: godot` runs a Godot project's GUT suite). |",
         "Visor answers in the note: made, and where; or why not. The new project's settings are then in its own "
         "note, named after it, `projects/<name>/<name>.md`. A folder project's `canon/` folder, for the files you have settled on, is yours to make "
         "when you want one; a chat set in the project makes it for you.",

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The app door: how a wall reaches the flatpak apps a tool runs (tools.py), as the test door reaches
-Godot for a Godot project. A flatpak app cannot start inside a wall, so it starts out here, in flatpak's
+"""The app door: how a wall reaches the flatpak apps a tool runs (tools.py): Godot, for one. A flatpak
+app cannot start inside a wall, so it starts out here, in flatpak's
 own sandbox (`flatpak run --sandbox`), which drops the app's own wide permissions and hands back only the
 folders the wall has, read-only where the wall's are.
 
@@ -27,6 +27,7 @@ import os
 import re
 import select
 import shutil
+import signal
 import socketserver
 import subprocess
 import sys
@@ -106,6 +107,26 @@ class Door(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
 
 
+# The apps running now, each (process, its app id): what the door stops when it closes (stop_running).
+RUNNING = set()
+
+
+def stop_running(flatpak):
+    """When the door closes, as its run ends: every app it started that is still running is stopped, and flatpak
+    told to end what is left of it, so that nothing a round started outlives the round."""
+    left = sorted({app for _, app in RUNNING})
+    for process, _ in list(RUNNING):
+        process.terminate()
+    for process, _ in list(RUNNING):
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+    for app in left:
+        log(f"STOPPED {app}, still running as the door closed")
+        subprocess.run([flatpak, "kill", app], capture_output=True)
+
+
 def handler(options, maps, apps, screens=()):
     class Handle(socketserver.StreamRequestHandler):
         def answer(self, text, status):
@@ -153,10 +174,23 @@ def handler(options, maps, apps, screens=()):
                     except OSError as error:
                         log(f"FAILED to start {app}: {error}")
                         return self.answer(f"app door: could not start `{app}`: {error}", 127)
-                    for line in process.stdout:
-                        self.wfile.write(line)
-                        self.wfile.flush()
-                    status = process.wait()
+                    running = (process, apps[app])
+                    RUNNING.add(running)
+                    try:
+                        for line in process.stdout:
+                            try:
+                                self.wfile.write(line)
+                                self.wfile.flush()
+                            except (BrokenPipeError, ConnectionResetError):
+                                # Nobody is listening any more (the command that asked was stopped, by its own
+                                # time limit, say): the app is stopped too, rather than left to its own.
+                                log(f"{app}: STOPPED, as what asked for it went away")
+                                process.kill()
+                                process.wait()
+                                return
+                        status = process.wait()
+                    finally:
+                        RUNNING.discard(running)
                     # Killed by a signal (a crash, say): told as a shell tells it, 128 and the signal's number, so
                     # the command that asked exits with it (a negative status is not one a command can exit with).
                     if status < 0:
@@ -187,6 +221,10 @@ def main(argv):
         parser.error("at least one --map is needed")
     if os.path.exists(options.socket):
         os.remove(options.socket)
+    def close(*_):
+        stop_running(options.flatpak)
+        sys.exit(0)
+    signal.signal(signal.SIGTERM, close)
     with Door(options.socket, handler(options, maps, apps, screens)) as door:
         log(f"open: {', '.join(f'{n} ({a}' + (', on a screen of its own' if n in screens else '') + ')' for n, a in apps.items())}")
         door.serve_forever()

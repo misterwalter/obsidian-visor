@@ -42,10 +42,10 @@ The words these docs use for the sandbox, and what each is:
   uses `socat` to show a socket as an ordinary address (the model at
   `127.0.0.1:11434`, as Ollama usually is; the web as a proxy at
   `127.0.0.1:3128`), so the agent's programs need no changes. The forum's,
-  Godot's and the media doors are reached through small commands visor puts
-  inside instead: `chan`, `gut-test`, `image`.
+  the media and the tools' app doors are reached through small commands visor
+  puts inside instead: `chan`, `image`, and a command for each tool's app.
 - **The doors:** model (every run), net (`Web: yes`, `LAN:`, `Loopback:`), chan (`Chan:`), media
-  (characters who may draw) and godot (Godot projects). Each is described in
+  (characters who may draw) and apps (the flatpak apps of a run's tools). Each is described in
   [The sandbox](docs/sandbox.md) and in its own file.
 - **The self-check** (`inside/check-wall`) runs inside the wall before every
   agent: it tries what must fail (writing outside the workspace, the network,
@@ -79,9 +79,10 @@ for the doors.
   visor's characters, talking, playing a story, and playing each other.
 - [Pictures, voice and video](docs/media.md): the media jobs, and [Installing
   the media tools](docs/media-tools.md) they run on.
-- [Godot projects](docs/godot.md): what an agent building one has, and the tests.
-- [Tools](docs/tools.md): programs from your own GitHub repositories, installed
-  from a note for agents to use.
+- [Tools](docs/tools.md): programs for agents to use, each a note that says
+  where the program comes from and holds the scripts that check, test and use it.
+- [Godot projects](docs/godot.md): the Godot tool, what an agent building one
+  has, and the tests.
 - [Results](docs/results.md): where a run's work and records go, and what can be
   pushed.
 - [The sandbox](docs/sandbox.md): what the wall allows, the doors, and what it

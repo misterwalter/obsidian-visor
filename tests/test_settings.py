@@ -106,7 +106,7 @@ class SettingsTest(unittest.TestCase):
 
 class ProjectsTest(unittest.TestCase):
     PROJECT = {"source": "/srv/code/tool", "folder": False, "tests": "python3 tests.py", "model": None,
-               "thinking": "no", "web": "no", "chan": "none", "lan": "", "loopback": ""}
+               "thinking": "no", "web": "no", "chan": "none", "lan": "", "loopback": "", "tools": ""}
     MODELS = ["second", "writer", "official"]
 
     def panel(self, **changes):
@@ -123,6 +123,16 @@ class ProjectsTest(unittest.TestCase):
         changed, problems, _ = projects.read_panel(text, self.PROJECT, self.MODELS)
         self.assertEqual(changed, {"model": "second", "web": "yes", "tests": "python3 -m unittest"})
         self.assertEqual(problems, [])
+
+    def test_the_tools_every_round_on_a_project_gets_are_a_line_of_its_note(self):
+        text = self.panel()
+        self.assertIn("Tools:\n\nThe tools every round on this project is given", text)
+        changed, problems, _ = projects.read_panel(text.replace("Tools:\n", "Tools: [[godot]], comics\n"),
+                                                   self.PROJECT, self.MODELS)
+        self.assertEqual((changed, problems), ({"tools": "godot, comics"}, []))
+        text = self.panel(tools="godot")
+        self.assertIn("Tools: godot\n", text)
+        self.assertEqual(projects.read_panel(text, dict(self.PROJECT, tools="godot"), self.MODELS), ({}, [], []))
 
     def test_a_model_visor_no_longer_has_shows_as_the_default(self):
         gone = dict(self.PROJECT, model="gone")
@@ -146,11 +156,9 @@ class ProjectsTest(unittest.TestCase):
         self.assertEqual(projects.read_panel(text, self.PROJECT, self.MODELS)[0],
                          {"tests": "[[ -f tests.py ]] && python3 tests.py"})
 
-    def test_a_folder_has_no_test_command_and_a_godot_project_needs_none(self):
+    def test_a_folder_has_no_test_command(self):
         self.assertNotIn("Tests:", self.panel(folder=True))
-        godot = projects.panel("game", self.PROJECT, self.MODELS, "official", godot=True)
-        self.assertNotIn("Tests:", godot)
-        self.assertIn("A Godot project", godot)
+        self.assertIn("Tests: `python3 tests.py`", self.panel())
 
     def test_the_list_is_written_and_read_back_the_same(self):
         with tempfile.TemporaryDirectory() as tmp:

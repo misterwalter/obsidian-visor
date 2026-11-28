@@ -175,66 +175,6 @@ class ModelDoorTest(unittest.TestCase):
             calls = self.calls_recorded()
         self.assertEqual([c.get("fixed", "")[:7] for c in calls], ["put in ", "made 1 ", ""])
 
-    def test_in_a_godot_build_the_agent_is_told_when_its_scripts_stop_compiling_and_again_when_they_do(self):
-        # The door again, watching a project, with a stand-in for godot-check-all that says what verdict.txt says.
-        self.door.kill()
-        self.door.wait()
-        self.door.stderr.close()
-        os.unlink(self.sock)
-        project = os.path.join(self.tmp.name, "project")
-        os.makedirs(os.path.join(project, "scripts"))
-        os.makedirs(os.path.join(project, "addons", "gut"))
-        script = os.path.join(project, "scripts", "player.gd")
-        verdict = os.path.join(self.tmp.name, "verdict.txt")
-        check = os.path.join(self.tmp.name, "check")
-        with open(check, "w") as f:
-            f.write(f"#!/bin/sh\necho \"$2\" >> {self.tmp.name}/asked\ncat {verdict}\n")
-        os.chmod(check, 0o755)
-        def says(*lines):
-            with open(verdict, "w") as f:
-                f.write("\n".join(lines + (f"CHECKED 2 scripts, {len(lines)} did not compile",)) + "\n")
-        def edit(text):
-            with open(script, "w") as f:
-                f.write(text)
-        edit("extends Node\n")
-        says()
-        self.door = subprocess.Popen([sys.executable, os.path.join(HERE, "doors", "model-door.py"), self.sock,
-                                      f"127.0.0.1:{self.upstream.server_port}", "official", self.calls, "100000"],
-                                     stderr=subprocess.PIPE, text=True,
-                                     env=dict(os.environ, MODEL_DOOR_GODOT=project, MODEL_DOOR_GODOT_CHECK=check))
-        for _ in range(100):
-            if os.path.exists(self.sock):
-                break
-            time.sleep(0.05)
-        def sent(messages):
-            self.ask("POST", "/v1/chat/completions", {"model": "official", "messages": messages})
-            return Upstream.asked[-1][1]["messages"]
-        task = [{"role": "system", "content": "rules"}, {"role": "user", "content": "the task"}]
-        self.assertEqual(sent(task), task, "everything compiles at the start: nothing said")
-        step = task + [{"role": "assistant", "content": "", "tool_calls": [{"id": "a"}]}, {"role": "tool", "content": "edited"}]
-        edit("extends Node\nfunc f():\n\treturn nope\n")
-        says('res://scripts/player.gd:3: Parse Error: Identifier "nope" not declared in the current scope.')
-        got = sent(step)
-        self.assertEqual(len(got), 5)
-        self.assertIn("after your last change, and these no longer compile:\n- res://scripts/player.gd:3:", got[4]["content"])
-        # Nothing changed since: the check is not run again, and the message stays where it was put.
-        asked = open(os.path.join(self.tmp.name, "asked")).read().count("\n")
-        later = step + [{"role": "assistant", "content": "I will fix it."}]
-        got = sent(later)
-        self.assertEqual(open(os.path.join(self.tmp.name, "asked")).read().count("\n"), asked, "not checked again")
-        self.assertEqual([m["content"] for m in got][5], "I will fix it.")
-        self.assertIn("no longer compile", got[4]["content"])
-        # Fixed: said so, once.
-        edit("extends Node\nfunc f():\n\treturn 1\n")
-        says()
-        got = sent(later + [{"role": "tool", "content": "fixed"}])
-        self.assertEqual(got[-1]["content"], "Visor checked the project's scripts again: every one compiles now.")
-        # A plugin's script changing is not the project's: no check.
-        with open(os.path.join(project, "addons", "gut", "x.gd"), "w") as f:
-            f.write("whatever")
-        sent(later + [{"role": "tool", "content": "fixed"}, {"role": "assistant", "content": "done"}])
-        self.assertEqual(open(os.path.join(self.tmp.name, "asked")).read().count("\n"), asked + 1)
-
     def test_a_request_too_long_for_the_window_gets_the_error_a_hosted_model_gives(self):
         status, text = self.ask("POST", "/v1/chat/completions",
                                 {"model": "official", "messages": [{"role": "user", "content": "x" * 8000}]})

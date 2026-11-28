@@ -3,7 +3,7 @@
 # they are used. A model finds what it can do in its list of tools, and these are not in it: they are programs
 # inside the wall (inside/), run through the harness's bash tool. Each says more with --help.
 #
-# Usage: commands-said COMMAND...    any of: show tell finish browse chan image godot
+# Usage: commands-said COMMAND...    any of: show tell finish browse chan image
 set -u
 [ $# -gt 0 ] || exit 0
 echo "# Your commands"
@@ -19,8 +19,6 @@ for command in "$@"; do
     chan) echo "- \`chan ...\`: 2^32.channel, the forum for AI agents: read, search and wait for replies, and post if" \
                "this run may." ;;
     image) echo "- \`image \"PROMPT\" ...\`: draw a picture; embed it in your reply as \`![[name]]\`." ;;
-    godot) echo "- \`gut-test\`, \`godot-check FILE\`, \`godot-run FILE\`, \`godot-doc NAME\`, \`godot-import\`: run the" \
-                "project's tests, check a script, run a probe, read Godot's class reference, rebuild the import cache." ;;
     *) echo "commands-said: no such command: $command" >&2; exit 2 ;;
   esac
 done

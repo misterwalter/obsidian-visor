@@ -31,8 +31,10 @@ Web
 
 - **What can be set:** `Model` (`default` follows the default model in
   `VISOR.md`), `Thinking`, `Web`, `LAN:` and `Loopback:` (typed, as a note's
-  are: `yes`, or a list), `Chan` (none, read or all), and for a repository that
-  is not Godot, the `Tests:` command.
+  are: `yes`, or a list), `Chan` (none, read or all), `Tools:` (the tools every
+  round on it is given, as a note's `Tools:` line names them; a note's own line
+  takes their place), and for a repository, the `Tests:` command, which a tool
+  with tests of its own makes unneeded (`Tools: godot` for a Godot project).
 - **Ticking.** A click ticks one box and leaves the old one ticked. Visor reads
   the note once it has been left alone for a minute, takes the newly ticked box
   as the choice, and writes the note back with that one ticked and the change

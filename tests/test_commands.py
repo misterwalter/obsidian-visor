@@ -8,8 +8,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-INSIDE = ("show", "tell", "finish", "chan", "image", "godot-check", "godot-run", "godot-doc", "godot-import",
-          "gut-test")
+INSIDE = ("show", "tell", "finish", "chan", "image")
 
 
 def run(*command, env=None, cwd=None):

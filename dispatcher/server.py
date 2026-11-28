@@ -581,7 +581,7 @@ class Server:
         missing = [line.split(" ", 1)[1].strip() for line in self.check()[0]
                    if line.startswith("MISSING") and "Ollama answering" not in line]
         lines += [f"- **Missing:** {what}" for what in missing] or ["- Everything visor needs is here."]
-        # Visor's standing jobs, its systemd timers (the nightly Godot update), as STATUS.md says them too.
+        # Visor's standing jobs, its systemd timers, as STATUS.md says them too.
         lines += self.standing_said()
         return lines
 

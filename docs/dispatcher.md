@@ -225,9 +225,16 @@ part already keeps, so that it never says otherwise than they do:
 - **Did not work:** a model whose download failed, a tool whose install did,
   as their notes say; the version before stays for runs.
 - **Set up to run by itself:** visor's standing jobs, its systemd timers
-  (`systemd/*.timer`, which `install.sh` sets up, today the nightly Godot
-  update): when each last ran, how that ended, and when it runs next.
+  (`systemd/*.timer`, which `install.sh` sets up): when each last ran, how that ended, and when it runs next.
 - **Recent:** tools installed and visor's own updates, the last week.
+
+A model's download, a file or an `ollama pull`, takes only the network and
+the disk, so it starts whether a job is running or not, one at a time. While a
+job runs, a thread looks in on it every minute (`downloads_beside_jobs` in
+`dispatch.py`) and starts the next, so a model of several files comes one file
+after another, not one a job; the notes catch up after the job. Registering a
+model from its recipe (`ollama create`), deleting one, and installing a tool
+take more of the machine, and wait for visor to be idle.
 
 A standing job that takes the run lock is known by its service in
 `systemd/` (`visor_job` in `dispatcher/server.py`), and named as visor's own,

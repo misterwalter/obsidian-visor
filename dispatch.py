@@ -40,6 +40,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import traceback
 
@@ -83,6 +84,9 @@ from dispatcher.tool_notes import ToolNotes  # noqa: E402
 
 # How often visor looks for runs no note claims any more, to delete them (runs.py), in seconds.
 PRUNE_EVERY = 3600
+
+# How often, while a job runs, visor looks in on a model's download and starts the next (downloads_beside_jobs).
+DOWNLOAD_LOOK = 60
 
 
 # The owner changes the notes from another account in visor's group, so what visor makes, and every
@@ -274,6 +278,7 @@ class Dispatcher(Config, ModelNotes, ToolNotes, Rounds, Chats, Games, Operas, Bo
         self.log("started")
         self.recover()
         self._upkeep(self.open_up)
+        threading.Thread(target=self.downloads_beside_jobs, name="downloads", daemon=True).start()
         last_update = 0.0
         said = None
         while True:
@@ -290,6 +295,17 @@ class Dispatcher(Config, ModelNotes, ToolNotes, Rounds, Chats, Games, Operas, Bo
                 self.go_on = False  # what a subjob gave way to runs now, not after a rest
             else:
                 time.sleep(self.wait("check_every"))
+
+    def downloads_beside_jobs(self, looks=None):
+        """Beside the main loop, which waits on a job until it ends: while one runs, look in on a model's download
+        every DOWNLOAD_LOOK seconds and start the next one (fetch_models, not idle), so a model of several files
+        comes one file after another, not one file a job. Downloads alone: what waits for idle still waits, and
+        the notes are written by the pass after the job. looks: how many times, for a test; for ever if None."""
+        while looks is None or looks > 0:
+            looks = None if looks is None else looks - 1
+            time.sleep(DOWNLOAD_LOOK)
+            if self.holding_lock and not self.paused:
+                self._upkeep(lambda: self.fetch_models(idle=False, notes=False))
 
     def between_jobs(self, last_update):
         """What is done between one pass and the next: a restart asked for, a look for updates

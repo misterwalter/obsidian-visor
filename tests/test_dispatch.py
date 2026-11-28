@@ -213,6 +213,7 @@ class DispatchTest(unittest.TestCase):
             f.write(textwrap.dedent(f"""\
                 [project game]
                 source = {self.godot}
+                tests = python3 -m unittest
 
                 [project textgame]
                 source = {root}/textgame
@@ -2394,7 +2395,7 @@ class DispatchTest(unittest.TestCase):
         self.assertEqual(self.panel("story"), os.path.join(self.tmp.name, "story", "story.md"))
         game = open(self.panel("game")).read()
         self.assertIn("# game", game)
-        self.assertIn("A Godot project: visor runs its GUT suite", game)
+        self.assertIn("Tests: `python3 -m unittest`", game)
         self.assertIn("- [ ] Web (", game)
         self.assertIn("Chan\n- [x] none\n- [ ] read (", game)
         self.assertIn("Model\n- [x] default (the default model in VISOR.md, now official)\n- [ ] official\n", game,
@@ -4198,8 +4199,8 @@ class DispatchTest(unittest.TestCase):
         # A tool visor has no note for, or has not installed, is said, and nothing is started.
         self.note("inbox", "two.md", "Agent: x\nModel: official\nTools: hello, nothing\n")
         self.d.once()
-        self.assertIn("`Tools: hello, nothing` names `nothing`, and visor has no tool called that. It has: `hello`, "
-                      "`later`.", self.read("output", "two.md"))
+        self.assertIn("`Tools: hello, nothing` names `nothing`, and visor has no tool called that. It has: `blender`, "
+                      "`godot`, `hello`, `later`.", self.read("output", "two.md"), "the starter notes among them")
         self.note("inbox", "three.md", "Agent: x\nModel: official\nTools: later\n")
         self.d.once()
         self.assertIn("`Tools:` names `later`, which is not installed on this server yet: `tools/later.md` says why.",
@@ -5679,16 +5680,6 @@ class DispatchTest(unittest.TestCase):
 
     # Downloads and updates: visor's own jobs beside the notes, in STATUS.md
 
-    def test_the_nightly_godot_update_is_known_as_visor_s_own(self):
-        own = ("godot-update", "Update the flatpak Godot to the latest release")
-        self.assertEqual(visor_server.visor_job(
-            "/usr/bin/flatpak update --user -y --noninteractive org.godotengine.Godot"), own)
-        self.assertEqual(visor_server.visor_job("flatpak update --user -y --noninteractive org.godotengine.Godot"),
-                         own, "as install.sh says to start it where there is no systemd")
-        self.assertIsNone(visor_server.visor_job("flatpak update --user -y"))
-        self.assertIsNone(visor_server.visor_job("sleep 60"))
-        self.assertEqual(visor_server.lock_said("sleep 60"), "a job started by hand, `sleep 60`")
-
     def _own_unit(self):
         """A standing job of visor's for the test, `sleeper`: `sleep 60` under the run lock."""
         units = os.path.join(self.tmp.name, "units")
@@ -5787,26 +5778,26 @@ class DispatchTest(unittest.TestCase):
                           "\n".join(self.d.upkeep_status()))
 
     def test_the_standing_jobs_say_when_they_last_ran_and_run_next(self):
-        shown = {"godot-update.timer": "LoadState=loaded\nLastTriggerUSec=Thu 2026-11-27 04:41:12 CET\n"
-                                       "NextElapseUSecRealtime=Fri 2026-11-28 04:37:41 CET\n",
-                 "godot-update.service": "Description=Update the flatpak Godot to the latest release\n"
-                                         "Result=success\nExecMainStatus=0\nActiveState=inactive\n"}
+        units = os.path.join(self.tmp.name, "units")
+        os.makedirs(units)
+        open(os.path.join(units, "tidy.timer"), "w").close()
+        shown = {"tidy.timer": "LoadState=loaded\nLastTriggerUSec=Thu 2026-11-27 04:41:12 CET\n"
+                               "NextElapseUSecRealtime=Fri 2026-11-28 04:37:41 CET\n",
+                 "tidy.service": "Description=Tidy the server\nResult=success\nExecMainStatus=0\nActiveState=inactive\n"}
         def systemctl(command, **_):
             return subprocess.CompletedProcess(command, 0, shown.get(command[3], "LoadState=not-found\n"), "")
-        with mock.patch.object(dispatch_status.subprocess, "run", systemctl):
+        with mock.patch.object(visor_server, "UNITS", units), mock.patch.object(dispatch_status.subprocess, "run", systemctl):
             said = "\n".join(self.d.upkeep_status())
-        self.assertIn("**Set up to run by itself**\n\n- `godot-update` (update the flatpak Godot to the latest "
-                      "release): last ran 2026-11-27 04:41, and it ended well; next 2026-11-28 04:37.", said)
-        shown["godot-update.service"] = shown["godot-update.service"].replace("Result=success\nExecMainStatus=0",
-                                                                              "Result=exit-code\nExecMainStatus=1")
-        self.clock += dispatch_status.STANDING_EVERY  # asked of systemd again only after a while
-        with mock.patch.object(dispatch_status.subprocess, "run", systemctl):
+            self.assertIn("**Set up to run by itself**\n\n- `tidy` (tidy the server): last ran 2026-11-27 04:41, and it "
+                          "ended well; next 2026-11-28 04:37.", said)
+            shown["tidy.service"] = shown["tidy.service"].replace("Result=success\nExecMainStatus=0",
+                                                                  "Result=exit-code\nExecMainStatus=1")
+            self.clock += dispatch_status.STANDING_EVERY  # asked of systemd again only after a while
             self.assertIn("and it FAILED (exit-code, exit 1); next", "\n".join(self.d.upkeep_status()))
         # VISOR.md's health says them the same way.
         with mock.patch.object(self.d, "_standing_jobs", return_value=[
-                ("godot-update", "Update the flatpak Godot", "2026-11-27 04:41", "it ended well", None)]):
-            self.assertIn("- `godot-update` (update the flatpak Godot): last ran 2026-11-27 04:41, and it ended well.",
-                          self.d._health())
+                ("tidy", "Tidy the server", "2026-11-27 04:41", "it ended well", None)]):
+            self.assertIn("- `tidy` (tidy the server): last ran 2026-11-27 04:41, and it ended well.", self.d._health())
 
     def test_nothing_fetched_or_updated_says_so(self):
         with mock.patch.object(self.d, "_standing_jobs", return_value=[]):
@@ -5878,6 +5869,25 @@ class DispatchTest(unittest.TestCase):
             self.d.holding_lock, self.d.paused = True, True
             self.d.downloads_beside_jobs(looks=1)
             self.assertEqual(len(looked), 2, "nor while paused")
+
+    # A project's own `Tools:` line: the tools every round on it is given, unless a note says otherwise
+
+    def test_a_note_with_no_tools_line_gets_its_project_s_and_tools_none_gets_none(self):
+        folder = os.path.join(self.tmp.name, "agent-tools", "greeter", "v1")
+        os.makedirs(os.path.join(folder, ".visor"))
+        with open(os.path.join(folder, ".visor", "tool.json"), "w") as f:
+            json.dump({"name": "greeter", "tests": "greet-test"}, f)
+        os.symlink("v1", os.path.join(self.tmp.name, "agent-tools", "greeter", "current"))
+        self.note("tools", "greeter.md", "## About\n\nGreets.\n\n## Settings\n\n- [x] Fetch\n\n## Commands\n\n"
+                  "### greet\n\n```bash\necho hi\n```\n")
+        self.d.agent_tools = os.path.join(self.tmp.name, "agent-tools")
+        self.d.projects["game"]["tools"] = "greeter"
+        header = {"tools": "", "project": "game"}
+        given, problem = self.d._tools_asked(header, "game")
+        self.assertEqual((given, problem), ([("greeter", os.path.realpath(folder))], None))
+        self.assertTrue(self.d._tools_test(given), "a tool's tests stand for a project's that has none")
+        self.assertEqual(self.d._tools_asked(dict(header, tools="none"), "game"), ([], None))
+        self.assertEqual(self.d._tools_asked(header, None), ([], None), "an errand with no project gets none")
 
 
 import tools  # noqa: E402

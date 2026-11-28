@@ -26,7 +26,7 @@ import talk
 import tools
 
 from dispatcher.notes import (
-                              _is_godot, _link, _stamp, append_to_note, CANON, CHAN, copy_in, drop_guide, FLAG_RE,
+                              _link, _stamp, append_to_note, CANON, CHAN, copy_in, drop_guide, FLAG_RE,
                               GAVE_WAY, HARNESS, HERE, IDLE, last_lines, last_said, MEDIA_ROUNDS, move, parse_header,
                               PAUSED_EXIT, REPLY_HEADING, SCHEDULED, slug, split_note, TAKEN_OUT, THINKING, WEB,
                               write_file, YES)
@@ -183,7 +183,7 @@ class Rounds:
             problem = network.problem(key, said)
             if problem:
                 return None, None, None, problem + where(key)
-        problem = self._reading_asked(header)[1] or self._tools_asked(header)[1]
+        problem = self._reading_asked(header)[1] or self._tools_asked(header, project)[1]
         if problem:
             return None, None, None, problem
         chan_as = (header["chan as"] or "").strip()
@@ -194,7 +194,7 @@ class Rounds:
             return None, None, None, f"`Tries: {header['tries']}` must be a whole number from 0 to 5."
         if (header["canon only"] or "yes").strip().lower() not in CANON_ONLY:
             return None, None, None, f"`Canon only: {header['canon only']}` is not one visor knows: use yes or no."
-        if round_ == "build" and not settings["tests"] and not _is_godot(settings["source"]):
+        if round_ == "build" and not settings["tests"] and not self._tools_test(self._tools_asked(header, project)[0]):
             found = projects.detect_tests(settings["source"])
             if not found:
                 return None, None, None, (
@@ -287,7 +287,7 @@ class Rounds:
         thinking, web, chan = THINKING[said_thinking.lower()], WEB[said_web.lower()], CHAN[said_chan.lower()]
         lan, loopback = self._reach_for_this_note(header, project)
         reading = self._reading_asked(header)[0]
-        given_tools = self._tools_asked(header)[0]
+        given_tools = self._tools_asked(header, project)[0]
         own = (header["self-directed"] or "no").strip().lower() in YES and round_ == "build"
         chan_as = (header["chan as"] or "").strip()
         outward = (["use the web"] if web else []) + (
@@ -931,10 +931,12 @@ class Rounds:
                                "See `## Browse` in `VISOR.md`, or take it off the line.")
         return names, None
 
-    def _tools_asked(self, header):
-        """The tools a note's `Tools:` line names, each with the folder of its installed version (tools.current),
-        and what stops one being given: ([(name, folder)], problem)."""
-        names = [settings.named(n).strip().lower() for n in re.split(r"[,;]+|\s+and\s+", header.get("tools") or "")]
+    def _tools_asked(self, header, project=None):
+        """The tools a note's `Tools:` line names, else its project's (`Tools: none` in the note gives it none), each
+        with the folder of its installed version (tools.current), and what stops one being given:
+        ([(name, folder)], problem)."""
+        line = (header.get("tools") or "").strip() or (self.project_settings(project).get("tools") or "").strip()
+        names = [settings.named(n).strip().lower() for n in re.split(r"[,;]+|\s+and\s+", line)]
         names = list(dict.fromkeys(n for n in names if n and n not in ("no", "none")))
         if not names:
             return [], None
@@ -943,8 +945,8 @@ class Rounds:
         for name in names:
             if name not in self.tool_notes:
                 known = ", ".join(f"`{n}`" for n in sorted(self.tool_notes)) or "none yet"
-                return given, (f"`Tools: {header['tools']}` names `{name}`, and visor has no tool called that. It has: "
-                               f"{known}. A tool is a note in `tools/` naming its repository.")
+                return given, (f"`Tools: {line}` names `{name}`, and visor has no tool called that. It has: "
+                               f"{known}. A tool is a note in `tools/`.")
             folder = tools.current(self.agent_tools, name)
             if not folder:
                 return given, (f"`Tools:` names `{name}`, which is not installed on this server yet: "
@@ -952,6 +954,18 @@ class Rounds:
                                "and move this note back to `inbox/` once it says `On this server: yes`.")
             given.append((name, folder))
         return given, None
+
+    def _tools_test(self, given):
+        """Whether a tool among those given has tests of its own (a tool note's `## Tests`), which then stand for a
+        project's that has none."""
+        for name, folder in given:
+            try:
+                with open(os.path.join(folder, tools.MANIFEST), encoding="utf-8") as f:
+                    if json.load(f).get("tests"):
+                        return True
+            except (OSError, ValueError):
+                pass
+        return False
 
     def _stage_reading(self, name, names, log):
         """A copy of each source the note reads, for this part alone (sources.stage): the wall shows it to

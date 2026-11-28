@@ -34,8 +34,7 @@ TOOL_LOGS = ("~/.var/app/org.godotengine.Godot/data/godot/app_userdata/*/logs", 
 # What the journal says of the services visor relies on: (who, the journal's command for it).
 SERVICES = (("Ollama", ["journalctl", "-u", "ollama"]),
             ("the dispatcher", ["journalctl", "--user", "-u", "visor-dispatch"]),
-            ("the VPN tunnel", ["journalctl", "--user", "-u", "visor-vpn"]),
-            ("the Godot update", ["journalctl", "--user", "-u", "godot-update"]))
+            ("the VPN tunnel", ["journalctl", "--user", "-u", "visor-vpn"]))
 # The journal's lines worth copying into visor's log: what went wrong.
 TROUBLE = re.compile(r"level=(?:ERROR|WARN)|\bpanic\b|\bfatal\b|out of memory|Traceback|Error\b|\bFAILED\b|"
                      r"failed to|killed", re.IGNORECASE)
@@ -262,7 +261,7 @@ class Logs:
 
     def watch_journals(self):
         """Copy what went wrong, as the journal tells it, into visor's log: Ollama's errors, and the
-        dispatcher's, the VPN tunnel's and the Godot update's. Each service's place in its journal is kept in
+        dispatcher's and the VPN tunnel's. Each service's place in its journal is kept in
         the state folder, so each line is copied once; the first look only finds that place."""
         if self._journal_at is not None and self.now() - self._journal_at < JOURNAL_EVERY:
             return
@@ -324,7 +323,7 @@ class Logs:
             "game's runs are never cleared, since they carry on from them: only their live logs are.",
             "- Never cleared: notes and their answers, generated media, chats, games, characters' memories and "
             "board logs.",
-            f"- Ollama's log, and that of visor's own services (the dispatcher, the VPN tunnel, the Godot update): "
+            f"- Ollama's log, and that of visor's own services (the dispatcher, the VPN tunnel): "
             f"the system's journal, {journal}. What goes wrong there is copied into visor's log as it happens"
             + ("." if seen else ", but visor cannot read Ollama's part of the journal: add its account to the "
                                  "`systemd-journal` group (`docs/setting-up.md`)."),
