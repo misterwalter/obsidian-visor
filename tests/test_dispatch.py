@@ -1674,7 +1674,7 @@ class DispatchTest(unittest.TestCase):
         self.note("inbox", "pic.md", "Image: a fox\nModel: anime-xl\nFix: hands\nFinish: yes\n\n---\n\n"
                   "## Images, earlier\n\n`anime-xl` · seed 7\n\n![[pic image 1.png]]\n\n## Your reply\n")
         seen = {}
-        def fake_improve(settings, options, images, job, hands=False, finish=False, on_progress=None, on_image=None):
+        def fake_improve(settings, options, images, job, hands=False, finish=False, latents=None, on_progress=None, on_image=None):
             seen.update(images=images, hands=hands, finish=finish, prompt=options["prompt"])
             made = self.made(job, "finished0.png", b"better")
             on_image(images[0], made, "2 hands redrawn, finished at 1536×1536", 1)
@@ -1731,7 +1731,7 @@ class DispatchTest(unittest.TestCase):
             for i, f in enumerate(files):
                 on_image and on_image(f, spec.get("seed", 0) + i, i + 1)
             return {"files": files, "spec": spec, "seeds": [spec.get("seed", 0) + i for i in range(len(files))]}
-        def fake_improve(settings, options, images, job, hands=False, finish=False, on_progress=None, on_image=None):
+        def fake_improve(settings, options, images, job, hands=False, finish=False, latents=None, on_progress=None, on_image=None):
             self.assertTrue(images[0].endswith("pic image 1.png") and not hands and finish)
             made = self.made(job, "finished0.png", b"better")
             on_image(images[0], made, "finished at 1536×1536", 1)

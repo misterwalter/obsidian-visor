@@ -422,7 +422,13 @@ class MediaJobs:
             self.made_so_far.append(f"![[{saved}]] improved by {model}: {note}")
             self._doing(name, log, f"{asked[0].upper()}{asked[1:]}: {n} of {len(images)} done, by {model}",
                         f"![[{saved}]]")
-        result = media.improve(self.media, options, images, job, hands=fix_hands, finish=finish, on_image=arrived)
+        kept_latents = {}
+        for image in images:
+            latent, facts = latents.find(self.state_dir, name, os.path.basename(image))
+            if latent:
+                kept_latents[image] = (latent, facts)
+        result = media.improve(self.media, options, images, job, hands=fix_hands, finish=finish,
+                               latents=kept_latents, on_image=arrived)
         lines = [f"## Improved, {_stamp()}", "",
                  f"{model_said} · {asked} · {len(images)} image{'s' if len(images) != 1 else ''} · "
                  f"took {round((time.time() - took) / 60)} minutes. The originals are unchanged.", ""]

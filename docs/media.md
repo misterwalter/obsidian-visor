@@ -55,7 +55,14 @@ models, and the job's scratch folder (`~/.local/state/visor/media/<job>/`).
   hands pass traces the image whole-body, masks each hand's box and re-samples
   only there at high denoise with a hand prompt (`hands_graph`); the finish pass
   scales the image 1.5× and re-samples the whole at low denoise with the note's
-  prompt (`finish_graph`). Both run against one ComfyUI start (`_comfy_server`).
+  prompt (`finish_graph`, 8 steps: at that denoise 8 looked the same as 20 on an
+  SDXL test, in under half the time; a latent upscale instead saved only the
+  half-second encode and came out softer). When the picture's latent is kept (and is of the
+  same model and size) the hands pass redraws in the latent instead
+  (`hands_latent_graph`): each hand's window, its box with some picture around it,
+  is cropped from the latent, re-sampled there, put back, and the picture is
+  decoded once, with no encode; about 20% faster on two hands, and the same
+  result. Both run against one ComfyUI start (`_comfy_server`).
   On a note with images already, those are improved; on a fresh note, the new ones.
 - **Decoders and saved latents.** A picture is the decode of what the sampler
   made, its latent, and the decoder is a model of its own: the model's own VAE

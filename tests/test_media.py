@@ -685,6 +685,42 @@ class MediaTest(unittest.TestCase):
         self.assertEqual(graphs[1]["bigger"]["inputs"]["scale_by"], media.FINISH_SCALE)
         self.assertEqual(graphs[1]["image"]["inputs"]["image"], "handsdone0.png", "the finish pass takes the fixed hands")
 
+    def test_hands_are_redrawn_in_the_saved_latent_when_there_is_one(self):
+        source = os.path.join(self.tmp.name, "pic.png")
+        chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+        with open(source, "wb") as f:
+            f.write(bytes.fromhex("89504e470d0a1a0a") + chunk(b"IHDR", struct.pack(">IIBBBBB", 64, 48, 8, 2, 0, 0, 0))
+                    + chunk(b"IDAT", zlib.compress(bytes(4))) + chunk(b"IEND", b""))
+        self.write(self.settings.pose_python, FAKE_POSE.replace('open(out, "wb").write(b"skeleton")',
+                   'open(out, "wb").write(b"skeleton"); open(out + ".hands.json", "w").write(\'[{"hand":"left","x":10,"y":10,"w":20,"h":20}]\')'), 0o755)
+        latent =os.path.join(self.tmp.name, "pic.latent")
+        self.write(latent, "latent")
+        job = os.path.join(self.tmp.name, "latent-job")
+        facts = {"model": "photo-xl", "width": 64, "height": 48}
+        result = media.improve(self.settings, {"prompt": "a fox", "model": "photo-xl"}, [source], job, hands=True,
+                               latents={source: (latent, facts)})
+        self.assertEqual(result["notes"], ["1 hand redrawn from the saved latent"])
+        (graph,) = [json.loads(l) for l in open(os.path.join(job, "graphs.jsonl"))]
+        self.assertEqual(graph["latent"]["inputs"]["latent"], "source0.latent")
+        self.assertNotIn("encode", graph, "the picture is not encoded again")
+        self.assertEqual(graph["decode"]["inputs"]["samples"], ["put0", 0], "decoded once, at the end")
+        self.assertEqual(graph["sampler0"]["inputs"]["latent_image"], ["masked0", 0])
+        # A latent of another model, or of another size, is not used.
+        other = os.path.join(self.tmp.name, "other-job")
+        media.improve(self.settings, {"prompt": "a fox", "model": "photo-xl"}, [source], other, hands=True,
+                      latents={source: (latent, dict(facts, model="someone-else"))})
+        (graph,) = [json.loads(l) for l in open(os.path.join(other, "graphs.jsonl"))]
+        self.assertIn("encode", graph)
+
+    def test_hands_windows_stay_on_the_latent_grid_and_inside_the_picture(self):
+        for kind in ("sdxl", "sd15"):
+            for box in ({"x": 0, "y": 0, "w": 30, "h": 30}, {"x": 800, "y": 1200, "w": 30, "h": 10},
+                        {"x": 300, "y": 400, "w": 300, "h": 500}):
+                ((x, y, w, h, bx, by, bw, bh),) = media.hands_regions([box], 832, 1216, kind)
+                self.assertTrue(all(v % 8 == 0 for v in (x, y, w, h)), (kind, box))
+                self.assertTrue(0 <= x and x + w <= 832 and 0 <= y and y + h <= 1216, (kind, box))
+                self.assertEqual((x + bx, y + by), (box["x"], box["y"]))
+
     def test_improving_with_nothing_asked_or_on_chroma_is_refused(self):
         with self.assertRaises(media.MediaError):
             media.improve(self.settings, {"prompt": "x", "model": "photo-xl"}, ["a.png"], self.job)

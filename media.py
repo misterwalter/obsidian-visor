@@ -929,6 +929,7 @@ def generate(settings, options, job, on_progress=None, on_image=None, on_unfinis
 
 FINISH_SCALE = 1.5        # the finish pass redraws at this many times the size
 FINISH_DENOISE = 0.4      # how much it may change: detail, not composition
+FINISH_STEPS = 8          # at that denoise only a few of them are sampled; 8 looked as good as 20, in under half the time
 HANDS_DENOISE = 0.75      # a hand is redrawn almost from scratch, inside its box
 HANDS_PROMPT = "detailed hand, five fingers, correct anatomy, natural pose"
 HANDS_NEGATIVE = "deformed hand, extra fingers, missing fingers, fused fingers, extra limbs, blurry"
@@ -1003,7 +1004,7 @@ def finish_graph(spec, image_name):
     graph["encode"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["bigger", 0], "vae": vae}}
     graph["sampler"] = {"class_type": "KSampler", "inputs": {
         "model": model, "positive": ["positive", 0], "negative": ["negative", 0], "latent_image": ["encode", 0],
-        "seed": spec["seed"], "steps": max(spec["steps"], 12 if spec["fast"] else 20), "cfg": spec["cfg"],
+        "seed": spec["seed"], "steps": FINISH_STEPS, "cfg": spec["cfg"],
         "sampler_name": spec["sampler"], "scheduler": spec["scheduler"], "denoise": FINISH_DENOISE}}
     graph["decode"] = {"class_type": "VAEDecode", "inputs": {"samples": ["sampler", 0], "vae": vae}}
     graph["save"] = {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "finished"}}
@@ -1039,6 +1040,60 @@ def hands_graph(spec, image_name, boxes, width, height):
     return graph
 
 
+HANDS_REGION = {"sdxl": 448, "sd15": 320}   # a hand is redrawn in a window at least this many pixels across
+
+
+def hands_regions(boxes, width, height, kind):
+    """For each hand box (x, y, w, h in pixels), the window it is redrawn in: the box with the picture around it,
+    at least HANDS_REGION across (or the whole picture where that is smaller), on the latent's grid of 8 pixels.
+    Returns [(window x, y, w, h, the box inside the window as x, y, w, h)]."""
+    least = HANDS_REGION.get(kind, 512)
+    out = []
+    for box in boxes:
+        w = min(width // 8 * 8, max(least, (box["w"] * 7 // 5 + 7) // 8 * 8))
+        h = min(height // 8 * 8, max(least, (box["h"] * 7 // 5 + 7) // 8 * 8))
+        x = min(max(0, box["x"] + box["w"] // 2 - w // 2) // 8 * 8, width // 8 * 8 - w)
+        y = min(max(0, box["y"] + box["h"] // 2 - h // 2) // 8 * 8, height // 8 * 8 - h)
+        out.append((x, y, w, h, box["x"] - x, box["y"] - y, box["w"], box["h"]))
+    return out
+
+
+def hands_latent_graph(spec, latent_name, boxes, width, height):
+    """Redraw the hands in a picture's saved latent: each hand's window is cropped out of the latent, redrawn
+    there (only the hand's box, the rest of the window as it was) and put back, and the picture is decoded once,
+    at the end. No encode, and the sampler only works on the windows."""
+    graph = {}
+    model, clip, vae = _loaded_model(graph, spec)
+    graph["positive"] = {"class_type": "CLIPTextEncode",
+                         "inputs": {"text": f"{HANDS_PROMPT}, {spec['prompt']}", "clip": clip}}
+    graph["negative"] = {"class_type": "CLIPTextEncode",
+                         "inputs": {"text": f"{HANDS_NEGATIVE}, {spec['negative']}", "clip": clip}}
+    graph["latent"] = {"class_type": "LoadLatent", "inputs": {"latent": latent_name}}
+    current = ["latent", 0]
+    for i, (x, y, w, h, bx, by, bw, bh) in enumerate(hands_regions(boxes, width, height, spec["kind"])):
+        graph[f"crop{i}"] = {"class_type": "LatentCrop", "inputs": {"samples": current, "width": w, "height": h,
+                                                                      "x": x, "y": y}}
+        graph[f"window{i}"] = {"class_type": "SolidMask", "inputs": {"value": 0.0, "width": w, "height": h}}
+        graph[f"box{i}"] = {"class_type": "SolidMask", "inputs": {"value": 1.0, "width": max(8, bw), "height": max(8, bh)}}
+        graph[f"in{i}"] = {"class_type": "MaskComposite", "inputs": {
+            "destination": [f"window{i}", 0], "source": [f"box{i}", 0], "x": bx, "y": by, "operation": "or"}}
+        graph[f"soft{i}"] = {"class_type": "GrowMask", "inputs": {"mask": [f"in{i}", 0], "expand": 6,
+                                                                   "tapered_corners": True}}
+        graph[f"masked{i}"] = {"class_type": "SetLatentNoiseMask", "inputs": {
+            "samples": [f"crop{i}", 0], "mask": [f"soft{i}", 0]}}
+        graph[f"sampler{i}"] = {"class_type": "KSampler", "inputs": {
+            "model": model, "positive": ["positive", 0], "negative": ["negative", 0], "latent_image": [f"masked{i}", 0],
+            "seed": spec["seed"] + 1 + i, "steps": max(spec["steps"], 12 if spec["fast"] else 24), "cfg": spec["cfg"],
+            "sampler_name": spec["sampler"], "scheduler": spec["scheduler"], "denoise": HANDS_DENOISE}}
+        graph[f"put{i}"] = {"class_type": "LatentCompositeMasked", "inputs": {
+            "destination": current, "source": [f"sampler{i}", 0], "x": x, "y": y, "resize_source": False,
+            "mask": [f"soft{i}", 0]}}
+        current = [f"put{i}", 0]
+    graph["decode"] = {"class_type": "VAEDecode", "inputs": {"samples": current, "vae": vae}}
+    graph["save"] = {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "hands"}}
+    return graph
+
+
 def _png_size(path):
     with open(path, "rb") as f:
         head = f.read(24)
@@ -1048,9 +1103,10 @@ def _png_size(path):
     return struct.unpack(">II", head[16:24])
 
 
-def improve(settings, options, images, job, hands=False, finish=False, on_progress=None, on_image=None):
+def improve(settings, options, images, job, hands=False, finish=False, latents=None, on_progress=None, on_image=None):
     """Make improved copies of images: hands redrawn, then a finish pass, as asked. on_image(source,
-    improved png, note, n) as each is done. Returns {"files": [(source, improved png)], "spec",
+    improved png, note, n) as each is done. latents: {picture: (its saved latent, facts)}: a picture of
+    this model whose latent is kept has its hands redrawn in the latent, with no encode. Returns {"files": [(source, improved png)], "spec",
     "notes": [text per image]}."""
     if not (hands or finish):
         raise MediaError("nothing to improve: tick `Fix hands`, `Finish`, or both.")
@@ -1073,10 +1129,17 @@ def improve(settings, options, images, job, hands=False, finish=False, on_progre
                 with open(traced["file"] + ".hands.json") as f:
                     boxes = json.load(f)
                 if boxes:
-                    (out,) = comfy.run(hands_graph(spec, current, boxes, width, height), on_progress)
+                    kept, facts = (latents or {}).get(source) or (None, None)
+                    if kept and facts.get("model") == spec["name"] and (facts.get("width"), facts.get("height")) == (width, height):
+                        shutil.copyfile(kept, os.path.join(job, "input", f"source{i}.latent"))
+                        graph = hands_latent_graph(spec, f"source{i}.latent", boxes, width, height)
+                    else:
+                        graph = hands_graph(spec, current, boxes, width, height)
+                    (out,) = comfy.run(graph, on_progress)
                     current = f"handsdone{i}.png"
                     shutil.copyfile(out, os.path.join(job, "input", current))
-                    note.append(f"{len(boxes)} hand{'s' if len(boxes) != 1 else ''} redrawn")
+                    note.append(f"{len(boxes)} hand{'s' if len(boxes) != 1 else ''} redrawn"
+                                + (" from the saved latent" if "latent" in graph else ""))
                 else:
                     note.append("no hands found to redraw")
             if finish:
