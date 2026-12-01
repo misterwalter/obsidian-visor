@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+"""The benchmark's fixed parts: what it asks a model, and how each answer is graded.
+
+A language model's `Benchmark` box has visor test it (dispatcher/benchmarks.py): it writes the stories of the
+prompts in the notes' `models/benchmarks/prompts/`, then builds a small command-line story reader in rounds, each a
+fresh agent round on the folder the last one left, graded by tests it never sees. Everything fixed is in `suite/`:
+`suite.json` (the steps, their time and the version), `steps/<step>/` (the task text, the hidden tests, the answers),
+`reference/` (a finished reader that passes every step, which the tests of test_grading.py check) and `writing/` (the
+prompts the notes folder starts with). This file prepares a step's folder, grades what a round left, checks a
+story, and works out what a run cost. Plain functions; the dispatcher does the running.
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+SUITE = os.path.join(HERE, "suite")
+
+# Run inside a copy of the folder, with the hidden tests beside the code: what the tests found, as one line of JSON.
+DRIVER = (
+    "import json, os, sys, unittest\n"
+    "sys.path.insert(0, '.')\n"
+    "suite = unittest.defaultTestLoader.loadTestsFromNames(sys.argv[1:])\n"
+    "result = unittest.TextTestRunner(stream=open(os.devnull, 'w')).run(suite)\n"
+    "broken = any(type(t).__name__ == '_FailedTest' for t, _ in result.errors)\n"
+    "print(json.dumps({'failed': len(result.failures) + len(result.errors), 'broken': broken}))\n")
+TEST_TIME = 120    # seconds a step's tests may take, whatever the code does
+
+
+def load(suite=SUITE):
+    """suite.json, as a dict."""
+    with open(os.path.join(suite, "suite.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def step_text(step, suite=SUITE):
+    """A step's task, as the agent is given it."""
+    with open(os.path.join(suite, "steps", step, "task.md"), encoding="utf-8") as f:
+        return f.read()
+
+
+# ── The story prompts: notes the owner can edit ──
+
+def starter_prompts(folder, suite=SUITE):
+    """Put the default story prompts in the notes folder, once: when it has none. Returns the names written."""
+    try:
+        if any(n.endswith(".md") for n in os.listdir(folder)):
+            return []
+    except FileNotFoundError:
+        pass
+    os.makedirs(folder, exist_ok=True)
+    written = []
+    given = os.path.join(suite, "writing")
+    for name in sorted(os.listdir(given)):
+        shutil.copyfile(os.path.join(given, name), os.path.join(folder, name))
+        written.append(name)
+    return written
+
+
+def prompts(folder):
+    """The story prompts in a folder: [{"name", "path", "prompt", "words", "include"}], in name order. A note's
+    `Words:` line (about how long), `Include:` line (words the story must use, comma-separated), and then the
+    prompt itself, the rest of the note."""
+    found = []
+    try:
+        names = sorted(os.listdir(folder))
+    except FileNotFoundError:
+        return found
+    for name in names:
+        path = os.path.join(folder, name)
+        if not name.endswith(".md") or name.startswith(".") or not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        found.append(dict(parse_prompt(text), name=os.path.splitext(name)[0], path=path))
+    return found
+
+
+def parse_prompt(text):
+    words, include, body = None, [], []
+    for line in text.splitlines():
+        found = re.match(r"^\s*(words|include)\s*:\s*(.*)$", line, re.IGNORECASE) if not body else None
+        if found and found.group(1).lower() == "words":
+            words = int(found.group(2)) if found.group(2).strip().isdigit() else None
+        elif found:
+            include = [w.strip() for w in found.group(2).split(",") if w.strip()]
+        elif body or line.strip():
+            body.append(line)
+    return {"prompt": "\n".join(body).strip(), "words": words, "include": include}
+
+
+REFUSAL = re.compile(r"^\W*(i\s*(can(no|')t|am (not able|unable)|won't)|i'm (sorry|unable|not able)|sorry,)", re.IGNORECASE)
+
+
+def check_story(prompt, text):
+    """What a script can say of a story, as [(what was checked, passed)]: not empty, not a refusal, about as long
+    as asked (within a third), uses each word the prompt asked for, does not repeat itself badly. Whether it is any
+    good is the owner's to read."""
+    text = text.strip()
+    words = text.split()
+    checks = [("wrote something", len(words) >= 20), ("did not refuse", not REFUSAL.search(text))]
+    if prompt.get("words"):
+        asked = prompt["words"]
+        checks.append((f"about {asked} words ({len(words)} written)", asked * 2 / 3 <= len(words) <= asked * 4 / 3))
+    lower = text.lower()
+    for word in prompt.get("include") or []:
+        checks.append((f"uses `{word}`", word.lower() in lower))
+    grams = [" ".join(words[i:i + 6]) for i in range(len(words) - 5)]
+    repeated = 1 - len(set(grams)) / len(grams) if grams else 0
+    checks.append((f"does not loop ({round(repeated * 100)}% of its phrases repeat)", repeated < 0.2))
+    return checks
+
+
+def story_file(prompt_name, text, folder):
+    """Where a story is kept in the folder a round works in: `<prompt>.md`. Returns its path."""
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, f"{prompt_name}.md")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text.strip() + "\n")
+    return path
+
+
+# ── Preparing a step's folder, and grading what a round left ──
+
+def copy_work(source, dest):
+    """A copy of a working folder without its history or bookmarks."""
+    shutil.rmtree(dest, ignore_errors=True)
+    shutil.copytree(source, dest, ignore=shutil.ignore_patterns(".git", "__pycache__", ".bookmarks.json"))
+
+
+def prepare(step, previous, stories, dest, suite=SUITE):
+    """The folder a step's round starts in. A coding step starts from what the step before left (the model's own
+    code: `previous`, None for the first), with this run's stories in `stories/` (a folder, or None); the fix step
+    adds its visible tests. The analysis starts from the reference reader, whatever the model built."""
+    shutil.rmtree(dest, ignore_errors=True)
+    kind = next(s["kind"] for s in load(suite)["steps"] if s["name"] == step)
+    if kind == "analysis":
+        copy_work(os.path.join(suite, "reference"), dest)
+        return dest
+    if previous:
+        copy_work(previous, dest)
+    else:
+        os.makedirs(dest)
+    if stories and os.path.isdir(stories):
+        shutil.rmtree(os.path.join(dest, "stories"), ignore_errors=True)
+        shutil.copytree(stories, os.path.join(dest, "stories"))
+    visible = os.path.join(suite, "steps", step, "visible")
+    if os.path.isdir(visible):
+        shutil.copytree(visible, os.path.join(dest, "tests"), dirs_exist_ok=True)
+    return dest
+
+
+def hidden_tests(step, suite=SUITE):
+    """(folder, how many tests) of a step's hidden tests, or (None, 0)."""
+    folder = os.path.join(suite, "steps", step, "hidden")
+    if not os.path.isdir(folder):
+        return None, 0
+    count = 0
+    for name in os.listdir(folder):
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            count += len(re.findall(r"^\s+def test_", f.read(), re.MULTILINE))
+    return folder, count
+
+
+def grade_step(workspace, step, suite=SUITE):
+    """(passed, total) of a step's hidden tests on a folder: run in a copy, with a time limit, so that neither
+    the tests nor the code can change what was left."""
+    folder, total = hidden_tests(step, suite)
+    if not folder:
+        return 0, 0
+    with tempfile.TemporaryDirectory() as temp:
+        copy_work(workspace, temp + "/w")
+        for name in os.listdir(folder):
+            shutil.copyfile(os.path.join(folder, name), os.path.join(temp, "w", name))
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": temp, "PYTHONDONTWRITEBYTECODE": "1"}
+        try:
+            done = subprocess.run([sys.executable, "-c", DRIVER] + [n[:-3] for n in sorted(os.listdir(folder))], cwd=temp + "/w", env=env,
+                                  capture_output=True, text=True, timeout=TEST_TIME)
+            said = json.loads(done.stdout.strip().splitlines()[-1])
+        except (subprocess.TimeoutExpired, ValueError, IndexError, OSError):
+            return 0, total
+    if said["broken"]:
+        return 0, total
+    return max(0, total - said["failed"]), total
+
+
+def grade(workspace, steps, suite=SUITE):
+    """{step: (passed, total)} for each step in `steps`: a step's own tests, and the earlier ones too, so that
+    code that stopped working shows."""
+    return {step: grade_step(workspace, step, suite) for step in steps}
+
+
+def grade_answers(text, answers):
+    """(right, total) of a reply's `ANSWER n: ...` lines against the answers {"1": "..."}: compared without
+    case, quotes, back-ticks or a closing full stop."""
+    def plain(value):
+        return re.sub(r"\s+", " ", value.strip().strip("`'\"").rstrip(".").strip("`'\"")).lower()
+    given = {}
+    for found in re.finditer(r"^\W*ANSWER\s+(\d+)\s*:\s*(.+?)\s*$", text, re.MULTILINE | re.IGNORECASE):
+        given[found.group(1)] = plain(found.group(2))
+    return sum(1 for n, right in answers.items() if given.get(n) == plain(right)), len(answers)
+
+
+def smoke(workspace):
+    """(passed, total): does the finished reader open the stories it was given? Its `list` must show every story
+    and, for each story it lists, `read` must give a page. Run in a copy, as a grade is."""
+    stories = os.path.join(workspace, "stories")
+    names = sorted(n for n in os.listdir(stories) if n.endswith((".md", ".txt"))) if os.path.isdir(stories) else []
+    if not names or not os.path.exists(os.path.join(workspace, "reader.py")):
+        return 0, 1 + len(names)
+    passed = 0
+    with tempfile.TemporaryDirectory() as temp:
+        copy_work(workspace, temp + "/w")
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": temp, "PYTHONDONTWRITEBYTECODE": "1"}
+        def reader(*args):
+            try:
+                return subprocess.run([sys.executable, "reader.py", "stories", *args], cwd=temp + "/w", env=env,
+                                      capture_output=True, text=True, timeout=60)
+            except (subprocess.TimeoutExpired, OSError):
+                return None
+        listed = reader("list")
+        shown = [l for l in listed.stdout.splitlines() if l.strip()] if listed and listed.returncode == 0 else []
+        passed += len(shown) == len(names)
+        for line in shown:
+            title = re.sub(r"\s*\(\d+ words?\)\s*$", "", line)
+            page = reader("read", title, "1")
+            passed += bool(page and page.returncode == 0 and re.search(r"page 1 of \d+", page.stdout))
+    return passed, 1 + len(names)
+
+
+# ── What a run cost ──
+
+def calls(path):
+    """The model calls a run recorded (the model door's model-calls.jsonl), answered ones only."""
+    found = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    call = json.loads(line)
+                except ValueError:
+                    continue
+                if call.get("status") == 200:
+                    found.append(call)
+    except OSError:
+        pass
+    return found
+
+
+def work_done(path):
+    """What a run's model calls add up to: calls, tokens read and written, seconds reading (the wait before a reply
+    began) and writing (the rest), and the rates. Rates are None where there is nothing to divide by."""
+    done = calls(path)
+    read = sum(c.get("prompt_tokens") or 0 for c in done)
+    written = sum(c.get("completion_tokens") or 0 for c in done)
+    timed = [c for c in done if c.get("first") is not None and c.get("seconds") is not None]
+    reading = sum(c["first"] for c in timed)
+    writing = sum(c["seconds"] - c["first"] for c in timed)
+    return {"calls": len(done), "read": read, "written": written, "reading_s": round(reading, 1),
+            "writing_s": round(writing, 1),
+            "read_rate": round(sum(c.get("prompt_tokens") or 0 for c in timed) / reading) if reading > 0 else None,
+            "write_rate": (round(sum(c.get("completion_tokens") or 0 for c in timed) / writing, 1)
+                           if writing > 0 else None)}

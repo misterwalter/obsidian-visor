@@ -2087,6 +2087,22 @@ class DispatchTest(unittest.TestCase):
 
     # Stopping a run by taking its note out of working/
 
+    def test_a_run_not_from_a_note_can_have_a_time_limit_ticks_and_settings(self):
+        script = os.path.join(self.tmp.name, "fake-run.sh")
+        with open(script, "w") as f:
+            f.write('echo "[00:00:00] run limited1"\nmkdir -p "$VISOR_RESULTS/limited1"\n'
+                    'echo "$VISOR_SEED" > "$VISOR_RESULTS/limited1/seed"\n'
+                    'for i in $(seq 200); do [ -f "$VISOR_RESULTS/limited1/stop" ] && exit 3; sleep 0.05; done\n')
+        self.d.watch_every = 0.05
+        ticks = []
+        name, code = self.d._run(["bash", script], limit=0.03, every=(0.01, 0.02),
+                                 on_tick=lambda minute, run: ticks.append((minute, run)), env={"VISOR_SEED": "99"})
+        self.assertEqual((name, code), ("limited1", 3), "stopped by the limit, not after its ten seconds")
+        self.assertEqual(ticks, [(0.01, "limited1"), (0.02, "limited1")])
+        stop = open(os.path.join(self.d.results, "limited1", "stop")).read()
+        self.assertEqual(stop, "the time limit of 0.03 minutes")
+        self.assertEqual(open(os.path.join(self.d.results, "limited1", "seed")).read().strip(), "99")
+
     def test_taking_the_note_out_of_working_stops_the_run_and_keeps_what_there_is(self):
         os.environ["FAKE_LINGER"] = "20"
         self.note("inbox", "slow.md", "Project: game\nModel: official\nAnalysis: why?\n")

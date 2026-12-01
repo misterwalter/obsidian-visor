@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "minutes": 60,
+  "snapshots": [10, 20, 40],
+  "steps": [
+    {"name": "library", "kind": "agent"},
+    {"name": "pages", "kind": "agent"},
+    {"name": "reader", "kind": "agent"},
+    {"name": "search", "kind": "agent"},
+    {"name": "fix", "kind": "agent"},
+    {"name": "analysis", "kind": "analysis"}
+  ]
+}

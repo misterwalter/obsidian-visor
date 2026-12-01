@@ -735,10 +735,13 @@ class Rounds:
             lines += ["", "Its last messages, oldest first:", ""] + [f"- {m[:600]}" for m in messages[-4:]]
         return "\n".join(lines)
 
-    def _run(self, cmd, note_path=None, talk_log=None):
+    def _run(self, cmd, note_path=None, talk_log=None, limit=None, every=(), on_tick=None, give_way=False, env=None):
         """Start one run. Returns its name (None if it never started) and its exit status.
         While it runs, the note is watched: taken out of working/, the run is told to stop. With
-        talk_log, the owner can talk with the agent in the note (_talk), and the live log says so."""
+        talk_log, the owner can talk with the agent in the note (_talk), and the live log says so.
+        For work that is not a note (a benchmark's step): `limit`, minutes after which the run is told to stop;
+        `every`, minutes at which on_tick(minute, run name) is called once, while it runs; `give_way`, to stop
+        when the owner's work is waiting; `env`, more settings for the run."""
         log_path = os.path.join(self.state_dir, "run.log")
         with open(log_path, "w", encoding="utf-8") as out:
             process = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -751,18 +754,29 @@ class Rounds:
                                                 VISOR_VPN_PROXY=self.vpn_proxy, VISOR_CHAN_HOST=self.chan_host,
                                                 VISOR_CHAN_REDACT=self.chan_redact,
                                                 VISOR_CHAN_TRIPCODES=self.chan_tripcodes,
-                                                VISOR_CHAN_HOUSE=self.chan_house, VISOR_FLATPAK=self.flatpak))
+                                                VISOR_CHAN_HOUSE=self.chan_house, VISOR_FLATPAK=self.flatpak,
+                                                **(env or {})))
             run_name, told, heard = None, False, {"told": set(), "read": set()}
+            began, ticks = time.time(), sorted(every)
             while True:
                 try:
                     exit_code = process.wait(timeout=self.watch_every)
                     break
                 except subprocess.TimeoutExpired:
                     pass
-                if talk_log and note_path and run_name is None:
+                if (talk_log and note_path or limit or ticks or give_way) and run_name is None:
                     with open(log_path, encoding="utf-8", errors="replace") as f:
                         match = re.search(r"\] run (\S+)", f.read())
                     run_name = match.group(1) if match else None
+                minutes = (time.time() - began) / 60
+                while run_name and ticks and minutes >= ticks[0]:
+                    on_tick(ticks.pop(0), run_name)
+                if run_name and not told and ((limit and minutes >= limit) or (give_way and self._inbox_waiting())):
+                    why = ("the time limit of %g minutes" % limit) if limit and minutes >= limit else GAVE_WAY
+                    with open(os.path.join(self.results, run_name, "stop"), "w") as f:
+                        f.write(why)
+                    self.log(f"{run_name}: {why}; stopping it")
+                    told = True
                 if talk_log and note_path and run_name:
                     self._upkeep(lambda: self._talk(note_path, os.path.join(self.results, run_name), heard, talk_log))
                 if note_path and not told and (not os.path.exists(note_path)

@@ -34,6 +34,8 @@ PANEL_HINT = ("*(Optional. What this model is good for, in your own words: it is
 ABOUT = "## About"
 # A language model's recipe, in its note: the Modelfile Ollama registers it from.
 MODELFILE = "## Modelfile"
+# The results of the benchmarks a language model has had: a table visor adds a row to, kept as it is (benchmarks.py).
+BENCHMARKS = "## Benchmarks"
 # Where the parts of a model come from: a table in its note, a row for each.
 DOWNLOADS = "## Downloads"
 DOWNLOADS_HINT = ("*(Where each of this model's other files comes from, for `Fetch`: the address it "
@@ -57,12 +59,14 @@ SWITCHES = {"thinks": "it can think before it answers: a note asks it to with `T
             "v-pred": "it is a v-prediction model",
             "default": "a note that names no model of this kind gets this one",
             "fetch": "visor downloads what is missing, one download at a time, even while a job runs",
-            "delete": "visor deletes it from this server when it is next idle, and keeps this note"}
+            "delete": "visor deletes it from this server when it is next idle, and keeps this note",
+            "benchmark": "visor tests it when it is next idle (speed, coding, writing), adds the result under "
+                         "`## Benchmarks` below, and unticks this"}
 
 # Each kind of model, and its lines: (name, what it stands at when the note leaves it out).
 # "On this server" is visor's to write: what it found.
 LINES = {
-    "language": [("Thinks", "no"), ("Max tokens", "8192"), ("Fetch", "no"), ("Delete", "no")],
+    "language": [("Thinks", "no"), ("Max tokens", "8192"), ("Fetch", "no"), ("Delete", "no"), ("Benchmark", "no")],
     "image": [("File", ""), ("Family", "sdxl"), ("Fast", "no"), ("Steps", ""), ("CFG", ""), ("Sampler", ""),
               ("Scheduler", ""), ("Clip skip", ""), ("Prefix", ""), ("Prompt guide", ""), ("Negative", ""), ("Size", ""),
               ("V-pred", "no"), ("Text encoder", ""), ("VAE", ""), ("Default", "no"), ("Download", ""), ("SHA-256", ""), ("Fetch", "no"), ("Delete", "no")],
@@ -165,7 +169,13 @@ ROWS = {
         ("`Max tokens:`", "The longest single answer the model will be asked to give.", "8192"),
         ("`Fetch`, a box", "Ticked: visor gets the weights through Ollama (directly, not through the VPN).",
          "Unticked"),
-        _OLLAMA_DELETE],
+        _OLLAMA_DELETE,
+        ("`Benchmark`, a box", "Ticked: visor tests the model when it is next idle: it writes the stories "
+                               "of the prompts in `models/benchmarks/prompts/`, and builds a small story reader in "
+                               "steps, graded by tests it does not see. The result is a row under `## Benchmarks`, "
+                               "with the date, and a link to the details. Then it unticks the box. About an hour, "
+                               "with the model and its server to itself ([Benchmarks](docs/benchmarks.md)).",
+         "Unticked")],
     "image": [
         ("`File:`", "The model's file, in the models folder's `checkpoints/` (Chroma's in `diffusion_models/`).", ""),
         ("`Family:`", f"What kind of model it is: {', '.join(FAMILIES)}. An Image note's `Fix hands` and `Finish` "
@@ -247,12 +257,26 @@ def blank(kind):
     model = dict({name.lower(): default for name, default in LINES[kind]}, kind=kind, about="", unused=[])
     if kind in OLLAMA_KINDS:
         model["modelfile"] = ""
+    if kind == "language":
+        model["benchmarks"] = ""
     return model
+
+
+def take_section(text, heading):
+    """(text without a section, the section's body) for a `## ` section of a note, wherever it stands."""
+    found = re.search(r"\n" + re.escape(heading) + r"[ \t]*\n", text)
+    if not found:
+        return text, ""
+    rest = text[found.end():]
+    following = re.search(r"\n## ", rest)
+    body, after = (rest[:following.start()], rest[following.start():]) if following else (rest, "")
+    return text[:found.start()] + after, body.strip()
 
 
 def read(text):
     """What a model's note says: (the model's settings, problems). Settings are the note's
     own words, lower-cased keys; read_* turn them into what the rest of visor uses."""
+    text, results = take_section(text, BENCHMARKS)
     text, _, recipe = text.partition("\n" + MODELFILE)  # at the end, with or without an About before it
     top, _, about = text.partition("\n" + ABOUT)
     top = settings.drop_guide(top)
@@ -264,6 +288,8 @@ def read(text):
     model = blank(kind)
     model.update({k: v for k, v in found.items() if k in model})
     model["unused"] = unused_lines(top)
+    if kind == "language":
+        model["benchmarks"] = results
     about, _, listed = about.partition("\n" + DOWNLOADS)
     model["about"] = "" if about.strip() == PANEL_HINT else about.strip()
     downloads = downloads_of(listed)
@@ -335,7 +361,7 @@ def problems_of(model):
                         "saying which weights it is made from, such as `FROM qwen3:8b`.")
     if kind == "language":
         yes_no("thinks"), number("max tokens", 256, 262144)
-        yes_no("fetch")
+        yes_no("fetch"), yes_no("benchmark")
     if kind == "edit":
         if not model["file"]:
             problems.append("`File:` is empty: say the model's file.")
@@ -441,6 +467,8 @@ def render(name, model, found="", problems=(), guide=True):
         lines.append("")
     if model.get("modelfile"):
         lines += [MODELFILE, "", "```", model["modelfile"], "```", ""]
+    if model.get("benchmarks"):
+        lines += [BENCHMARKS, "", model["benchmarks"], ""]
     return "\n".join(lines)
 
 

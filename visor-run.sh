@@ -9,6 +9,9 @@
 #               `-` for no project, with --agent: the run works in an empty folder of its
 #               own, deleted when it ends, and hands over what it made with `show`
 # <harness>     the agent loop to use: pi (see harness/)
+# --prepared DIR  with `-` and --agent: the folder starts as a copy of DIR (a project made ready for the errand),
+#               and is kept, as $RESULTS/<run>/workspace with its changes.diff, when the round ends, to be
+#               looked at or graded: a benchmark's step, whose next step starts from what this one left
 # --plan-only   the agent may read but not edit; its plan and questions are the output
 # --analysis    the agent may read but not edit; its answer to the task is the output
 # --write       write prose into a folder project; what it writes comes back as drafts
@@ -75,7 +78,7 @@ REPO_SRC="${1:?repo required}"; [ "$REPO_SRC" = - ] || REPO_SRC="$(realpath "$RE
 SCRATCH=no; [ "$REPO_SRC" = - ] && SCRATCH=yes
 TASK="$(realpath "${2:?task file required}")"
 MODEL="${3:?model required}"; HARNESS="${4:?harness required: pi}"; shift 4
-ROUND="build"; NOTES=""; CONTINUE=""; BRANCH=""; FORK=""; TESTS=""; LIVE_LOG=""; FOLDER=no; CANON=no; SETTING=""; THINKING=""; WEB=no; SAFE_SEARCH=moderate; LAN=""; LOOPBACK=""; CHAN=""; CHAN_AS=""; PERSONA=""; DRAW=""; NARRATOR=no; READING=""; SELF=no; TOOLS=()
+ROUND="build"; NOTES=""; CONTINUE=""; BRANCH=""; FORK=""; TESTS=""; LIVE_LOG=""; FOLDER=no; CANON=no; SETTING=""; THINKING=""; WEB=no; SAFE_SEARCH=moderate; LAN=""; LOOPBACK=""; CHAN=""; CHAN_AS=""; PERSONA=""; DRAW=""; NARRATOR=no; READING=""; SELF=no; PREPARED=""; TOOLS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --plan-only) ROUND="plan" ;;
@@ -97,6 +100,7 @@ while [ $# -gt 0 ]; do
     --loopback) LOOPBACK="$2"; shift ;;
     --self-directed) SELF=yes ;;
     --reading) READING="$(realpath "$2")"; shift ;;
+    --prepared) PREPARED="$(realpath "$2")"; shift ;;
     --chan) CHAN="$2"; shift ;;
     --chan-as) CHAN_AS="$2"; shift ;;
     --chat) ROUND="chat" ;;
@@ -180,6 +184,9 @@ if [ "$SCRATCH" = yes ] && { [ "$ROUND" != agent ] || [ "$FOLDER" = yes ] || [ -
 fi
 if [ "$SCRATCH" = yes ] && [ -n "$CONTINUE" ] && [[ ! "$CONTINUE" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; then
   say "--continue names an earlier run, not a path: $CONTINUE"; exit 2
+fi
+if [ -n "$PREPARED" ] && { [ "$SCRATCH" != yes ] || [ -n "$CONTINUE" ] || [ ! -d "$PREPARED" ]; }; then
+  say "--prepared is for an errand with no project (- and --agent), starting from a folder that is there, and not from an earlier part (--continue)"; exit 2
 fi
 if [ "$SELF" = yes ] && [ "$ROUND" != build ]; then
   say "--self-directed is for a build round, on the agent's own project"; exit 2
@@ -287,6 +294,14 @@ elif [ "$SCRATCH" = yes ]; then
   if [ -n "$CONTINUE" ] && [ -d "$WORKS/$CONTINUE" ]; then
     mv "$WORKS/$CONTINUE" "$WORK" || { say "could not move the folder of $CONTINUE to $WORK"; exit 1; }
     say "carrying on in the folder $CONTINUE left"
+  elif [ -n "$PREPARED" ]; then
+    # A project made ready, as it is: its own history is not the agent's to see. The baseline is committed, so
+    # that what the round changed can be told at the end.
+    mkdir -p "$WORK" && cp -a "$PREPARED/." "$WORK/" && rm -rf "$WORK/.git"
+    git -C "$WORK" init --quiet
+    git -C "$WORK" add -A
+    git -C "$WORK" -c user.name=visor -c user.email=visor@localhost commit --quiet --allow-empty -m "prepared" 
+    say "starting in a copy of the prepared folder $(basename "$PREPARED")"
   else
     [ -z "$CONTINUE" ] || say "WARNING: the folder of $CONTINUE is gone; starting from an empty one"
     mkdir -p "$WORK"
@@ -411,7 +426,9 @@ COMMANDS=()
     else
       case "$KIND" in
         folder) cat "$HERE/prompts/folder.md" ;;
-        scratch) cat "$HERE/prompts/scratch.md" ;;
+        scratch) if [ -n "$PREPARED" ]; then
+                   sed 's/in a folder of your own: empty when you started, and deleted when the round ends/in a folder of your own, which holds the project the owner prepared for you, and is kept for them when the round ends/' "$HERE/prompts/scratch.md"
+                 else cat "$HERE/prompts/scratch.md"; fi ;;
         *) cat "$HERE/prompts/repository.md" ;;
       esac
       echo
@@ -992,8 +1009,14 @@ if [ "$ROUND" = chat ]; then
   done
   [ -n "$DRAW" ] && say "pictures drawn: $(grep -c '^media-door: drawn' "$OUT/media-door.log")"
 elif [ "$SCRATCH" = yes ]; then
-  # Nothing to keep: what the owner should have was shown, and the folder goes when the round ends.
+  # Nothing to keep: what the owner should have was shown, and the folder goes when the round ends. A prepared
+  # folder is kept whole, with what the round changed in it.
   close_doors
+  if [ -n "$PREPARED" ]; then
+    git -C "$WORK" add -A
+    git -C "$WORK" diff --cached --stat HEAD > "$OUT/diffstat.txt"
+    git -C "$WORK" diff --cached HEAD > "$OUT/changes.diff"
+  fi
 elif [ "$WRITES" = yes ]; then
   if [ "$ROUND" = build ] && [ "$TESTS" = none ]; then
     AFTER="none"
@@ -1251,7 +1274,12 @@ $(cat "$OUT/drafts.md")
 fi
 # An errand's own folder goes with the round; a paused part leaves it for the next, which carries on in it.
 if [ "$SCRATCH" = yes ] && [ -z "$PAUSED" ]; then
-  cd / && rm -rf "$WORK"
+  if [ -n "$PREPARED" ]; then
+    # Kept for grading, without the git folder that held the baseline.
+    cd / && rm -rf "$WORK/.git" && mv "$WORK" "$OUT/workspace"
+  else
+    cd / && rm -rf "$WORK"
+  fi
 fi
 echo "VISOR_RUN_DONE"
 # 75 is the usual code for "try again later": the dispatcher reads it as a pause.

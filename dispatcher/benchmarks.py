@@ -1,0 +1,410 @@
+#!/usr/bin/env python3
+"""A language model's benchmark: the job a ticked `Benchmark` box queues.
+
+It runs when the server is idle (work_queue, run_work), with the model to itself, and gives way to the owner's work:
+a step stopped for that is run again from its start, and what was done before it is kept (`benchmark.json` in the state
+folder). What it does, in order (grading.py has what is fixed):
+
+0. Times reading and writing with Ollama's own counts: one long prompt, three times (cold, warm, warm again).
+1. Writes the story of each prompt note in `models/benchmarks/prompts/` straight from Ollama, timing the reading
+   and the writing with Ollama's own counts.
+2. Builds a small story reader in rounds, each a fresh agent round (`--prepared`) on the folder the last left,
+   graded by hidden tests. A round is stopped at the suite's time limit; at a few minutes in, the folder is graded
+   as it stands, giving a score over time.
+3. Asks questions about the finished reference reader (a read-only round), and checks that the model's own reader
+   opens its own stories.
+
+At the end the owner has `models/benchmarks/<model> <date>/` (the details, the stories, each step's code) and a row
+under `## Benchmarks` on the model's note, and the box is unticked.
+"""
+
+import json
+import os
+import shutil
+import threading
+import time
+import urllib.request
+
+import grading
+import models
+from dispatcher.notes import GAVE_WAY, HARNESS, slug
+
+SEED = 20261130
+ROW_HEAD = ("| Date | Suite | Stories | Steps | Reader opens its stories | Reads | Writes | Tokens | Hours | Details |\n"
+            "|---|---|---|---|---|---|---|---|---|---|")
+
+
+def _stamp():
+    return time.strftime("%Y-%m-%d %H.%M")
+
+
+def _asked(model):
+    return (model.get("benchmark") or "").lower() in models.YES
+
+
+class Benchmarks:
+    """Mixed into Dispatcher (dispatch.py): its methods share the Dispatcher's settings and state."""
+
+    # ── What is asked ──
+
+    def benchmark_folder(self):
+        return os.path.join(self.models_folder, "benchmarks")
+
+    def _bench_path(self):
+        return os.path.join(self.state_dir, "benchmark.json")
+
+    def _bench_state(self):
+        try:
+            with open(self._bench_path(), encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+
+    def _bench_save(self, state):
+        if state is None:
+            try:
+                os.remove(self._bench_path())
+            except OSError:
+                pass
+            return
+        with open(self._bench_path() + ".part", "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=1)
+        os.replace(self._bench_path() + ".part", self._bench_path())
+
+    def benchmarks_asked(self):
+        """The language models to benchmark, by name: the box ticked, nothing wrong with the note, left alone a
+        while, and Ollama has the model. One already begun comes first."""
+        wanted = [(name, model) for name, (model, problems, path) in sorted(self.model_notes.items())
+                  if model and model["kind"] == "language" and not problems and _asked(model)
+                  and not (model.get("delete") or "").lower() in models.YES
+                  and self.settled(path, "settle_settings")]
+        if not wanted:
+            return []  # nothing is asked: Ollama is not even asked what it has
+        tags = self._in_ollama()
+        if tags is None:
+            return []
+        found = [name for name, model in wanted if self._ollama_has(tags, model["ollama"])]
+        begun = (self._bench_state() or {}).get("model")
+        if begun in found:
+            found.remove(begun)
+            found.insert(0, begun)
+        return found
+
+    # ── The job ──
+
+    def run_benchmark(self, name):
+        """Run, or carry on, one model's benchmark. Returns what to say in the log."""
+        model = self.model_notes[name][0]
+        suite = grading.load()
+        state = self._bench_state()
+        if not state or state.get("model") != name or state.get("suite") != suite["version"]:
+            state = {"model": name, "suite": suite["version"], "stamp": _stamp(), "began": time.time(),
+                     "stories": {}, "steps": {}, "last": None}
+            self.log(f"benchmark of {name}: starting, suite version {suite['version']}")
+        home = os.path.join(self.benchmark_folder(), f"{name} {state['stamp']}")
+        os.makedirs(home, exist_ok=True)
+        grading.starter_prompts(os.path.join(self.benchmark_folder(), "prompts"))
+        owner = os.path.basename(self.model_notes[name][2])
+        running = self.load_state(owner)
+        running["running"] = {"model": name, "round": "benchmark", "started": _stamp(), "doing": "benchmarking"}
+        self.save_state(running)
+        try:
+            self._unload_models()
+            said = self._bench_go(name, model, suite, state, home, owner)
+        finally:
+            running = self.load_state(owner)
+            running["running"] = None
+            self.save_state(running)
+        self._upkeep(self.write_status)
+        return said
+
+    def _bench_doing(self, owner, said):
+        state = self.load_state(owner)
+        if state.get("running"):
+            state["running"]["doing"] = said
+            self.save_state(state)
+            self._upkeep(self.write_status)
+
+    def _bench_go(self, name, model, suite, state, home, owner):
+        if "speed" not in state:
+            self._bench_doing(owner, "timing reading and writing")
+            state["speed"] = self._bench_speed(model)
+            self._bench_save(state)
+        prompts = grading.prompts(os.path.join(self.benchmark_folder(), "prompts"))
+        for prompt in prompts:
+            if prompt["name"] in state["stories"]:
+                continue
+            self._bench_doing(owner, f"writing the story `{prompt['name']}`")
+            done = self._bench_story(name, model, prompt, home)
+            if done is None:
+                self.go_on = True
+                return f"{name}'s benchmark: gave way to your work while writing `{prompt['name']}`; it is written again after"
+            state["stories"][prompt["name"]] = done
+            self._bench_save(state)
+        for step in suite["steps"]:
+            if step["name"] in state["steps"]:
+                continue
+            self._bench_doing(owner, f"step `{step['name']}`")
+            result = self._bench_step(name, suite, step, state, home)
+            if result is None:
+                self.go_on = True
+                return f"{name}'s benchmark: gave way to your work during step `{step['name']}`; it is run again after"
+            if result.get("failed"):
+                return self._bench_end(name, model, suite, state, home, owner, failed=result["failed"])
+            state["steps"][step["name"]] = result
+            if step["kind"] == "agent" and result.get("kept"):
+                state["last"] = result["kept"]
+            self._bench_save(state)
+        if state["last"]:
+            state["smoke"] = grading.smoke(state["last"])
+        return self._bench_end(name, model, suite, state, home, owner)
+
+    # ── Speed ──
+
+    def _bench_speed(self, model):
+        """Reading and writing speed by Ollama's own counts, on a prompt long enough to mean something (the finished
+        reference reader's code, about 3,000 tokens): cold (the model is loaded for it), warm (the model loaded, a
+        prompt it has not seen), and warm again with the same prompt, which shows how much Ollama reuses of a prompt
+        it has just read. Thinking is off, so the answer is all writing."""
+        code = []
+        reference = os.path.join(grading.SUITE, "reference")
+        for filename in sorted(os.listdir(reference)):
+            if filename.endswith(".py"):
+                with open(os.path.join(reference, filename), encoding="utf-8") as f:
+                    code.append(f"# {filename}\n{f.read()}")
+        body = "\n\n".join(code) * 2
+        def ask(lead):
+            request = {"model": model["ollama"], "stream": False, "think": False,
+                       "messages": [{"role": "user", "content": f"{lead}\n\n{body}\n\nIn three sentences, say what this code does."}],
+                       "options": {"seed": SEED, "num_predict": 200}}
+            http = urllib.request.Request(f"http://{self.ollama}/api/chat", json.dumps(request).encode(),
+                                          {"Content-Type": "application/json"})
+            with urllib.request.urlopen(http, timeout=1800) as reply:
+                done = json.load(reply)
+            s = 1e9
+            read_s, write_s = (done.get("prompt_eval_duration") or 0) / s, (done.get("eval_duration") or 0) / s
+            return {"load_s": round((done.get("load_duration") or 0) / s, 2), "read_tokens": done.get("prompt_eval_count"),
+                    "read_s": round(read_s, 2), "write_tokens": done.get("eval_count"), "write_s": round(write_s, 2),
+                    "read_rate": round((done.get("prompt_eval_count") or 0) / read_s) if read_s else None,
+                    "write_rate": round((done.get("eval_count") or 0) / write_s, 1) if write_s else None}
+        return {"cold": ask("Code, first reading."), "warm": ask("Code, second, a different reading."),
+                "again": ask("Code, second, a different reading.")}
+
+    # ── Stories ──
+
+    def _bench_story(self, name, model, prompt, home):
+        """Write one story with the model, through Ollama's own API, and keep it. Returns what was found, or None
+        when the owner's work came first."""
+        request = {"model": model["ollama"], "stream": True,
+                   "messages": [{"role": "user", "content": prompt["prompt"]}],
+                   "options": {"seed": SEED, "num_predict": int(model.get("max tokens") or 8192)}}
+        http = urllib.request.Request(f"http://{self.ollama}/api/chat", json.dumps(request).encode(),
+                                      {"Content-Type": "application/json"})
+        text, last, checked = [], {}, time.time()
+        with urllib.request.urlopen(http, timeout=900) as reply:
+            for line in reply:
+                if not line.strip():
+                    continue
+                piece = json.loads(line)
+                text.append((piece.get("message") or {}).get("content") or "")
+                if piece.get("done"):
+                    last = piece
+                if time.time() - checked > 5:
+                    checked = time.time()
+                    if self._owner_waiting():
+                        return None
+        story = "".join(text)
+        saved = grading.story_file(prompt["name"], story, os.path.join(home, "stories"))
+        s = 1e9
+        return {"file": os.path.relpath(saved, self.tasks), "words": len(story.split()),
+                "checks": grading.check_story(prompt, story),
+                "load_s": round((last.get("load_duration") or 0) / s, 2),
+                "read_tokens": last.get("prompt_eval_count"), "read_s": round((last.get("prompt_eval_duration") or 0) / s, 2),
+                "write_tokens": last.get("eval_count"), "write_s": round((last.get("eval_duration") or 0) / s, 2)}
+
+    # ── Steps ──
+
+    def _bench_step(self, name, suite, step, state, home):
+        """One step: prepare its folder, run the round with a limit and snapshots, grade. Returns what was found,
+        None when the owner's work came first, or a dict with `failed` when the round could not start."""
+        work = os.path.join(self.work, f"bench-{slug(name)}-{step['name']}")
+        stories = os.path.join(home, "stories")
+        grading.prepare(step["name"], state["last"], stories, work)
+        task = os.path.join(self.state_dir, f"bench-{step['name']}.md")
+        with open(task, "w", encoding="utf-8") as f:
+            f.write(grading.step_text(step["name"]))
+        minutes = step.get("minutes") or suite["minutes"]
+        snaps = []
+        def tick(minute, run):
+            """Grade the folder as it stands, and note what the model has spent so far."""
+            copy = os.path.join(self.state_dir, "bench-snapshot")
+            try:
+                grading.copy_work(os.path.join(self.work, run), copy)
+                passed, total = grading.grade_step(copy, step["name"]) if step["kind"] == "agent" else (0, 0)
+            except OSError:
+                return
+            spent = grading.work_done(os.path.join(self.results, run, "model-calls.jsonl"))
+            snaps.append({"minute": minute, "passed": passed, "total": total, "read": spent["read"],
+                          "written": spent["written"]})
+            shutil.rmtree(copy, ignore_errors=True)
+        cmd = [self.runner, "-", task, self.models[name], HARNESS, "--agent", "--prepared", work,
+               "--live-log", self.live_log(f"benchmark {name}", name)]
+        self.log(f"benchmark of {name}, step {step['name']}: {' '.join(cmd)}")
+        began = time.time()
+        run, code = self._run(cmd, limit=minutes, every=[m for m in suite.get("snapshots", []) if m < minutes],
+                              on_tick=tick, give_way=True, env={"VISOR_SEED": str(SEED)})
+        took = (time.time() - began) / 60
+        out = os.path.join(self.results, run or "-")
+        stop = ""
+        try:
+            with open(os.path.join(out, "stop"), encoding="utf-8") as f:
+                stop = f.read().strip()
+        except OSError:
+            pass
+        shutil.rmtree(work, ignore_errors=True)
+        if stop == GAVE_WAY:
+            shutil.rmtree(os.path.join(out, "workspace"), ignore_errors=True)
+            return None
+        if not run or not os.path.isdir(out):
+            return {"failed": f"step `{step['name']}` never started: see the dispatcher's log"}
+        if not grading.calls(os.path.join(out, "model-calls.jsonl")):
+            shutil.rmtree(os.path.join(out, "workspace"), ignore_errors=True)
+            return {"failed": f"the model answered no request in step `{step['name']}`: its server may be down "
+                              "or out of memory, so the rest is not run"}
+        result = {"run": run, "minutes": round(took, 1), "limit": minutes, "hit_limit": stop.startswith("the time limit"),
+                  "exit": code, "snapshots": snaps,
+                  "work": grading.work_done(os.path.join(out, "model-calls.jsonl")),
+                  "finished": os.path.exists(os.path.join(out, "finished.txt"))}
+        kept = os.path.join(home, f"step {len(state['steps']) + 1} {step['name']}")
+        if step["kind"] == "agent":
+            workspace = os.path.join(out, "workspace")
+            if os.path.isdir(workspace):
+                grading.copy_work(workspace, kept)
+                result["kept"] = kept
+                coding = [s["name"] for s in suite["steps"] if s["kind"] == "agent"]
+                done = coding[:coding.index(step["name"]) + 1]
+                result["graded"] = grading.grade(kept, done)
+                result["own"] = result["graded"][step["name"]]
+            else:
+                result["own"] = (0, grading.hidden_tests(step["name"])[1])
+                result["graded"] = {step["name"]: result["own"]}
+        else:
+            answers = json.load(open(os.path.join(grading.SUITE, "steps", step["name"], "answers.json"),
+                                     encoding="utf-8"))
+            try:
+                with open(os.path.join(out, "final-message.md"), encoding="utf-8", errors="replace") as f:
+                    said = f.read()
+            except OSError:
+                said = ""
+            result["own"] = grading.grade_answers(said, answers)
+            result["said"] = said.strip()[-1500:]
+        shutil.rmtree(os.path.join(out, "workspace"), ignore_errors=True)
+        return result
+
+    # ── The end ──
+
+    def _bench_end(self, name, model, suite, state, home, owner, failed=None):
+        """Write the details, add the row to the model's note, untick the box, and clear the state."""
+        details = os.path.join(home, "results.md")
+        with open(details, "w", encoding="utf-8") as f:
+            f.write(self._bench_details(name, suite, state, failed))
+        row = self._bench_row(name, suite, state, details, failed)
+        found = self.model_notes.get(name)
+        if found and found[0]:
+            note, problems, path = found
+            table = (note.get("benchmarks") or "").rstrip()
+            table = f"{table}\n{row}" if table else f"{ROW_HEAD}\n{row}"
+            self._write_model_note(name, dict(note, benchmark="no", benchmarks=table), problems, path)
+            self.load_models()
+        self._bench_save(None)
+        self.log(f"benchmark of {name}: done, {os.path.relpath(details, self.tasks)}")
+        return f"{name}'s benchmark: {'stopped: ' + failed if failed else 'done'}; the result is on its note"
+
+    def benchmark_failed(self, name, trace):
+        """Something went wrong in visor itself: never tried again for ever. What there is is written up, the
+        box unticked, and the failure said on the note's row."""
+        state = self._bench_state()
+        found = self.model_notes.get(name)
+        if not state or state.get("model") != name or not (found and found[0]):
+            return
+        home = os.path.join(self.benchmark_folder(), f"{name} {state['stamp']}")
+        os.makedirs(home, exist_ok=True)
+        owner = os.path.basename(found[2])
+        self._bench_end(name, found[0], grading.load(), state, home, owner,
+                        failed="visor failed: " + trace.strip().splitlines()[-1])
+
+    def _bench_totals(self, state):
+        stories = state["stories"].values()
+        passed = sum(1 for s in stories for _, ok in s["checks"] if ok)
+        total = sum(len(s["checks"]) for s in stories)
+        spent = {"read": 0, "written": 0}
+        for step in state["steps"].values():
+            spent["read"] += step["work"]["read"]
+            spent["written"] += step["work"]["written"]
+        return passed, total, spent
+
+    @staticmethod
+    def _bench_rates(state):
+        """(reading, writing) tokens a second, from the speed test's warm run: None where it did not run."""
+        warm = (state.get("speed") or {}).get("warm") or {}
+        return warm.get("read_rate"), warm.get("write_rate")
+
+    def _bench_row(self, name, suite, state, details, failed):
+        passed, total, spent = self._bench_totals(state)
+        steps = " · ".join(f"{s} {r['own'][0]}/{r['own'][1]}" for s, r in state["steps"].items())
+        smoke = state.get("smoke")
+        read, write = self._bench_rates(state)
+        hours = round((time.time() - state["began"]) / 3600, 1)
+        return (f"| {state['stamp']} | {suite['version']} | {passed}/{total} | {steps or '-'}"
+                f"{' (stopped)' if failed else ''} | {f'{smoke[0]}/{smoke[1]}' if smoke else '-'} "
+                f"| {read or '?'} tok/s | {write or '?'} tok/s | {spent['read'] // 1000}k read, {spent['written'] // 1000}k written "
+                f"| {hours} | {self.link(details, 'details')} |")
+
+    def _bench_details(self, name, suite, state, failed):
+        passed, total, spent = self._bench_totals(state)
+        lines = [f"# Benchmark of {name}, {state['stamp']}", "",
+                 f"Suite version {suite['version']}, seed {SEED}. One run of each step: a sample, not an average. "
+                 f"The model's settings are those of its note ({self.model_link(name)}). "
+                 + (f"**Stopped early: {failed}.**" if failed else ""), "", "## Steps", "",
+                 "| Step | Own tests | Kept from earlier | Minutes | Ended | Model calls | Read | Written |",
+                 "|---|---|---|---|---|---|---|---|"]
+        for step, r in state["steps"].items():
+            earlier = ", ".join(f"{s} {p}/{t}" for s, (p, t) in (r.get("graded") or {}).items() if s != step) or "-"
+            work = r["work"]
+            ended = (f"stopped at the {r['limit']}-minute limit" if r["hit_limit"] else
+                     "ended with `finish`" if r["finished"] else "ended on its own")
+            lines.append(f"| {step} | {r['own'][0]}/{r['own'][1]} | {earlier} | {r['minutes']} | {ended} "
+                         f"| {work['calls']} | {work['read']:,} | {work['written']:,} |")
+        speed = state.get("speed")
+        if speed:
+            lines += ["", "## Speed", "",
+                      "Ollama's own counts, on a prompt of about 3,000 tokens, thinking off. Cold loads the model; warm "
+                      "reads a prompt it has not seen; again repeats that prompt, and shows what Ollama reused of it.", "",
+                      "| Run | Loading | Prompt read | Reading | Written | Writing |", "|---|---|---|---|---|---|"]
+            for label in ("cold", "warm", "again"):
+                r = speed[label]
+                lines.append(f"| {label} | {r['load_s']} s | {r['read_tokens']} tokens in {r['read_s']} s "
+                             f"| {r['read_rate'] or '?'} tok/s | {r['write_tokens']} tokens in {r['write_s']} s "
+                             f"| {r['write_rate'] or '?'} tok/s |")
+            lines += ["", "In the steps, the model door times each request, but a reply made of a tool call arrives "
+                          "whole at its end, so it cannot tell reading from writing there: the steps show tokens only."]
+        lines += ["", "Score over time (the step's own tests, with what the model had spent by then):", ""]
+        for step, r in state["steps"].items():
+            if r["snapshots"]:
+                curve = ", ".join(f"{s['minute']} min: {s['passed']}/{s['total']} ({s['read'] // 1000}k read, "
+                                  f"{s['written'] // 1000}k written)" for s in r["snapshots"])
+                lines.append(f"- {step}: {curve}; at the end {r['own'][0]}/{r['own'][1]} after {r['minutes']} minutes")
+        if state.get("smoke"):
+            lines += ["", f"The finished reader opens its own stories: {state['smoke'][0]}/{state['smoke'][1]}."]
+        analysis = state["steps"].get("analysis")
+        if analysis and analysis.get("said"):
+            lines += ["", "## The analysis answers", "", "```", analysis["said"], "```"]
+        lines += ["", "## Stories", "",
+                  "Read these yourself: the checks only catch the obvious. Each timing is Ollama's own count.", ""]
+        for story, s in state["stories"].items():
+            lines += [f"### {story}", "", f"[[{s['file'][:-3]}|the story]], {s['words']} words. "
+                      f"Loaded in {s['load_s']} s; read {s['read_tokens']} tokens in {s['read_s']} s, wrote "
+                      f"{s['write_tokens']} in {s['write_s']} s.", ""]
+            lines += [f"- [{'x' if ok else ' '}] {what}" for what, ok in s["checks"]] + [""]
+        lines += ["## Code", ""] + [f"- {os.path.basename(r['kept'])}" for r in state["steps"].values() if r.get("kept")]
+        return "\n".join(lines) + "\n"

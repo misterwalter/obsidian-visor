@@ -4,6 +4,7 @@ Max tokens: 8192
 - [x] Thinks (it can think before it answers: a note asks it to with `Thinking:`)
 - [ ] Fetch (visor downloads what is missing, one download at a time, even while a job runs)
 - [ ] Delete (visor deletes it from this server when it is next idle, and keeps this note)
+- [ ] Benchmark (visor tests it when it is next idle (speed, coding, writing), adds the result under `## Benchmarks` below, and unticks this)
 
 On this server:
 

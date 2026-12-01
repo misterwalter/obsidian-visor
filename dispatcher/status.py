@@ -133,6 +133,8 @@ class Status:
                     for name, path in self._games_to_summarise()]
         items += sorted(later[SCHEDULED], key=lambda i: i["last"])
         idle = memories + sorted(later[IDLE], key=lambda i: i["last"])
+        for asked in self.benchmarks_asked():
+            idle.append(item("benchmark", IDLE, asked, f"{self.model_link(asked)}, its benchmark", how=IDLE))
         if self._inbox_waiting():
             # A note in inbox/ still settling stops an idle run the moment it starts: so none starts, only to be
             # cut off, one after another, until the note is taken.
@@ -161,6 +163,8 @@ class Status:
                 message = self.board_visit(target, work["how"])
             elif what == "opera":
                 message = self.opera_step(work["game"], target, work.get("power"))
+            elif what == "benchmark":
+                message = self.run_benchmark(target)
             else:
                 message = self.run_subjob(target)
         except Exception:
@@ -183,6 +187,8 @@ class Status:
                     game_state["failed"] = _changed(target) if os.path.exists(target) else None
                     self._game_save(work["game"], game_state)
                     message += f"\nAnd the note could not be told: {failure}"
+            elif what == "benchmark":
+                self.benchmark_failed(target, trace)
             elif what == "subjob":
                 # Never tried again for ever: said in STATUS.md, and taken off the list.
                 kept = self._subjobs()

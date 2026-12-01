@@ -61,6 +61,7 @@ import server_note  # noqa: E402
 import schedule  # noqa: E402
 import settings  # noqa: E402
 # The Dispatcher's parts, and the names used here or reached through dispatch.
+from dispatcher.benchmarks import Benchmarks  # noqa: E402
 from dispatcher.board_time import BoardTime  # noqa: E402
 from dispatcher.chats import Chats  # noqa: E402
 from dispatcher.config import Config, ConfigError  # noqa: E402
@@ -98,7 +99,7 @@ SHARED_UMASK = 0o002
 PAUSED = "waiting: paused in VISOR.md, taking no new notes"
 
 
-class Dispatcher(Config, ModelNotes, ToolNotes, Rounds, Chats, Games, Operas, BoardTime, Subjobs, MediaJobs, Looks,
+class Dispatcher(Config, ModelNotes, ToolNotes, Benchmarks, Rounds, Chats, Games, Operas, BoardTime, Subjobs, MediaJobs, Looks,
                  Repeats, Status, Server, Logs):
     """Visor: one of these takes the notes and runs what they ask, one at a time (once, serve). Each
     part is a class of its own in dispatcher/; their methods share this object's settings and state."""

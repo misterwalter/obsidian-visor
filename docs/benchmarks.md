@@ -1,0 +1,51 @@
+# Benchmarks
+
+A language model's note has a `Benchmark` box. Tick it and visor tests that model when the server is idle,
+then adds a row to the table under `## Benchmarks` at the end of the note (date, suite version, results, a
+link to the details) and unticks the box. It takes about an hour or more on a processor, with the model to
+itself; it gives way to your own notes, and a step stopped for that is run again from its start.
+
+It measures on several axes at once, because none says enough: tests passed, tokens read and written, time,
+how the score grows with time, and speed. Nothing is turned into one number.
+
+## What it does
+
+1. **Stories.** The model writes the story of each prompt note in `models/benchmarks/prompts/`: the notes
+   start with a short, a medium and a long one (`suite/writing/`), and are yours to edit, delete or add to, to
+   set your own priorities. They stay in your notes, never in the repository. A prompt note is a `Words:` line
+   (about how long), an `Include:` line (words the story must use), and the prompt. A script checks that the
+   story is not empty or a refusal, is about as long as asked, uses the words, and does not loop. Whether it is
+   any good is for you to read: each is kept in `models/benchmarks/<model> <date>/stories/`. Written straight from
+   Ollama, so its timings are Ollama's own: loading, reading the prompt, writing.
+2. **A story reader, built in rounds.** The model builds a small command-line reader for those stories in
+   Python: `library.py` (read the folder), `pages.py` (split into pages), `reader.py` (list, read with bookmarks),
+   then search and chapters added to it, then a round that fixes edge cases. Each is a fresh agent round on the
+   folder the one before left: the model's own code, so an early failure carries on and shows. A step is graded
+   by tests the model never sees (`suite/steps/<step>/hidden/`), run on a copy.
+3. **Analysis.** A read-only round answers questions about a finished reference reader (`suite/reference/`),
+   in `ANSWER n:` lines a script checks.
+4. **Smoke.** The model's own reader must open its own stories.
+
+Each step has a time limit (`minutes` in `suite/suite.json`). At the minutes in `snapshots` the folder is graded
+as it stands, so the details show the score over time and what the model had spent by then; at the end, whether
+it ended on its own, with `finish`, or at the limit. Each round runs with a fixed seed (the model door puts it
+in every request), so the same model and settings should repeat, but one run of each step is one sample.
+
+## Reading the result
+
+The row on the note says how it went at a glance. `results.md` in the run's folder has, for each step: its own
+tests, what it kept of the earlier steps (a later step can break an earlier one), minutes, how it ended, tokens
+read and written, and speed (tokens a second reading the prompt and writing the answer, from the model door's
+timing of each request: the wait before a reply begins is the model reading). Reading speed counts the whole
+prompt, including any start Ollama kept from the request before, so it can look faster than the model's
+processor really is; the stories' timings are Ollama's own counts of what it read afresh. Tokens carry to other
+hardware: tokens divided by a card's speed estimates the time there.
+
+The hidden tests are public in the repository, so a future model may have seen them. If a model ever does
+suspiciously well, a new suite version with new steps starts a new column: the row says which version it ran.
+
+## Files
+
+`suite/` is the fixed material, `grading.py` prepares a step and grades it, `dispatcher/benchmarks.py` is the
+job. `visor-run.sh --prepared DIR` starts a round in a copy of a folder and keeps it afterwards; `_run` in
+`dispatcher/rounds.py` takes the limit and the snapshot callback. Tests: `test_grading.py`.
