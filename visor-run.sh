@@ -599,7 +599,7 @@ fi
 TOOL_CHECKS=""
 [ ${#TOOLS[@]} -gt 0 ] && [ "$WRITES" = yes ] && [ "$(jq length "$OUT/tools/checks.json")" -gt 0 ] \
   && TOOL_CHECKS="$OUT/tools/checks.json"
-MODEL_DOOR_TALK="$TALK" MODEL_DOOR_CHECKS="$TOOL_CHECKS" MODEL_DOOR_WORK="$WORK" \
+MODEL_DOOR_TALK="$TALK" MODEL_DOOR_CHECKS="$TOOL_CHECKS" MODEL_DOOR_WORK="$WORK" MODEL_DOOR_SEED="${VISOR_SEED:-}" \
   MODEL_DOOR_APPS="$([ -n "$APP_DOOR" ] && echo "$WALL/apps.sock")" MODEL_DOOR_SHIMS="$WALL/apps" \
   python3 "$HERE/doors/model-door.py" "$WALL/model.sock" "$MODEL_SERVER" "$MODEL" "$CALLS" "$WINDOW" \
   2> "$OUT/model-door.log" &
@@ -1092,6 +1092,15 @@ fi
   echo "- model work: $(answered | jq -s '[.[].prompt_tokens // 0] | add // 0') tokens read," \
        "$(answered | jq -s '[.[].completion_tokens // 0] | add // 0') written," \
        "$(answered | jq -s '([.[].seconds // 0] | add // 0) / 60 | floor') minutes"
+  # How fast: the wait before the first of each reply is the model reading (and, the first time, loading), the rest of
+  # the request is it writing. A prompt start the model server kept from the request before is not read again, so
+  # the reading rate is of the whole prompt, not of what was read afresh.
+  SPEED=$(answered | jq -s -r 'map(select(.first != null)) | if length == 0 then empty else
+    ([.[].first] | add) as $r | ([.[] | .seconds - .first] | add) as $w |
+    ([.[].prompt_tokens // 0] | add) as $pt | ([.[].completion_tokens // 0] | add) as $ct |
+    "reading \($pt) tokens in \($r | floor) s (\(if $r > 0 then ($pt / $r | floor) else 0 end) tokens/s), " +
+    "writing \($ct) in \($w | floor) s (\(if $w > 0 then ($ct / $w * 10 | floor) / 10 else 0 end) tokens/s)" end')
+  [ -z "$SPEED" ] || echo "- model speed: $SPEED"
   echo "- memory: least available $(awk 'NR > 1 && (m == "" || $2 < m) {m = $2} END{print m + 0}' "$OUT/memory.log") MB," \
        "fastest swapping $(awk 'NR > 1 && $4 > m {m = $4} END{print m + 0}' "$OUT/memory.log") MB/s"
   [ "$TOO_LONG" = 0 ] || echo "- too long: $TOO_LONG requests exceeded the model's $WINDOW-token window and were turned away"

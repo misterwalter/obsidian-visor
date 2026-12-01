@@ -110,6 +110,28 @@ class ModelDoorTest(unittest.TestCase):
         (call,) = self.calls_recorded()
         self.assertEqual((call["status"], call["prompt_tokens"], call["completion_tokens"], call["messages"]),
                          (200, 1200, 34, 1))
+        self.assertNotIn("seed", sent, "a seed only when the run asked for one")
+        self.assertTrue(0 <= call["first"] <= call["seconds"], "the wait for the first of the reply, inside the whole")
+
+    def test_a_benchmark_run_s_seed_goes_into_every_request(self):
+        sock = os.path.join(self.tmp.name, "seeded.sock")
+        door = subprocess.Popen([sys.executable, os.path.join(HERE, "doors", "model-door.py"), sock,
+                                 f"127.0.0.1:{self.upstream.server_port}", "official",
+                                 os.path.join(self.tmp.name, "seeded.jsonl"), "1000"],
+                                env=dict(os.environ, MODEL_DOOR_SEED="1234"), stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(100):
+                if os.path.exists(sock):
+                    break
+                time.sleep(0.05)
+            self.sock = sock
+            self.ask("POST", "/v1/chat/completions",
+                     {"model": "official", "messages": [{"role": "user", "content": "hi"}], "seed": 7})
+            ((path, sent),) = Upstream.asked
+            self.assertEqual(sent["seed"], 1234, "the run's seed, over whatever the harness sent")
+        finally:
+            door.kill()
+            door.wait()
 
     def test_the_owner_s_message_goes_in_after_everything_and_stays_where_it_was_put(self):
         # The door again, given a folder for the owner's messages.

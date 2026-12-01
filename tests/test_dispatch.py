@@ -115,6 +115,7 @@ FAKE_RUNNER = textwrap.dedent('''\
     report += [f"- agent minutes: 7   agent exit: {exit_code}",
                f"- model calls: {os.environ.get('FAKE_CALLS_MADE', '12')}   first prompt: 4000 tokens   largest prompt: 9000 tokens",
                "- model work: 52000 tokens read, 3100 written, 41 minutes",
+               "- model speed: reading 52000 tokens in 400 s (130 tokens/s), writing 3100 in 450 s (6.8 tokens/s)",
                f"- tests before: exit {'none' if untested else 0}   tests after: exit {after}",
                f"- pushed: {'yes, as visor/' + run if pushes else 'nothing to push'}"]
     if paused:
@@ -2771,6 +2772,7 @@ class DispatchTest(unittest.TestCase):
         self.assertIn("try 1 of 3: the tests passed before and fail now, so visor tries again", note)
         self.assertIn("try 2 of 3: the tests pass", note)
         self.assertIn("the model read 52,000 tokens and wrote 3,100 in 41 minutes", note, "what each try cost")
+        self.assertIn("(130 tokens/s)", note, "how fast the model read and wrote")
 
     def test_a_build_tried_as_often_as_tries_says_and_no_more(self):
         self.given("FAKE_TESTS_AFTER", [1, 1, 1, 1])

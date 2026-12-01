@@ -96,6 +96,7 @@ class Door(http.server.BaseHTTPRequestHandler):
     told = []          # the door's own messages in the conversation: (where it goes, text)
     tool_checks = []   # the checks of the run's tools (MODEL_DOOR_CHECKS, tools.prepare); [] for none
     work = None        # the workspace they look in (MODEL_DOOR_WORK)
+    seed = None        # a seed put into every request (MODEL_DOOR_SEED), so that a benchmark repeats; None: the model's own
     apps = shims = None  # the run's app door, and its commands for the tools' flatpak apps
     tool_seen = {}     # each file a check covers, as it was when last checked: {(tool, path): (modified, size)}
     tool_told = {}     # what the agent was last told of each: {(tool, path): (passed, output)}
@@ -282,7 +283,9 @@ class Door(http.server.BaseHTTPRequestHandler):
         fixed = self.with_a_question(request)
         if fixed:
             log(f"NO USER MESSAGE in a request of {messages} messages: {fixed}")
-        if added or fixed:
+        if self.seed is not None:
+            request["seed"] = self.seed
+        if added or fixed or self.seed is not None:
             body = json.dumps(request).encode()
 
         started = time.time()
@@ -330,6 +333,9 @@ class Door(http.server.BaseHTTPRequestHandler):
                 chunk = reply.read1(65536)
                 if not chunk:
                     break
+                if "first" not in entry:
+                    # The wait before anything came back: the model reading the prompt (and loading, the first time).
+                    entry["first"] = round(time.time() - started, 2)
                 tail = (tail + chunk)[-TAIL_BYTES:]
                 self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
                 self.wfile.flush()
@@ -352,7 +358,7 @@ class Door(http.server.BaseHTTPRequestHandler):
         finally:
             upstream.close()  # also tells the model server to stop generating
             self.close_connection = True
-            entry["seconds"] = round(time.time() - started)
+            entry["seconds"] = round(time.time() - started, 2)
             self.record(entry)
 
 
@@ -376,6 +382,7 @@ def main():
         with open(os.environ["MODEL_DOOR_CHECKS"], encoding="utf-8") as f:
             Door.tool_checks = json.load(f)
     Door.work = os.environ.get("MODEL_DOOR_WORK") or None
+    Door.seed = int(os.environ["MODEL_DOOR_SEED"]) if os.environ.get("MODEL_DOOR_SEED", "").isdigit() else None
     Door.apps = os.environ.get("MODEL_DOOR_APPS") or None
     Door.shims = os.environ.get("MODEL_DOOR_SHIMS") or None
     open(calls_file, "a").close()

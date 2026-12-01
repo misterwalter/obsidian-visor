@@ -884,6 +884,9 @@ class Rounds:
         if work:
             read, written, minutes = (int(n) for n in work.groups())
             facts.append(f"the model read {read:,} tokens and wrote {written:,} in {minutes} minutes")
+        speed = re.search(r"^- model speed: (.+)$", head, re.MULTILINE)
+        if speed:
+            facts.append(f"model speed: {speed.group(1)}")
         # Where a run given the web, the local network or this machine went, what it posted, and what it could read.
         for reached in ("web", "lan", "loopback"):
             went = re.search(rf"^- {reached}: (.+)$", head, re.MULTILINE)
