@@ -386,7 +386,10 @@ def main(argv):
             return 2
         if len(argv) > 4:
             dispatcher.chosen_reviewer = argv[4].lower()
-        prompt = os.path.join(dispatcher.results, argv[2], "prompt.txt")
+        # The task as the build was given it: task.txt, or in a run from before that file, its first message.
+        prompt = os.path.join(dispatcher.results, argv[2], "task.txt")
+        if not os.path.exists(prompt):
+            prompt = os.path.join(dispatcher.results, argv[2], "prompt.txt")
         task, rest = prompt, ""
         with open(prompt, encoding="utf-8") as f:
             given = f.read()

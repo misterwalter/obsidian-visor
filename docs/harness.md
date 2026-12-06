@@ -17,7 +17,11 @@ three files, and the first run failed for that reason.
   it summarises a long conversation. The first message does not survive a
   summary, and an agent that had lost its test command went looking for its
   test program across the system.
-- **Only the task in the prompt.**
+- **The task at the end of the system prompt,** under `# Your task`, whole and
+  as given (`task.txt` in the run's results), with what an earlier part or the
+  discussion with the owner adds. The first message only points to it. An agent
+  whose task had gone in a summary spent hours redoing its last steps, with no
+  idea it was done. A chat is the exception: its conversation is its task.
 - **Three or four tools:** a build, writing or chat round has bash, read, edit
   and write; a plan or analysis round bash, read and ls. pi's own grep and find
   are left out: they need ripgrep and fd, which are not installed, and the

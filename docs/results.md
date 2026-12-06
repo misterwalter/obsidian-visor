@@ -30,7 +30,7 @@ says how many runs are kept.
     itself
   - `agent-output.json` or `.jsonl` what the harness printed, `agent.err` its errors
   - `harness-log/` the harness's own records, written from inside the sandbox
-  - `system-prompt.txt`, `prompt.txt` exactly what the agent was told
+  - `system-prompt.txt`, `prompt.txt` exactly what the agent was told; `task.txt` the task, as it is at the end of the system prompt
   - `wall-check.log` the sandbox's self-check, run before the agent started
   - `model-door.log`, `app-door.log` what passed through the doors and what was refused
   - `net-door.log` for a run given the web: every destination it connected to,

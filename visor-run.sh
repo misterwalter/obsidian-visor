@@ -556,7 +556,12 @@ elif [ "$ROUND" = chat ]; then
     echo
     cat "$TASK"
   } > "$OUT/prompt.txt"
-else
+fi
+# The task, as the round is given it: the note's text, and what an earlier part or the discussion with the owner
+# adds. It goes at the end of the system prompt, which the harness keeps whole when it summarises a long
+# conversation; the first message does not survive a summary, and an agent that had lost its task went on
+# redoing the end of it for hours. Not for a chat: its conversation is its task, turn by turn.
+if [ "$ROUND" != chat ]; then
   {
     cat "$TASK"
     if [ -n "$CONTINUE" ] && [ "$KIND" = scratch ]; then
@@ -569,7 +574,18 @@ else
     if [ -n "$NOTES" ]; then
       echo; echo "EARLIER DISCUSSION WITH THE OWNER"; cat "$NOTES"
     fi
-  } > "$OUT/prompt.txt"
+  } > "$OUT/task.txt"
+  {
+    echo
+    echo "# Your task"
+    echo "This is the owner's task for this round, whole and exactly as given. It stays here however long the round"
+    echo "runs: the conversation below it may be summarised as it grows, and anything you need from the task is here."
+    echo "When it is done, end the round as \"Finishing\" above says."
+    echo
+    cat "$OUT/task.txt"
+  } >> "$OUT/system-prompt.txt"
+  # The first message points at it; a part carried on from an earlier one has its own (above).
+  [ -n "$FORK" ] || echo "Your task is under \"# Your task\" at the end of your instructions. Begin." > "$OUT/prompt.txt"
 fi
 
 # The doors in the wall: to the model, to the tools' apps, and for a run given the web, to
