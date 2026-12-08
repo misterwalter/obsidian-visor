@@ -31,17 +31,19 @@ import subprocess
 import sys
 import time
 
+import gallery
+
 HISTORIES = os.environ.get("VISOR_FOLDERS", "/srv/code/folders")
 # Hidden files and folders are the notes app's own (.obsidian, .trash), never the work.
 # Nor is the project's own note, at the top of the folder and named after it (`novel/novel.md`):
 # that is visor's settings note for the project, kept out of the history so that no run reads or
 # redrafts it. Nor is shown/, where visor puts the files a run showed the owner: they are no part
-# of the work.
+# of the work. Nor are galleries (gallery.py): visor's own pages of what a folder holds.
 def exclude(folder):
-    return f".*\n/{os.path.basename(os.path.realpath(folder))}.md\n/shown/\n"
+    return f".*\n/{os.path.basename(os.path.realpath(folder))}.md\n/shown/\n{gallery.NAME}\n"
 # The canon history: nothing at the top of the folder but canon/, and no hidden file inside it.
 CANON = "canon"
-CANON_EXCLUDE = f".*\n/*\n!/{CANON}/\n"
+CANON_EXCLUDE = f".*\n/*\n!/{CANON}/\n{gallery.NAME}\n"
 
 
 def git(*args, cwd=None, check=True):

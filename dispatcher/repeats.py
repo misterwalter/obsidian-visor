@@ -7,6 +7,7 @@ import os
 import re
 
 import kinds
+import notefiles
 import runs
 import schedule
 
@@ -115,11 +116,7 @@ class Repeats:
 
     def _notes_in(self, how):
         """The notes in scheduled/ or idle/, in its subfolders too."""
-        found = []
-        for folder, dirs, files in os.walk(self.folder(how)):
-            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
-            found += [os.path.join(folder, n) for n in files if n.endswith(".md") and not n.startswith(".")]
-        return found
+        return [os.path.join(folder, n) for folder, names in notefiles.walk(self.folder(how)) for n in names]
 
     def repeat_notes(self, how):
         """The notes in scheduled/ or idle/, subfolders too: (path, repeats as its folder does, last run,
@@ -146,7 +143,7 @@ class Repeats:
         seen = self.__dict__.setdefault("_output_seen", {})
         for folder in self.output_folders():
             try:
-                names = sorted(n for n in os.listdir(folder) if n.endswith(".md") and not n.startswith("."))
+                names = notefiles.names(folder)
             except OSError:
                 continue
             for name in names:
@@ -222,7 +219,7 @@ class Repeats:
     def _inbox_waiting(self):
         """Whether anything has arrived in inbox/: what stops an idle run."""
         try:
-            return any(n.endswith(".md") and not n.startswith(".") for n in os.listdir(self.folder("inbox")))
+            return bool(notefiles.names(self.folder("inbox")))
         except OSError:
             return False
 

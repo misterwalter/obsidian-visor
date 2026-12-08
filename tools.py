@@ -58,6 +58,7 @@ import subprocess
 import sys
 import time
 
+import notefiles
 import settings
 from autoshow import MEDIA, contents
 
@@ -392,7 +393,7 @@ def load(folder):
     for filename in names:
         stem, ext = os.path.splitext(filename)
         path = os.path.join(folder, filename)
-        if ext != ".md" or filename.startswith(".") or not os.path.isfile(path):
+        if not notefiles.is_note(filename) or not os.path.isfile(path):
             continue
         with open(path, encoding="utf-8", errors="replace") as f:
             tool, problems = read(f.read())

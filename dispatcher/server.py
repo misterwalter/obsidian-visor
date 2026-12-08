@@ -395,7 +395,7 @@ class Server:
     def _server_said(self):
         """The settings VISOR.md shows and steers, as they stand."""
         said = {"auto": self.self_update, "paused": self.paused, "default_model": self.default_model,
-                "review": self.review, "reviewer": self.reviewer, "prompt_writer": self.prompt_writer or "none",
+                "review": self.review, "galleries": self.galleries, "reviewer": self.reviewer, "prompt_writer": self.prompt_writer or "none",
                 "direct": self.allow_direct,
                 "safe_search": self.safe_search, "retain_logs": self.retain_logs,
                 "keep_latents": self.keep_latents, "fast_decoder": self.fast_decoder or "none",
@@ -416,6 +416,7 @@ class Server:
         self.paused = said.get("paused", self.paused)
         self.chosen_model = said.get("default_model", self.chosen_model)
         self.review = said.get("review", self.review)
+        self.galleries = said.get("galleries", self.galleries)
         self.chosen_reviewer = said.get("reviewer", self.chosen_reviewer)
         self.chosen_prompt_writer = said.get("prompt_writer", self.chosen_prompt_writer)
         self.chosen_fast_decoder = said.get("fast_decoder", self.chosen_fast_decoder)

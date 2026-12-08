@@ -69,6 +69,8 @@ class Config:
         self.self_update = visor.getboolean("self_update", fallback=True)
         # After each build, a read-only round on the branch reviews it against the task.
         self.review = visor.getboolean("review", fallback=False)
+        # A `_gallery.md` in every folder of the notes (gallery.py), on unless VISOR.md or visor.conf says no.
+        self.galleries = visor.getboolean("galleries", fallback=True)
         self.chosen_reviewer = visor.get("reviewer", "").strip().lower()
         self.chosen_prompt_writer = visor.get("prompt_writer", "none").strip().lower()
         # The decoders (models.py, kind decoder): the one a drawing gets when its note names none, and the one a

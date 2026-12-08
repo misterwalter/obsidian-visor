@@ -65,6 +65,7 @@ from dispatcher.benchmarks import Benchmarks  # noqa: E402
 from dispatcher.board_time import BoardTime  # noqa: E402
 from dispatcher.chats import Chats  # noqa: E402
 from dispatcher.config import Config, ConfigError  # noqa: E402
+from dispatcher.galleries import Galleries  # noqa: E402
 from dispatcher.games import Games  # noqa: E402
 from dispatcher.logs import Logs, TOOL_LOGS  # noqa: E402
 from dispatcher.looks import Looks  # noqa: E402
@@ -99,7 +100,7 @@ SHARED_UMASK = 0o002
 PAUSED = "waiting: paused in VISOR.md, taking no new notes"
 
 
-class Dispatcher(Config, ModelNotes, ToolNotes, Benchmarks, Rounds, Chats, Games, Operas, BoardTime, Subjobs, MediaJobs, Looks,
+class Dispatcher(Config, ModelNotes, ToolNotes, Benchmarks, Galleries, Rounds, Chats, Games, Operas, BoardTime, Subjobs, MediaJobs, Looks,
                  Repeats, Status, Server, Logs):
     """Visor: one of these takes the notes and runs what they ask, one at a time (once, serve). Each
     part is a class of its own in dispatcher/; their methods share this object's settings and state."""
@@ -173,6 +174,7 @@ class Dispatcher(Config, ModelNotes, ToolNotes, Benchmarks, Rounds, Chats, Games
             self._upkeep(self.sync_games)
             self._upkeep(self.sync_operas)
             self._upkeep(self.sort_media)
+            self._upkeep(self.sync_galleries)
             self._upkeep(self.sync_chat_pictures)
             self._upkeep(self.file_repeating)
             self._upkeep(self.tidy_repeating)

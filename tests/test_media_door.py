@@ -74,7 +74,7 @@ class DoorTest(unittest.TestCase):
         root = self.tmp.name
         os.makedirs(os.path.join(root, "visor", "doors"))
         shutil.copy(os.path.join(HERE, "doors", "media-door.py"), os.path.join(root, "visor", "doors"))
-        for real in ("models.py", "settings.py"):
+        for real in ("models.py", "settings.py", "gallery.py", "notefiles.py"):
             shutil.copy(os.path.join(HERE, real), os.path.join(root, "visor"))
         with open(os.path.join(root, "visor", "media.py"), "w") as f:
             f.write(FAKE_MEDIA)

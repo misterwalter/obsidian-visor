@@ -27,6 +27,7 @@ import json
 import os
 import re
 
+import notefiles
 import settings
 
 PANEL_HINT = ("*(Optional. What this model is good for, in your own words: it is shown beside the model's name "
@@ -483,7 +484,7 @@ def load(folder):
     for filename in names:
         stem, ext = os.path.splitext(filename)
         path = os.path.join(folder, filename)
-        if ext != ".md" or filename.startswith(".") or not os.path.isfile(path):
+        if not notefiles.is_note(filename) or not os.path.isfile(path):
             continue
         with open(path, encoding="utf-8", errors="replace") as f:
             model, problems = read(f.read())
@@ -758,7 +759,7 @@ def raw_names(folder, but=None):
         return None
     for root, _, names in walked:
         for filename in names:
-            if not filename.endswith(".md") or filename.startswith("."):
+            if not notefiles.is_note(filename):
                 continue
             path = os.path.join(root, filename)
             if but and _same(path) == _same(but):

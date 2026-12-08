@@ -24,6 +24,16 @@ Each on/off setting is a single box: ticked is on, unticked is off.
   without one.
 - **Review**, and the **Default model** and **Reviewer** groups, as in
   `visor.conf`.
+- **Galleries** (ticked to begin with): a `_gallery.md` in every folder of the
+  notes, a page to scroll through what the folder holds: links to the galleries
+  of the folders inside it, then each note, picture, sound, video and PDF in it,
+  embedded, in counting order (`3.png` before `11.png`). The underscore puts it
+  first in the list of files. Visor keeps them up to date within a pass or two
+  of a file coming or going, and reads them all afresh hourly. Unticked, it takes
+  its galleries away. A `_gallery.md` is a gallery and nothing else, wherever it
+  is: visor never reads one as a note to run or a setting. One that holds
+  anything but visor's own links and embeds is yours, and is left alone
+  (`gallery.py`).
 - **Prompt writer:** the language model that rewrites a character's appearance
   into the style an image or edit model's `Prompt guide:` asks for, wherever visor
   adds it to a prompt (`prompt_writer.py`); `none` (the default) puts it in as

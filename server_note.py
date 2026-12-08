@@ -76,13 +76,15 @@ NO_WRITER = "none"
 # The forum's house secret (board.py): written here by the owner, kept by visor outside the notes, and shown here
 # only as HOUSE_SET.
 HOUSE, HOUSE_SET = "House secret", "(set)"
-KEYS = ("auto-update", "update now", "pause", "restart", "default model", "review", "reviewer", "prompt writer",
+KEYS = ("auto-update", "update now", "pause", "restart", "default model", "review", "galleries", "reviewer",
+        "prompt writer",
         "fast decoder", "full decoder", "safe search", HOUSE.lower(),
         DIRECT.lower(), retention.KEY, latents.KEY) + tuple(line.lower() for line, *_ in TIMING)
 # DuckDuckGo's levels of safe search, and what each does.
 SAFE_SEARCH = board.SAFE_SEARCH_SAYS
 # A server's on/off settings: (the box, the setting it is).
-SWITCHES = (("auto-update", "auto"), ("pause", "paused"), ("review", "review"), (DIRECT.lower(), "direct"))
+SWITCHES = (("auto-update", "auto"), ("pause", "paused"), ("review", "review"), (DIRECT.lower(), "direct"),
+            ("galleries", "galleries"))
 
 
 def network(state, allowed):
@@ -252,7 +254,9 @@ def render(said, version, health, models, problems=(), reading=({}, {}, ()), net
     lines += network(net, said.get("direct", False))
     lines += ["## Settings", ""]
     lines += [settings.toggle("Review", said["review"], "after each build, a second model reviews it against the task"),
-              ""]
+              settings.toggle("Galleries", said.get("galleries", True),
+                              "a `_gallery.md` in every folder of the notes, to scroll through what it holds; "
+                              "unticked, visor takes its galleries away"), ""]
     lines += settings.group("Default model", list(models), said["default_model"]) + [""]
     lines += settings.group("Reviewer", list(models), said["reviewer"]) + [""]
     lines += ["The model that rewrites a character's appearance into the style an image or edit model's `Prompt "
@@ -333,7 +337,7 @@ def read(text, said, models, decoders=()):
                 "safe search": said.get("safe_search", "moderate")}
     standing.update({key: "yes" if said.get(setting) else "no" for key, setting in SWITCHES})
     # The on/off settings are single boxes; an older note's groups of yes and no are read below.
-    switched = settings.toggles(text, ("Auto-update", "Update now", "Pause", "Restart", "Review", DIRECT))
+    switched = settings.toggles(text, ("Auto-update", "Update now", "Pause", "Restart", "Review", DIRECT, "Galleries"))
     for key, setting in SWITCHES:
         if key in switched:
             found[setting] = switched[key]

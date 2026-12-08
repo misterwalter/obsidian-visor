@@ -15,6 +15,7 @@ import fetch
 import game
 import media
 import models
+import notefiles
 import server_note
 
 from dispatcher.notes import _stamp, copy_in, HERE, slug, write_file
@@ -180,7 +181,7 @@ class ModelNotes:
         in its standard form with what was found on this server, and the harness settings
         made from the language models."""
         try:
-            if not any(n.endswith(".md") for n in os.listdir(self.models_folder)):
+            if not notefiles.names(self.models_folder):
                 raise FileNotFoundError
         except FileNotFoundError:
             os.makedirs(self.models_folder, exist_ok=True)

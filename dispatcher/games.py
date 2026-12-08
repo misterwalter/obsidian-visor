@@ -11,6 +11,7 @@ import chat
 import game
 import livelog
 import models
+import notefiles
 import schedule
 
 from dispatcher.notes import (
@@ -85,7 +86,7 @@ class Games:
             for folder, dirs, files in os.walk(top):
                 dirs[:] = sorted(d for d in dirs if not d.startswith("."))
                 for filename in sorted(files):
-                    if filename.startswith(".") or not filename.lower().endswith(".md"):
+                    if not notefiles.is_note(filename):
                         continue
                     with open(os.path.join(folder, filename), encoding="utf-8", errors="replace") as f:
                         text = f.read()
@@ -94,7 +95,8 @@ class Games:
                         continue
                     pages.append((os.path.splitext(filename)[0], text))
             world = (found, summary)
-        for card in sorted(glob.glob(os.path.join(self.games_folder, name, game.CARDS, "*.md"))):
+        for card in sorted(c for c in glob.glob(os.path.join(self.games_folder, name, game.CARDS, "*.md"))
+                           if notefiles.is_note(c)):
             with open(card, encoding="utf-8", errors="replace") as f:
                 pages.append((os.path.splitext(os.path.basename(card))[0], f.read()))
         return {"world": world, "pages": pages}, None

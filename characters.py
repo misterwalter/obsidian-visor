@@ -23,6 +23,7 @@ import re
 
 import board
 import network
+import notefiles
 import retention
 import schedule
 import settings
@@ -82,7 +83,7 @@ def note_path(home):
     if os.path.isfile(path):
         return path
     try:
-        names = sorted(n for n in os.listdir(home) if n.endswith(".md") and n != MEMORY)
+        names = [n for n in notefiles.names(home) if n != MEMORY]
     except OSError:
         return path
     for other in names:

@@ -15,6 +15,7 @@ import game
 import media
 import models
 import network
+import notefiles
 import runs
 import settings
 
@@ -364,7 +365,7 @@ class Chats:
         for top, dirs, files in os.walk(canon):
             dirs[:] = sorted(d for d in dirs if not d.startswith("."))
             for filename in sorted(files):
-                if filename.startswith(".") or not filename.lower().endswith(".md"):
+                if not notefiles.is_note(filename):
                     continue
                 rel = os.path.relpath(os.path.join(top, filename), canon).replace(os.sep, "/")
                 os.makedirs(os.path.dirname(os.path.join(room, rel)), exist_ok=True)
@@ -582,7 +583,8 @@ class Chats:
             chat.cast(present, people, plan["scene"], plan["turns"], plan.get("setting")), heard,
             self._cast_file(name, present[0], present, plan), ["--narrator"] + self._setting_flags(plan), host)
         for who in present:
-            for kept in [os.path.join(who, "memory.md")] + sorted(glob.glob(os.path.join(room, who, "memory", "*.md"))):
+            for kept in [os.path.join(who, "memory.md")] + sorted(
+                    p for p in glob.glob(os.path.join(room, who, "memory", "*.md")) if notefiles.is_note(p)):
                 kept = os.path.relpath(kept, room) if os.path.isabs(kept) else kept
                 if os.path.isfile(os.path.join(room, kept)):
                     target = os.path.join(self.characters_folder, kept)
@@ -625,7 +627,7 @@ class Chats:
         embedded beside the last one in that turn at once, and the drawing queued."""
         folder = os.path.join(self.tasks, "output", "chat")
         try:
-            names = sorted(n for n in os.listdir(folder) if n.endswith(".md"))
+            names = notefiles.names(folder)
         except FileNotFoundError:
             return
         for note in names:

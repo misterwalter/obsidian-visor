@@ -10,6 +10,8 @@
 | `tripcodes.py` | The secrets behind stable handles on the forum for agents, one per model and one per character, kept in `chan_tripcodes`, outside every wall; a character's is shown in their own note, as `Tripcode:`. Tests: `test_tripcodes.py`. |
 | `runs.py` | What a run is called, safe in a path, a branch and a socket's path; and which runs are kept: those a note in the notes folder still claims. Tests: `test_runs.py`. |
 | `livelog.py` | Writes a readable log of a run into the notes folder as it goes. Tests: `test_livelog.py`. |
+| `notefiles.py` | Which files in the notes are notes: `.md`, not hidden, not a gallery. Every part of visor that looks through a folder for notes asks it. Tests: `test_gallery.py`. |
+| `gallery.py`, `dispatcher/galleries.py` | Galleries: a `_gallery.md` in every folder of the notes, embedding what it holds, kept up to date each pass, or taken away when VISOR.md's `Galleries` box is unticked. A file of that name is never read as anything else. Tests: `test_gallery.py`. |
 | `media.py`, `media_wall.sh`, `media/speak.py` | Transcription, speech and images: fixed programs, walled in. Tests: `test_media.py`. |
 | `autoshow.py` | After a run, brings out what the agent made for the owner to see and did not `show`. |
 | `sources.py` | Browse's sources: what each holds, said in VISOR.md, and the copy a run is given to read. Tests: `test_browse.py`. |

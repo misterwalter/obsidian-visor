@@ -15,6 +15,7 @@ import board
 import kinds
 import media
 import models
+import notefiles
 import runs
 import samples
 import schedule
@@ -72,7 +73,7 @@ class Status:
         replies, fresh = [], []
         for name in os.listdir(self.folder("inbox")):
             path = os.path.join(self.folder("inbox"), name)
-            if not name.endswith(".md") or name.startswith(".") or not os.path.isfile(path):
+            if not notefiles.is_note(name) or not os.path.isfile(path):
                 continue
             (replies if self._is_reply(path) else fresh).append((_changed(path), path))
         return [path for _, path in sorted(replies)] + [path for _, path in sorted(fresh)]
@@ -495,7 +496,7 @@ class Status:
         found = []
         for folder in self.output_folders() + [self.folder(SCHEDULED), self.folder(IDLE)]:
             try:
-                names = sorted(n for n in os.listdir(folder) if n.endswith(".md"))
+                names = notefiles.names(folder)
             except FileNotFoundError:
                 continue
             for name in names:

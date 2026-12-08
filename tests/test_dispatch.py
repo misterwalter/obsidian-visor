@@ -204,6 +204,8 @@ class DispatchTest(unittest.TestCase):
                 [visor]
                 tasks = {self.tasks}
                 default_model = official
+                # Off for the tests that count a folder's files; test_galleries_... turns them on.
+                galleries = no
                 runner = {runner}
                 results = {self.results}
                 work = {self.work}
@@ -4418,6 +4420,30 @@ class DispatchTest(unittest.TestCase):
         self.d.once()
         self.assertTrue(self.d.review)
         self.assertTrue(dispatch.Dispatcher(self.config, self.state, log=self.logged.append).review)
+
+    def test_galleries_come_with_the_box_go_without_it_and_are_never_taken_for_notes(self):
+        self.note("inbox", "plan.md", "Project: game\nModel: official\nPlan: x\n")
+        self.d.once()
+        self.assertFalse(os.path.exists(os.path.join(self.tasks, "output", "plan", "_gallery.md")), "off to begin with")
+        self.edit_server_note("- [ ] Galleries (", "- [x] Galleries (")
+        self.d.once()
+        self.assertTrue(self.d.galleries)
+        self.assertEqual(self.read("output/plan", "_gallery.md"), "![[output/plan/plan.md]]\n",
+                         "made in the pass that read the box")
+        self.assertIn("[[output/_gallery|output]]", self.read("", "_gallery.md"))
+        # In the folders visor reads notes from, a gallery is never one of them.
+        for folder in ("inbox", "models", "scheduled", "idle"):
+            self.note(folder, "_gallery.md", "![[x.png]]\n")
+        before = len(self.calls_made())
+        self.d.once()
+        self.assertEqual(len(self.calls_made()), before, "a gallery in inbox/ is not a task")
+        self.assertNotIn("_gallery", self.d.model_notes, "nor a model")
+        self.assertFalse(self.d._inbox_waiting(), "nor something arriving")
+        self.assertTrue(all(w["what"] != "note" or not w["target"].endswith("_gallery.md") for w in self.d.work_queue()))
+        self.edit_server_note("- [x] Galleries (", "- [ ] Galleries (")
+        self.d.once()
+        self.assertFalse(os.path.exists(os.path.join(self.tasks, "output", "plan", "_gallery.md")), "taken away")
+        self.assertFalse(os.path.exists(os.path.join(self.tasks, "_gallery.md")))
 
     def test_runs_no_note_claims_are_deleted_a_day_after_between_jobs(self):
         self.d.retain_logs = 1  # VISOR.md's Retain Logs (days): a run no note claims waits that long, at least a day

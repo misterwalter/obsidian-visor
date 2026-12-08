@@ -19,6 +19,8 @@ import re
 import shutil
 import types
 
+import gallery
+
 HERE = os.path.dirname(os.path.realpath(__file__))
 # Read and run as it is, leaving no compiled copy beside it: inside/ is what the wall shows the agent.
 browse = types.ModuleType("browse")
@@ -122,11 +124,12 @@ def _readable(rel):
 
 
 def text_files(folder):
-    """The text files under a folder, as (path, path from the folder): no hidden ones, no links."""
+    """The text files under a folder, as (path, path from the folder): no hidden ones, no links, and no galleries
+    (gallery.py), visor's own pages of what a folder holds."""
     if os.path.isfile(folder):
         return [(folder, os.path.basename(folder))] if not os.path.islink(folder) else []
     return [(path, rel) for path, rel in browse.files(folder) if _readable(rel) and not os.path.islink(path)
-            and os.path.isfile(path)]
+            and not gallery.is_gallery(rel) and os.path.isfile(path)]
 
 
 def _first_line_date(path):

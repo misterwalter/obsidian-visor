@@ -19,6 +19,7 @@ import time
 import characters
 import kinds
 import latents
+import notefiles
 import retention
 import runs
 
@@ -189,7 +190,7 @@ class Logs:
         """Every live log in logs/ (visor's own log, in logs/visor/, is not one)."""
         try:
             return [os.path.join(self.logs, f) for f in os.listdir(self.logs)
-                    if f.endswith(".md") and os.path.isfile(os.path.join(self.logs, f))]
+                    if notefiles.is_note(f) and os.path.isfile(os.path.join(self.logs, f))]
         except OSError:
             return []
 
@@ -208,7 +209,7 @@ class Logs:
         for top, dirs, files in os.walk(self.tasks):
             dirs[:] = [d for d in dirs if not d.startswith(".") and os.path.realpath(os.path.join(top, d)) not in passed]
             for file in files:
-                if file.endswith(".md") and os.path.realpath(os.path.join(top, file)) not in own:
+                if notefiles.is_note(file) and os.path.realpath(os.path.join(top, file)) not in own:
                     found.setdefault(file, os.path.join(top, file))
         return found
 
