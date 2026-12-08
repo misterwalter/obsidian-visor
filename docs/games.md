@@ -3,8 +3,11 @@
 A game is an explorable story played a turn at a time, in the spirit of AI
 Dungeon, in a note that stays where it is. A `Game:` note in `inbox/` is given a
 folder, `games/<name>/`, and moved there as `<name>.md`, beside its `memory.md`;
-visor writes the first turn from what the note says under its top. See
-`sample-game.md` for every line.
+visor writes the first turn from what the note says under its top. Starting
+the game is quick and goes ahead of the queue; the first turn runs the narrator,
+so visor ticks Go for it and it waits its place behind the notes already there
+(`start_game`). Deleting `games/<name>/` deletes the game: visor finds games by
+their folders. See `sample-game.md` for every line.
 
 - **A turn.** The bottom of the story is the player's part, opened by a hidden
   `%%your turn%%`: the narrator's suggestions as boxes (`Suggestions: 3`), then a

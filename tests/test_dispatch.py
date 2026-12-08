@@ -27,6 +27,9 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 import dispatch  # noqa: E402
+from dispatcher import games  # noqa: E402
+import projects  # noqa: E402
+import folders  # noqa: E402
 import kinds  # noqa: E402
 import models_for_testing  # noqa: E402
 # Self-update reads where visor is in its own module: the tests stand in a checkout there.
@@ -1925,6 +1928,76 @@ class DispatchTest(unittest.TestCase):
         self.assertIn("Cloned `someone/puzzle-game`", self.read("output", "new.md"))
         self.assertEqual(d.projects["puzzle-game"]["source"], target)
 
+    def tick_delete(self, panel):
+        with open(panel, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn(f"- [ ] {projects.DELETE} (", text)
+        with open(panel, "w", encoding="utf-8") as f:
+            f.write(text.replace(f"- [ ] {projects.DELETE} (", f"- [x] {projects.DELETE} (", 1))
+
+    def test_delete_on_a_folder_project_s_note_moves_its_folder_to_old_projects(self):
+        self.note("inbox", "new.md", "New project: Saga\n")
+        self.d.once()
+        folder = os.path.join(self.tasks, "projects", "Saga")
+        self.note("projects/Saga", "chapter1.md", "It was a dark night.\n")
+        self.note("inbox", "other.md", "Project: story\nWrite: a scene\n")
+        self.d.once()
+        self.note("inbox", "ch2.md", "Project: Saga\nWrite: chapter two\n")
+        self.d.once()
+        theirs, mine = sorted(os.listdir(self.results), key=lambda run: "ch2" in run)
+        self.assertIn("ch2", mine)
+        self.d.folders = os.path.join(self.tmp.name, "histories")
+        kept = [os.path.join(self.d.folders, os.path.basename(folders.history(folder, canon))) for canon in (False, True)]
+        other = os.path.join(self.d.folders, "another-project.git")
+        for history in kept + [other]:
+            os.makedirs(history)
+        self.tick_delete(os.path.join(folder, "Saga.md"))
+        self.d.once()
+        self.assertEqual([os.path.exists(h) for h in kept], [False, False], "its history, and its canon's, are gone")
+        self.assertTrue(os.path.exists(other), "no other project's")
+        self.assertEqual(sorted(os.listdir(self.results)), sorted([theirs, mine]),
+                         "the jobs that worked in it are theirs, and stay")
+        self.assertIn("## ", self.read("output", "ch2.md"), "the note that named it, and its answer, stay")
+        self.assertNotIn("Saga", self.d.projects)
+        self.assertNotIn("Saga", dispatch.Dispatcher(self.config, self.state).projects, "forgotten for good")
+        self.assertFalse(os.path.exists(folder))
+        old = os.path.join(self.tasks, "output", "old-projects", "Saga")
+        self.assertEqual(open(os.path.join(old, "chapter1.md")).read(), "It was a dark night.\n")
+        self.assertIn("Visor forgot this project", open(os.path.join(old, "Saga.md")).read())
+        # A note for it afterwards is handed back, as for any project visor does not know; and a new project of
+        # the same name, deleted in turn, goes beside the first.
+        self.note("inbox", "late.md", "Project: Saga\nWrite: chapter two\n")
+        self.d.once()
+        self.assertEqual(len(self.calls_made()), 2, "handed back, never run")
+        self.note("inbox", "again.md", "New project: Saga\n")
+        self.d.once()
+        self.tick_delete(os.path.join(folder, "Saga.md"))
+        self.d.once()
+        self.assertEqual(len(os.listdir(os.path.join(self.tasks, "output", "old-projects"))), 2)
+
+    def test_delete_on_a_repository_deletes_the_server_s_copy_unless_it_holds_unpushed_work(self):
+        d = self.make_github("someone/puzzle-game")
+        self.note("inbox", "new.md", "New project: puzzle-game\nGitHub: yes\n")
+        d.once()
+        copy = os.path.join(self.tmp.name, "repos", "puzzle-game")
+        panel = os.path.join(self.tasks, "projects", "puzzle-game", "puzzle-game.md")
+        open(os.path.join(copy, "loose.txt"), "w").close()
+        self.tick_delete(panel)
+        d.once()
+        self.assertIn("puzzle-game", d.projects, "refused: the copy holds work GitHub does not have")
+        self.assertTrue(os.path.isdir(copy))
+        text = open(panel, encoding="utf-8").read()
+        self.assertIn(f"- [ ] {projects.DELETE} (", text, "unticked, so it is not tried on every pass")
+        self.assertIn("Delete, refused: the copy on the server has changes that were never committed", text)
+        os.remove(os.path.join(copy, "loose.txt"))
+        self.tick_delete(panel)
+        d.once()
+        self.assertNotIn("puzzle-game", d.projects)
+        self.assertFalse(os.path.exists(copy))
+        self.assertFalse(os.path.exists(os.path.dirname(panel)))
+        moved = os.path.join(self.tasks, "output", "old-projects", "puzzle-game", "puzzle-game.md")
+        self.assertIn("its copy of the repository deleted from the server", open(moved).read())
+
     def test_github_can_name_another_repository(self):
         d = self.make_github("friend/their-game")
         self.note("inbox", "new.md", "New project: theirs\nGitHub: friend/their-game\nTests: python3 tests.py\n")
@@ -3640,7 +3713,27 @@ class DispatchTest(unittest.TestCase):
 
     def start(self, top="Model: writer", opening="I wake in the back room of an inn.", name="Inn"):
         self.note("inbox", name + ".md", f"Game:\n{top}\n\n{opening}\n")
+        self.d.once()   # the game started: its folder, and Go ticked for its first turn (a Game note is quick)
+        self.d.once()   # its first turn, in its place in the queue
+
+    def test_a_game_starts_ahead_of_other_notes_and_its_first_turn_waits_behind_them(self):
+        asked = self.narrator("Rain on the shutters.")
+        plan = self.note("inbox", "a-plan.md", "Project: game\nPlan: tidy up\n")
+        os.utime(plan, (time.time() - 600, time.time() - 600))   # the older note
+        self.note("inbox", "Inn.md", "Game:\nModel: writer\n\nI wake in the back room of an inn.\n")
         self.d.once()
+        self.assertEqual(self.calls_made(), [], "the plan waits: the game, a quick note, starts first")
+        self.assertEqual(asked, [], "starting it runs no model")
+        story = self.story()
+        self.assertTrue(story.endswith("%%your turn%%\n" + games.FIRST_TURN + "\n- [x] **Go**\n"), story)
+        queue = self.d.work_queue()
+        self.assertEqual([w["what"] for w in queue[:2]], ["note", "turn"], "the plan, then the game's first turn")
+        self.d.once()
+        self.assertEqual(len(self.calls_made()), 1, "the plan ran")
+        self.assertEqual(asked, [])
+        self.d.once()
+        self.assertIn("%%turn 1%%\nRain on the shutters.", self.story())
+        self.assertIn("The story begins with what the player wrote above", asked[0]["prompt"][1]["content"])
 
     def test_a_game_note_gets_a_folder_of_its_own_and_its_first_turn(self):
         asked = self.narrator("Rain on the shutters. Someone knocks.\n\nNEXT:\n- Open the door\n- Hide\n")
@@ -3871,6 +3964,7 @@ class DispatchTest(unittest.TestCase):
         self.narrator("Rain on the shutters.\n\nNEXT:\n- Open the door\n")
         for name in ("Inn", "Ship"):
             self.start(name=name)
+        for name in ("Inn", "Ship"):
             self.play(lambda t: t.replace("- [ ] **Go**", "- [x] **Go**"), name=name)
         self.clock = time.time() + 120
 
@@ -5717,6 +5811,35 @@ class DispatchTest(unittest.TestCase):
         status = open(os.path.join(self.tasks, "STATUS.md")).read()
         self.assertIn("1. [[b]] · yours", status)
         self.assertIn("[[a]], plan on official, exit 0", status)
+
+    def test_status_is_stamped_and_written_again_every_half_hour_however_little_changed(self):
+        self.d.write_status()
+        path = os.path.join(self.tasks, "STATUS.md")
+        status = open(path).read()
+        stamp = time.strftime("Last updated at %H:%M on %Y-%m-%d", time.localtime(self.clock))
+        self.assertEqual(status.split("\n")[:3], ["# Visor", "", stamp])
+        self.assertFalse(self.d.status_stale())
+        self.clock += 29 * 60
+        self.d.write_status()
+        self.assertEqual(open(path).read(), status, "a stamp alone never makes a rewrite")
+        self.clock += 60
+        self.assertTrue(self.d.status_stale())
+        with mock.patch.object(dispatch, "HEARTBEAT_LOOK", 0):
+            self.d.heartbeat(looks=1)
+        self.assertIn(time.strftime("Last updated at %H:%M on %Y-%m-%d", time.localtime(self.clock)), open(path).read())
+        self.assertFalse(self.d.status_stale())
+
+    def test_quick_notes_go_ahead_of_older_ones(self):
+        build = self.note("inbox", "a-build.md", "Project: Fresh\nBuild: add a readme\n")
+        os.utime(build, (time.time() - 600, time.time() - 600))
+        reply = self.note("inbox", "b-reply.md", "Project: game\nPlan: x\n\n---\n\n## Plan, 2026-01-01\n\nOld.\n")
+        os.utime(reply, (time.time() - 900, time.time() - 900))
+        self.note("inbox", "c-new.md", "New project: Fresh\n")
+        self.note("inbox", "d-who.md", "New character: Mara\n\nA sailor.\n")
+        order = [os.path.basename(p) for p in self.d.queue()]
+        self.assertEqual(order[:2], ["c-new.md", "d-who.md"], order)
+        self.d.once()
+        self.assertIn("Fresh", self.d.projects, "made before the Build that names it is taken")
 
     def test_missing_settings_say_where_they_should_be(self):
         with self.assertRaisesRegex(dispatch.ConfigError, "examples/visor.conf"):

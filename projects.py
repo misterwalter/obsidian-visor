@@ -45,6 +45,19 @@ NONE = {"source": None, "folder": False, "tests": "", "model": None, retention.K
         **{key: "" for key in REACH},
         **{key: choices[0] for key, choices in CHOICES.items()}}
 CHANGES = "## Changes"
+# The box on a project's own note that deletes the project (dispatcher.config.delete_project), and what it says,
+# for a repository (False) and a folder project (True).
+DELETE = "Delete"
+OLD = "old-projects"   # under output/, where a deleted project's note, and a folder project's folder, go
+DELETE_SAID = {
+    False: "ticked, visor forgets this project, deletes its copy of the repository from the server, and moves "
+           f"this note to `output/{OLD}/`. GitHub keeps the repository: visor will not delete a copy holding work "
+           "that GitHub does not have, and says so below. Your notes about it, and their logs, stay. Notes that "
+           "name the project afterwards are handed back",
+    True: "ticked, visor forgets this project, deletes the history of this folder it keeps on the server, and "
+          f"moves the folder, with this note and every file in it, to `output/{OLD}/`, for you to keep or delete. "
+          "Your notes about it, and their logs, stay. Notes that name the project afterwards are handed back",
+}
 KEPT_CHANGES = 15
 # A project's Model when its notes run on the default model in VISOR.md, not one of its own.
 DEFAULT = "default"
@@ -194,8 +207,14 @@ def panel(name, project, models, default_model, remote="", problems=(), changes=
               "live logs in `logs/`, and the record of each run on the server. Left empty, `VISOR.md`'s. A "
               "note's own line wins. Visor clears them nightly; a note, its answers and what it made are never "
               "deleted.", ""]
+    lines += [settings.toggle(DELETE, False, DELETE_SAID[project["folder"]]), ""]
     lines += [CHANGES, ""] + (list(changes)[-KEPT_CHANGES:] or ["Nothing yet."]) + [""]
     return "\n".join(lines)
+
+
+def delete_asked(text):
+    """Whether a project's own note has its Delete box ticked."""
+    return settings.toggles(text.partition("\n" + CHANGES)[0], (DELETE,)).get(DELETE.lower(), False)
 
 
 def read_panel(text, project, models):

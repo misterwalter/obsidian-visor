@@ -117,7 +117,9 @@ def render(name, character, models, image_models, problems=()):
              "memory beside it.", "",
              "Tick the box you want in a group, or tick or untick one on its own (on or off): visor clears the "
              "earlier tick in a group for you the next time it reads this note. A line in a chat note overrides "
-             "the same setting of everyone in that chat.", ""]
+             "the same setting of everyone in that chat.", "",
+             f"To delete {name}, delete their folder, `characters/{name}/`: this note, their memory and their "
+             "pictures go with it, and visor forgets them.", ""]
     if problems:
         lines += ["> [!warning] Visor could not read all of this, and kept what was set before"]
         lines += [f"> - {problem}" for problem in problems] + [""]

@@ -8,10 +8,12 @@ import random
 import re
 import shutil
 import subprocess
+import time
 
 import board
 import characters
 import fetch
+import folders
 import game
 import media
 import models
@@ -245,6 +247,15 @@ class Config:
             text, settled = None, True
         if text is not None and settled_only and not settled:
             return
+        if text is not None and settled and projects.delete_asked(text):
+            refused = self.delete_project(name, text)
+            if not refused:
+                return
+            # Written back with the box unticked, and why, so it is not tried again on every pass.
+            listed =projects.read_panel(text, project, models)[2] + [f"- {_stamp()}: Delete, refused: {refused}"]
+            write_file(path, projects.panel(name, project, models, self.default_model,
+                                            remote="" if project["folder"] else self._remote(name), changes=listed))
+            return
         changed, problems, listed = ({}, [], []) if text is None else projects.read_panel(text, project, models)
         for key, value in changed.items():
             was = projects.own_model(project, models) if key == "model" else project.get(key) or "nothing"
@@ -265,6 +276,70 @@ class Config:
                 os.makedirs(os.path.dirname(path))
                 os.chmod(os.path.dirname(path), 0o2775)
             write_file(path, fresh)
+
+    def delete_project(self, name, text):
+        """The project's own note asked for it to be deleted: forget the project, delete a repository's copy on the
+        server, and move its note (and a folder project's folder) to output/old-projects/. Notes still waiting for
+        it are not waited for: they are handed back, as for any project visor does not know. Returns why it
+        would not, or None when done."""
+        project = self.projects[name]
+        path = self.panel_path(name)
+        if not project["folder"]:
+            unsaved = self._unpushed(project["source"])
+            if unsaved:
+                return unsaved
+        home = os.path.dirname(path)
+        notes = os.path.dirname(self.tasks)
+        # A folder project's whole folder goes, when it is in the notes; otherwise only its own note's folder,
+        # which holds that note alone.
+        moving = home if os.path.commonpath([os.path.abspath(home), os.path.abspath(notes)]) == os.path.abspath(notes) \
+            else None
+        old = self.out(projects.OLD)
+        target = os.path.join(old, name)
+        if os.path.exists(target):
+            target += time.strftime(" %Y-%m-%d %H%M", time.localtime(self.now()))
+        what = ("its folder moved to" if project["folder"] else
+                f"its copy of the repository deleted from the server (`{project['source']}`), and this note moved to")
+        said = (f"> [!note] Deleted {_stamp()}\n> Visor forgot this project: {what} "
+                f"`{os.path.relpath(target, notes)}/`.\n\n")
+        if os.path.exists(path):
+            write_file(path, said + text)
+        if project["folder"]:
+            # Its history on the server, and its canon's (folders.history, named after the folder's path, kept
+            # in visor's `folders`): a project made again under the same name starts afresh.
+            for canon in (False, True):
+                shutil.rmtree(os.path.join(self.folders, os.path.basename(folders.history(project["source"], canon))),
+                              ignore_errors=True)
+        if moving and os.path.isdir(moving):
+            shutil.move(moving, target)
+        if not project["folder"]:
+            shutil.rmtree(project["source"], ignore_errors=True)
+        del self.projects[name]
+        projects.save(self.projects_path, self.projects)
+        self.__dict__.get("_remotes", {}).pop(name, None)
+        self.log(f"{name}: deleted, as its own note asked; " + (f"its folder moved to {target}" if moving else
+                                                                 "nothing of it was in the notes"))
+        return None
+
+    def _unpushed(self, source):
+        """Why a repository's copy on the server holds work its remote does not have, or None. A copy that cannot
+        be asked is said to, so nothing is lost on a guess."""
+        if not os.path.isdir(source):
+            return None
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+        status = subprocess.run(["git", "-C", source, "status", "--porcelain"], capture_output=True, text=True, env=env)
+        ahead = subprocess.run(["git", "-C", source, "log", "--branches", "--not", "--remotes", "--oneline"],
+                               capture_output=True, text=True, env=env)
+        if status.returncode or ahead.returncode:
+            told = ((status.stderr or "") + (ahead.stderr or "")).strip().splitlines()
+            return ("git could not say whether the copy on the server holds work GitHub does not have"
+                    + (f": {told[-1]}" if told else "") + ".")
+        if status.stdout.strip():
+            return (f"the copy on the server has changes that were never committed, in "
+                    f"{len(status.stdout.splitlines())} files.")
+        if ahead.stdout.strip():
+            return f"the copy on the server has {len(ahead.stdout.splitlines())} commits that GitHub does not have."
+        return None
 
     def _panel_shown(self, name):
         """A project's own note, as a path in the notes."""

@@ -90,6 +90,9 @@ PRUNE_EVERY = 3600
 # How often, while a job runs, visor looks in on a model's download and starts the next (downloads_beside_jobs).
 DOWNLOAD_LOOK = 60
 
+# How often the heartbeat thread looks at STATUS.md's stamp, in seconds (heartbeat).
+HEARTBEAT_LOOK = 60
+
 
 # The owner changes the notes from another account in visor's group, so what visor makes, and every
 # run and job it starts, is the group's to change too: folders rwxrwxr-x, files rw-rw-r--.
@@ -282,6 +285,7 @@ class Dispatcher(Config, ModelNotes, ToolNotes, Benchmarks, Galleries, Rounds, C
         self.recover()
         self._upkeep(self.open_up)
         threading.Thread(target=self.downloads_beside_jobs, name="downloads", daemon=True).start()
+        threading.Thread(target=self.heartbeat, name="heartbeat", daemon=True).start()
         last_update = 0.0
         said = None
         while True:
@@ -309,6 +313,16 @@ class Dispatcher(Config, ModelNotes, ToolNotes, Benchmarks, Galleries, Rounds, C
             time.sleep(DOWNLOAD_LOOK)
             if self.holding_lock and not self.paused:
                 self._upkeep(lambda: self.fetch_models(idle=False, notes=False))
+
+    def heartbeat(self, looks=None):
+        """Beside the main loop: STATUS.md written again whenever its stamp is status.HEARTBEAT old, which happens
+        while a long job keeps the main loop waiting on it. So the stamp at its top tells the owner, from their
+        own notes, that visor is still there. looks: how many times, for a test; for ever if None."""
+        while looks is None or looks > 0:
+            looks = None if looks is None else looks - 1
+            time.sleep(HEARTBEAT_LOOK)
+            if self.status_stale():
+                self._upkeep(self.write_status)
 
     def between_jobs(self, last_update):
         """What is done between one pass and the next: a restart asked for, a look for updates

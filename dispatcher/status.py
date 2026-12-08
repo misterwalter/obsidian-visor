@@ -8,6 +8,7 @@ import json
 import os
 import re
 import subprocess
+import threading
 import time
 import traceback
 
@@ -24,14 +25,19 @@ import tools
 
 from dispatcher.notes import (
                               _changed, _link, _stamp, error_said, FLAG, HERE, IDLE, MEDIA_ROUNDS, SCHEDULED,
-                              write_file)
+                              parse_header, split_note, unflagged, write_file)
 import dispatcher.server
 from dispatcher.server import lock_said, visor_job
 
 
 # Harnesses that can carry on a saved conversation (visor-run.sh --fork).
+# The kinds of note that go ahead of the rest of the queue (queue): each makes something and runs no model, so
+# it takes moments. A game's first turn, which does run one, waits behind the notes already there, as a turn
+# asked for (start_game).
+QUICK = ("new project", "new character", "game", "opera")
 # How the queue is ordered, as STATUS.md says it above the queue (work_queue).
-QUEUE_ORDER = ("In the order it runs: yours (your notes, the game turns you asked for, and what your Ready in an "
+QUEUE_ORDER = ("In the order it runs: yours (New project, New character, Game and Opera notes first, as they take "
+               "moments; then your other notes, the game turns you asked for, and what your Ready in an "
                "Opera game lets happen), then subjobs (the "
                "pictures and voices your notes left to make), then scheduled work that is due, then idle work. "
                "Of scheduled and idle work, whatever ran longest ago goes first.")
@@ -41,6 +47,12 @@ UPKEEP_SAID = ("What visor does beside your notes: the models and tools it fetch
                "it set up to run on this server by themselves. A model's download starts at visor's next look, "
                "one at a time, even while a job runs. Registering a model from its recipe, deleting one, and "
                "installing a tool wait until visor is idle. Each model's and tool's own note says more.")
+# STATUS.md's second line: when visor last wrote it, in the server's own time zone. It is written at least every
+# HEARTBEAT seconds, by the main loop or, while a job keeps that busy, by its own thread (dispatch.heartbeat):
+# a stamp much older than that means visor, the server or sync has stopped.
+STAMP = "Last updated at %H:%M on %Y-%m-%d"
+STAMPED = re.compile(r"^Last updated at (\d\d:\d\d) on (\d{4}-\d\d-\d\d)$", re.M)
+HEARTBEAT = 1800
 RECENT_DAYS = 7          # how far back `Recent` in it goes
 STANDING_EVERY = 300     # seconds between asking systemd about the standing jobs
 
@@ -64,19 +76,31 @@ def _minute(text):
 class Status:
     """Mixed into Dispatcher (dispatch.py): its methods share the Dispatcher's settings and state."""
 
+    # Held while STATUS.md is read and written: the main loop and the heartbeat thread both write it.
+    status_lock = threading.Lock()
+
     # The notes in inbox/
 
     def queue(self):
         """Notes ready to take, in the order they will be taken."""
-        # Replies first, then new notes, each oldest first. A reply is a note that visor
-        # has already answered in: its own sections are in it.
-        replies, fresh = [], []
+        # Quick notes first (QUICK: each makes something and runs no model), then replies, then new notes,
+        # each oldest first. A reply is a note that visor has already answered in: its own sections are in it.
+        quick, replies, fresh = [], [], []
         for name in os.listdir(self.folder("inbox")):
             path = os.path.join(self.folder("inbox"), name)
             if not notefiles.is_note(name) or not os.path.isfile(path):
                 continue
-            (replies if self._is_reply(path) else fresh).append((_changed(path), path))
-        return [path for _, path in sorted(replies)] + [path for _, path in sorted(fresh)]
+            (quick if self._is_quick(path) else replies if self._is_reply(path) else fresh).append(
+                (_changed(path), path))
+        return [path for _, path in sorted(quick) + sorted(replies) + sorted(fresh)]
+
+    def _is_quick(self, path):
+        """Whether a note is of a kind that goes ahead of the rest of the queue (QUICK)."""
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                return kinds.kind_of(parse_header(split_note(unflagged(f.read()))[0])) in QUICK
+        except OSError:
+            return False
 
     # The queue: everything waiting to run, in the order it will (once, and STATUS.md)
 
@@ -485,11 +509,31 @@ class Status:
                 ["## Board time", ""] + visits + [""] if visits else []) + [
                 "## Recent", ""] + ([f"- {when}: {_link(note)}, {run['round']} on {run['model']}, exit {run['exit']}"
                                      for when, note, run in recent[:8]] or ["Nothing yet."]) + [""]
+        body[1:1] = ["", time.strftime(STAMP, time.localtime(self.now()))]
         text = "\n".join(body)
-        old = open(path, encoding="utf-8").read() if os.path.exists(path) else None
-        # Rewritten only when something changed, so sync is not kept busy.
-        if old != text:
-            write_file(path, text)
+        with self.status_lock:
+            old = open(path, encoding="utf-8").read() if os.path.exists(path) else None
+            # Rewritten when something changed, and at least every HEARTBEAT however little has, so that its
+            # stamp tells the owner visor is still there; never only for the stamp, so sync is not kept busy.
+            if old is None or STAMPED.sub("", old) != STAMPED.sub("", text) or self.status_stale(old):
+                write_file(path, text)
+
+    def status_stale(self, old=None):
+        """Whether STATUS.md's stamp (STAMP) is HEARTBEAT old or more, or it has none. old: its text, read if None."""
+        if old is None:
+            try:
+                with open(os.path.join(self.tasks, "STATUS.md"), encoding="utf-8") as f:
+                    old = f.read(400)
+            except OSError:
+                return False  # nothing to keep fresh; the main loop writes it
+        found = STAMPED.search(old)
+        if not found:
+            return True
+        try:
+            written = time.mktime(time.strptime(f"{found.group(2)} {found.group(1)}", "%Y-%m-%d %H:%M"))
+        except ValueError:
+            return True
+        return self.now() - written >= HEARTBEAT
 
     def _flagged(self):
         """The notes visor could not run, each with what to fix at its top."""

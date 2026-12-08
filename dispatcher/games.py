@@ -19,6 +19,10 @@ from dispatcher.notes import (
                               SCHEDULED, slug, SUMMARY, SUMMARY_HINT, unflagged, write_file)
 
 
+# Said in a game's note below Go while its first turn waits in the queue: a comment, so not read as the player's.
+FIRST_TURN = "%%Started: the first turn waits its place in the queue, behind the notes already there.%%"
+
+
 class Games:
     """Mixed into Dispatcher (dispatch.py): its methods share the Dispatcher's settings and state."""
 
@@ -173,7 +177,13 @@ class Games:
                 os.chmod(where, 0o2775)
         path = move(path, folder)
         write_file(os.path.join(folder, game.MEMORY), game.render_memory("", []))
-        return self.game_turn(name, path, "begin")
+        # The first turn runs the narrator, so it is not taken now, ahead of the notes already waiting (a Game
+        # note is quick: status.QUICK): Go is ticked for it, and it waits its turn as a turn asked for.
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        write_file(path, text.rstrip() + f"\n\n{game.YOUR_TURN}\n{FIRST_TURN}\n- [x] {game.GO}\n")
+        self.log(f"game {name}: started, its first turn queued")
+        return f"{note}: started the game {name}; its first turn is queued"
 
     def _game_people(self, plan, recent, linked):
         """Who the narrator is told of: everyone listed, a line each; and in full, those in the
@@ -209,6 +219,8 @@ class Games:
         said = game.read_tail(tail)
         if how == "asked" and not said["asked"]:
             return None
+        if how == "asked" and not game.turns(story)[1]:
+            how = "begin"  # the first turn, queued when the game started (start_game)
         if error:
             return self._game_failed(name, path, error)
         action = game.action_of(said) if how == "asked" else ""

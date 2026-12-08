@@ -5,7 +5,7 @@ run's answer back in the note. The folder a note is in says whose turn it is:
 
 | Folder | Meaning |
 |---|---|
-| `inbox/` | A new task, or one you have replied to. The dispatcher takes it: replies first, then new notes, oldest first. It tells a reply from a new note by its own earlier answer in it. |
+| `inbox/` | A new task, or one you have replied to. The dispatcher takes it: New project, New character, Game and Opera notes first, as they take moments, then replies, then new notes, oldest first. It tells a reply from a new note by its own earlier answer in it. |
 | `working/` | A run is in progress. Leave the note alone, except to talk with the agent at its end (below). |
 | `output/` | The dispatcher has answered: a folder for each kind of note, `output/plan/`, `output/image/`. Reply under `## Your reply` and move the note back to `inbox/` to carry on. |
 | `scheduled/`, `idle/` | Repeating notes, between their runs. |
@@ -179,7 +179,12 @@ its kind of note in a folded callout, `> [!guide]- How this note works`, which
 the notes app shows closed and visor drops before anything reads the note: no
 model is shown it, nothing draws it or reads it aloud, so a copy can keep it.
 The dispatcher puts any sample back if it goes missing, and rewrites it when
-what it lists changes. It rewrites `STATUS.md`, at the top of the notes folder, when something changes.
+what it lists changes. It rewrites `STATUS.md`, at the top of the notes folder, when something changes,
+and at least every half hour however little has: its second line, `Last updated at 14:32 on 2026-12-08`
+in the server's time zone (`STAMP` and `HEARTBEAT` in `dispatcher/status.py`), says when. A long job keeps
+the main loop waiting on it, so a thread of its own (`heartbeat` in `dispatch.py`) looks at the stamp once
+a minute and writes the file again when it is half an hour old. A stamp much older than that means visor,
+the server or sync has stopped. The stamp alone never makes a rewrite, so sync is not kept busy.
 
 ## The queue
 
@@ -187,7 +192,14 @@ Everything waiting to run is one list, in the order it runs (`work_queue` in
 `dispatch.py`), and `STATUS.md` shows it under **Queue**, with why anything
 waits:
 
-1. **Yours:** notes in `inbox/`, replies first, and game turns you asked for.
+1. **Yours:** notes in `inbox/`, and game turns you asked for. Quick notes go
+   first (`QUICK` in `dispatcher/status.py`): New project, New character, Game
+   and Opera. Each makes something and runs no model, so it takes moments,
+   and a project made this way is there for the Build that names it. They
+   still wait for the job running now to end. A Game note's first turn runs
+   the narrator, so starting the game ticks its Go and the turn waits behind
+   the notes already there. Then replies, then the rest, each oldest first.
+   Every sample's explanation ends by saying where its kind goes.
 2. **Subjobs:** what a job leaves to be made, never asked for by you: a game's
    pictures and voices, a chat's pictures, More pictures. A chat's pictures are
    named when the character asks for them, embedded at once, and drawn after

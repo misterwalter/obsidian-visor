@@ -20,6 +20,14 @@ YOU = "## You"
 guide = settings.guide
 
 
+# Where a note of each kind goes in the queue (dispatcher.status.QUICK), said at the end of its explanation.
+QUICK_SAID = ("**In the queue:** this note goes ahead of the notes waiting, as it takes moments and runs no model. "
+              "It still waits for the job running now to end.")
+GAME_SAID = ("**In the queue:** starting the game goes ahead of the notes waiting, as it takes moments: its folder "
+             "is made, and its first turn, which runs the narrator's model, waits its turn behind them. Neither "
+             "starts before the job running now ends.")
+WAITS_SAID = ("**In the queue:** this note waits its turn. New project, New character, Game and Opera notes go "
+              "ahead of it, as they take moments.")
 COPY = ("Copy this note into `inbox/` under a name of your own and fill it in. It is one of the samples in "
         "`samples/`, one for each kind of note. Leave this guide where it is: "
         "the notes app keeps it folded, and visor drops it before any model reads the note. Visor rewrites "
@@ -216,7 +224,7 @@ def analysis(ctx):
         "answers in the note. Put the question after `Analysis:`, or below the boxes, or both. " + COPY,
         _rows(ctx, BRANCH_ROW, CANON_ROW), CANON, PROJECT_SETTINGS, BOXES, DAILY,
         AFTERWARDS + "\n\nA reply to an answer asks for another look, with what you said.", ctx["language"]])
-    return _header(ctx, "Analysis: ", canon=True) + guide("How an Analysis note works", body)
+    return _header(ctx, "Analysis: ", canon=True) + guide("How an Analysis note works", body + "\n\n" + WAITS_SAID)
 
 
 def plan(ctx):
@@ -226,7 +234,7 @@ def plan(ctx):
         "and move the note back to `inbox/` to have it carried out: built on a repository, written on a "
         "folder project. A note with no round at all is a Plan note. " + COPY,
         _rows(ctx, BRANCH_ROW, CANON_ROW), CANON, PROJECT_SETTINGS, BOXES, DAILY, AFTERWARDS, ctx["language"]])
-    return _header(ctx, "Plan: ", canon=True) + guide("How a Plan note works", body)
+    return _header(ctx, "Plan: ", canon=True) + guide("How a Plan note works", body + "\n\n" + WAITS_SAID)
 
 
 SELF_ROW = ("| `Self-directed`, a box | The project is the agent's own: its standing instructions frame no task of "
@@ -249,7 +257,7 @@ def build(ctx):
         PROJECT_SETTINGS, BOXES, DAILY, AFTERWARDS, ctx["language"]])
     top = f"Project: {repo}\nBuild: \n\n" + "\n".join(
         settings.group("Model", list(ctx["models"]), None, ctx["models"])) + "\n\nBranch: \n\n"
-    return top + guide("How a Build note works", body)
+    return top + guide("How a Build note works", body + "\n\n" + WAITS_SAID)
 
 
 def write(ctx):
@@ -262,7 +270,7 @@ def write(ctx):
         _rows(ctx, CANON_ROW), CANON, PROJECT_SETTINGS, BOXES, DAILY,
         AFTERWARDS + "\n\nA reply to drafts asks for another round of writing, with what you said; it starts from "
         "the folder as it is then, your edits and the drafts included.", ctx["language"]])
-    return _header(dict(ctx, project=folder), "Write: ", canon=True) + guide("How a Write note works", body)
+    return _header(dict(ctx, project=folder), "Write: ", canon=True) + guide("How a Write note works", body + "\n\n" + WAITS_SAID)
 
 
 def agent(ctx):
@@ -286,7 +294,7 @@ def agent(ctx):
         ctx["language"]])
     top = "Agent: \nProject: \nWeb: \n\n" + "\n".join(
         settings.group("Model", list(ctx["models"]), None, ctx["models"])) + "\n\n"
-    return top + guide("How an Agent note works", body)
+    return top + guide("How an Agent note works", body + "\n\n" + WAITS_SAID)
 
 
 def new_project(ctx):
@@ -306,7 +314,7 @@ def new_project(ctx):
         "when you want one; a chat set in the project makes it for you.",
         ctx["language"]])
     return ("New project: \n\nGitHub\n- [x] no (a folder project, for notes and prose)\n"
-            "- [ ] yes (your GitHub repository of the same name)\n\n" + guide("How a New project note works", body))
+            "- [ ] yes (your GitHub repository of the same name)\n\n" + guide("How a New project note works", body + "\n\n" + QUICK_SAID))
 
 
 def new_character(ctx):
@@ -340,7 +348,7 @@ def new_character(ctx):
         "of them in `looks/` and name it on its `Reference:` line, so that pictures of them look like them. "
         "Visor knows: " + ctx["characters_known"] + ".",
         BOXES, ctx["voices"]])
-    return ("\n".join(lines) + "\n" + guide("How a New character note works", body) + "\n"
+    return ("\n".join(lines) + "\n" + guide("How a New character note works", body + "\n\n" + QUICK_SAID) + "\n"
             "Who they are, in a sentence or a page: they have it in front of them in every chat.\n\n"
             "## Appearance\n\nTheir appearance, and anything every picture of them should have, in the words a picture "
             "would be drawn from.\n")
@@ -411,7 +419,7 @@ def chat_note(ctx):
         "saved conversation, quick, and is given only what is new; if you changed anything up to their last "
         "turn, they read the whole chat afresh as it now stands, which takes longer that once.",
         BOXES, DAILY, ctx["voices"]])
-    return "\n".join(lines) + "\n" + guide("How a chat note works", body) + "\n" + YOU + "\n\n"
+    return "\n".join(lines) + "\n" + guide("How a chat note works", body + "\n\n" + WAITS_SAID) + "\n" + YOU + "\n\n"
 
 
 def image(ctx):
@@ -463,7 +471,7 @@ def image(ctx):
         "| `Characters: Mara, Tom` | Draws them as they look: with their LoRAs, or edited in afterwards from their "
         "reference pictures. See \"Characters' looks\" below. |",
         POSE, LOOKS, MEDIA, DAILY, ctx["images"]])
-    return "\n".join(lines) + "\n" + guide("How an Image note works", body)
+    return "\n".join(lines) + "\n" + guide("How an Image note works", body + "\n\n" + WAITS_SAID)
 
 
 def skeleton(ctx):
@@ -478,7 +486,7 @@ def skeleton(ctx):
         "`sample-image.md` has the place for it. To trace and draw in one go, use `Pose from:` on the Image "
         "note instead. " + COPY,
         POSE, MEDIA])
-    return "\n".join(lines) + "\n" + guide("How a Skeleton note works", body)
+    return "\n".join(lines) + "\n" + guide("How a Skeleton note works", body + "\n\n" + WAITS_SAID)
 
 
 def speak(ctx):
@@ -499,7 +507,7 @@ def speak(ctx):
         "`af_heart, (25 af_heart 75 am_david), bm_*`. A blend is a voice for a character (`Speak:`) or a "
         "game (`Voice:`) too.",
         MEDIA, DAILY, ctx["voices"]])
-    return "Speak: \n\nVoice: af_heart\nSpeed: 1.0\n\n" + guide("How a Speak note works", body)
+    return "Speak: \n\nVoice: af_heart\nSpeed: 1.0\n\n" + guide("How a Speak note works", body + "\n\n" + WAITS_SAID)
 
 
 def transcribe(ctx):
@@ -508,7 +516,7 @@ def transcribe(ctx):
         "`![[memo.m4a]]`, and visor adds the transcript to the note. `Language: en` if the language is known; "
         "left empty, it is worked out. " + COPY,
         MEDIA, DAILY, "**On this server.** " + ctx["transcription"]])
-    return "Transcribe: \n\nLanguage: \n\n" + guide("How a Transcribe note works", body)
+    return "Transcribe: \n\nLanguage: \n\n" + guide("How a Transcribe note works", body + "\n\n" + WAITS_SAID)
 
 
 CPU = """**On this machine.** Pictures are drawn on the processor, not a graphics card: minutes a picture
@@ -547,7 +555,7 @@ def edit_note(ctx):
         "its layout, poses and shapes stay, and only its detail is drawn again, for a change of colour or "
         "expression. | 100% |",
         LOOKS, CPU, MEDIA, DAILY, ctx["edits"]])
-    return "Edit: \nNegative: \n\n" + guide("How an Edit note works", body)
+    return "Edit: \nNegative: \n\n" + guide("How an Edit note works", body + "\n\n" + WAITS_SAID)
 
 
 def character_set(ctx):
@@ -584,7 +592,7 @@ def character_set(ctx):
         "| `Variations:` | What each picture asks for, a box each: every ticked one is used. | Visor's dozen, all "
         "ticked. |",
         LOOKS, CPU, DAILY, ctx["edits"]])
-    return "Character set: \n\n" + guide("How a Character set note works", body)
+    return "Character set: \n\n" + guide("How a Character set note works", body + "\n\n" + WAITS_SAID)
 
 
 def train_note(ctx):
@@ -603,7 +611,7 @@ def train_note(ctx):
         "| `Rank:` | How much it can learn: more is bigger and slower. | 16 |\n"
         "| `Size:` | The pictures' size while training, one number. | 512 for SD 1.5, 768 for SDXL |",
         LOOKS, CPU, DAILY, ctx["images"]])
-    return "Train: \n\n" + guide("How a Train note works", body)
+    return "Train: \n\n" + guide("How a Train note works", body + "\n\n" + WAITS_SAID)
 
 
 def scene_image(ctx):
@@ -625,7 +633,7 @@ def scene_image(ctx):
         "| `Count:` | Candidates each round, up to 8. | 4 |\n"
         "| `Seed:`, `Full quality`, `Characters:` | As on an Image note. | |",
         CPU, DAILY, ctx["images"], ctx["edits"]])
-    return "Scene image: \nNegative: \n\n" + guide("How a Scene image note works", body)
+    return "Scene image: \nNegative: \n\n" + guide("How a Scene image note works", body + "\n\n" + WAITS_SAID)
 
 
 def motion_note(ctx):
@@ -639,7 +647,7 @@ def motion_note(ctx):
         "| `Frames per second:` | How many frames a second to trace, up to 30. | 8 |\n"
         "| `Pose parts: wholebody` | Hands and face too. | body |",
         MEDIA, CPU, DAILY])
-    return "Motion: \n\n" + guide("How a Motion note works", body)
+    return "Motion: \n\n" + guide("How a Motion note works", body + "\n\n" + WAITS_SAID)
 
 
 def video_note(ctx):
@@ -675,7 +683,7 @@ def video_note(ctx):
         "several hours. Good as a scheduled or idle job, overnight. A clip cut off part way still shows in the "
         "note how far it got.",
         MEDIA, DAILY, ctx["videos"]])
-    return "\n".join(lines) + "\n" + guide("How a Video note works", body)
+    return "\n".join(lines) + "\n" + guide("How a Video note works", body + "\n\n" + WAITS_SAID)
 
 
 def game_note(ctx):
@@ -689,7 +697,8 @@ def game_note(ctx):
         "**A game is a story you explore, a turn at a time.** You say what you do; a narrator says what happens. "
         "Write under the top of this note how the story begins: who you are, where, and what is going on. Then "
         "move it to `inbox/`. Visor gives the game a folder of its own, `games/<this note's name>/`, moves the "
-        "note there and writes the first turn. From then on the note stays where it is: you play it in place. "
+        "note there and ticks **Go** for the first turn, which it writes when its place in the queue comes. "
+        "From then on the note stays where it is: you play it in place. "
         + COPY,
         "**A turn.** At the bottom of the story are a few things you might do next, as boxes, and a **Go** box. "
         "Tick one of the suggestions, or write what you do and tick **Go**. Visor takes the turn about "
@@ -727,6 +736,8 @@ def game_note(ctx):
         "far in chapters. Visor keeps it up while the server is idle, so that a long story still fits in front of "
         "the narrator; you can edit it. A game's own pages, which come in the same way as the world's, go in "
         "`games/<name>/cards/`.",
+        "**Deleting a game.** Delete its folder, `games/<name>/`: the story, its memory, pictures and voice go "
+        "with it, and visor forgets the game.",
         "**Pictures and voice** are made after the turn's text, so you never wait for them. Their embeds are "
         "written into the turn straight away, and each shows as missing until its file arrives in "
         "`games/<name>/media/`. Until it is drawn, a picture's `%%picture:` line under its embed and the "
@@ -738,7 +749,7 @@ def game_note(ctx):
         "`LoRA:` for that image model is drawn with it. Ticking **More pictures** draws another set beside the "
         "last; nothing is ever deleted for you. One that fails is listed in `STATUS.md`.",
         ctx["voices"]])
-    return "\n".join(lines) + "\n" + guide("How a game note works", body) + "\n" + \
+    return "\n".join(lines) + "\n" + guide("How a game note works", body + "\n\n" + GAME_SAID) + "\n" + \
         "Write here how the story begins: who you are, where, and what is going on.\n"
 
 
@@ -793,7 +804,7 @@ def opera_note(ctx):
         "app does not show and Obsidian Sync never copies.",
         "**The rules engine** is the `diplomacy` package, in a Python environment of its own on the server "
         "(`install.sh` sets it up). Until it is there, an Opera note comes back saying so."])
-    return "\n".join(lines) + "\n" + guide("How an Opera note works", body)
+    return "\n".join(lines) + "\n" + guide("How an Opera note works", body + "\n\n" + QUICK_SAID)
 
 
 KINDS = {"sample-analysis.md": "analysis", "sample-plan.md": "plan", "sample-build.md": "build",

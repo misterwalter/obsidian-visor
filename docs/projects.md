@@ -45,6 +45,20 @@ Web
   note on it the web, and one note can still say `Web: no`.
 - **A note about to run** gets the settings as its own note has them at that
   moment, settled or not.
+- **Deleting a project.** The `Delete` box at the bottom of its own note, ticked
+  and left alone for a minute, makes visor forget the project
+  (`delete_project` in `dispatcher/config.py`). A folder project's folder, with
+  its own note, is moved to `output/old-projects/<name>/` (the date added when
+  that name is taken), for the owner to keep or delete, and its history on the
+  server (and its canon's) is deleted, so a project made again under the same
+  name starts afresh. Only the project goes: the notes that worked in it, their
+  answers, their live logs in `logs/` and their runs on the server stay, and the
+  runs are cleared as any are once no note claims them. For a repository, the
+  copy on the server is deleted, since GitHub keeps it, and its own note is
+  moved there instead. Visor refuses while that copy has changes never
+  committed or commits no remote has: the box is unticked, and why is listed
+  under "Changes". Notes still waiting for the project are not waited for: they
+  are handed back, as for any project visor does not know.
 - **One note per project,** each in its own folder, so that showing someone one
   project shows them nothing of another.
 - **Out of the agents' reach.** The notes are outside every sandbox. A folder

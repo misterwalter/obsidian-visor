@@ -918,7 +918,9 @@ def ending(state):
     if not over:
         shown = ", and every conversation and notebook is shown" if you else ""
         return lines + ["- [ ] End the game early: it stops where it is, nobody wins, and the characters will "
-                        f"not remember it{shown}"]
+                        f"not remember it{shown}", "",
+                        "To delete the game, end it early here; once it is over, a box to delete it takes this "
+                        "one's place. Or delete its folder: visor forgets a game whose page is gone."]
     if over.get("how") == "early":
         hidden = ", and the others' talk and notebooks are hidden again" if you else ""
         lines += [f"- [ ] Continue the game: it goes on from where it stopped{hidden}", ""]
