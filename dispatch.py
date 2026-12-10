@@ -72,6 +72,7 @@ from dispatcher.looks import Looks  # noqa: E402
 from dispatcher.media_jobs import MediaJobs  # noqa: E402
 from dispatcher.model_notes import ModelNotes  # noqa: E402
 from dispatcher.operas import Operas  # noqa: E402
+from dispatcher.own_ollama import OwnOllama  # noqa: E402
 from dispatcher.notes import (  # noqa: E402
                               _changed, append_to_note, copy_in, drop_guide, error_said, FLAG, FOLDERS, HERE, IDLE,
                               MAX_NAME, note_body, parse_header, REPLY_HEADING, SCHEDULED, slug,
@@ -103,7 +104,7 @@ SHARED_UMASK = 0o002
 PAUSED = "waiting: paused in VISOR.md, taking no new notes"
 
 
-class Dispatcher(Config, ModelNotes, ToolNotes, Benchmarks, Galleries, Rounds, Chats, Games, Operas, BoardTime, Subjobs, MediaJobs, Looks,
+class Dispatcher(Config, ModelNotes, OwnOllama, ToolNotes, Benchmarks, Galleries, Rounds, Chats, Games, Operas, BoardTime, Subjobs, MediaJobs, Looks,
                  Repeats, Status, Server, Logs):
     """Visor: one of these takes the notes and runs what they ask, one at a time (once, serve). Each
     part is a class of its own in dispatcher/; their methods share this object's settings and state."""
@@ -130,6 +131,8 @@ class Dispatcher(Config, ModelNotes, ToolNotes, Benchmarks, Galleries, Rounds, C
         self.reading, self.reading_found, self._reading_problems, self._reading_looked = {}, {}, [], None
         self.server_state = os.path.join(state_dir, "server.json")
         self._server_set(self._server_kept())
+        # The model server visor uses: its own when VISOR.md says so and it is installed, else the system's.
+        self._upkeep(self.choose_ollama)
         self._upkeep(self.move_old_log)
         make_runnable(self.log)
 
@@ -190,6 +193,7 @@ class Dispatcher(Config, ModelNotes, ToolNotes, Benchmarks, Galleries, Rounds, C
         first = next((work for work in self.work_queue() if work["ready"]), None)
         if not dry_run:
             idle = (first is None or first["class"] == IDLE) and not self.other_run_active()
+            self._upkeep(lambda: self.tend_own_ollama(idle=idle))
             self._upkeep(lambda: self.fetch_models(idle=idle))
             self._upkeep(lambda: self.tend_tools(idle=idle))
         if first is not None and first["what"] != "note":

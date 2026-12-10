@@ -1100,6 +1100,7 @@ def run_walled(name, tool, job, command, manifest, apps, writable, network, limi
             route = f"tunnel:{spec['vpn_proxy']}" if network == "vpn" else "direct"
             door = [sys.executable, os.path.join(HERE, "doors", "net-door.py"), os.path.join(doors, "net.sock"),
                     "--route", route, "--web", "--never", "11434",
+                    "--never", str(spec.get("model_port", "11434")),
                     "--never", spec.get("vpn_proxy", "127.0.0.1:25344").rsplit(":", 1)[-1]]
             if spec.get("forum"):
                 door += ["--forum", spec["forum"]]

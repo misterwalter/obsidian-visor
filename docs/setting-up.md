@@ -131,6 +131,37 @@ deleted from it.
   settings files every time it starts it, with the list of models made
   from the model notes, so a run cannot pick up a copy that has drifted.
 
+## Visor's own Ollama
+
+The Ollama installed for the whole system is root's, so visor can neither update
+nor restart it. With `Own Ollama` ticked in `VISOR.md`, visor keeps a copy of its
+own, with no root (`own_ollama.py`, `dispatcher/own_ollama.py`):
+
+- While idle, it asks GitHub for Ollama's latest release and downloads the
+  archive for this machine (with the ROCm one on a machine with an AMD card),
+  directly, not through the VPN. Each archive is checked against the SHA-256
+  the release publishes, and one with none is refused. It is unpacked into
+  `<tools>/ollama/versions/<version>`, and its program must run before
+  `current` points at it. The version before stays; older ones go.
+- It serves `current` as a systemd user service, `visor-ollama.service`, at
+  `own_ollama_address` (127.0.0.1:11435 by default), since the system's keeps
+  11434. Its models are in `<tools>/ollama/models`, its key in
+  `<tools>/ollama/home`. The system service's own `OLLAMA_*` settings and the
+  graphics cards it is given are carried over, so that both run models alike.
+- Visor uses it once it is installed, and stays with it while the box is
+  ticked. Runs, the model door and the ollama program they use all follow.
+  The net door never leads to it, nor to the system's.
+- It looks for a newer release every six hours, and when `Update now` is
+  ticked. A new version is installed while idle, and served once no model is
+  loaded, so an update never cuts a job or a chat short.
+- Its models are its own: the notes with `Fetch` ticked are pulled into it
+  while idle, which takes their disk space and their download again.
+- Unticked, visor stops it and goes back to the system's, keeping what it
+  installed and pulled.
+
+`own_ollama_home` and `own_ollama_address` in visor.conf move it. The system's
+Ollama keeps running beside it, holding nothing while it has no model loaded.
+
 ## Installs to approve yourself
 
 Not done by `install.sh`, because each is an install you should approve yourself:

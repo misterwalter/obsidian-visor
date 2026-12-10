@@ -746,7 +746,7 @@ class Rounds:
         with open(log_path, "w", encoding="utf-8") as out:
             process = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                        env=dict(os.environ, VISOR_LIVE_LOG_EVERY=str(self.live_log_every),
-                                                VISOR_OLLAMA=self.ollama,
+                                                VISOR_OLLAMA=self.ollama, VISOR_OLLAMA_COMMAND=self.ollama_command,
                                                 VISOR_HARNESS_SETTINGS=self.harness_settings,
                                                 VISOR_RESULTS=self.results, VISOR_WORK=self.work,
                                                 VISOR_FOLDERS=self.folders,

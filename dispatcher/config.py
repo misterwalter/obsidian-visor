@@ -17,6 +17,7 @@ import folders
 import game
 import media
 import models
+import own_ollama
 import projects
 import latents
 import retention
@@ -117,6 +118,16 @@ class Config:
         self.ollama_command = visor.get("ollama_command") or next(
             (path for path in (shutil.which("ollama"), "/usr/local/bin/ollama", "/usr/bin/ollama")
              if path and os.access(path, os.X_OK)), "ollama")
+        # The system's Ollama, as visor.conf has it: what visor uses unless VISOR.md's `Own Ollama` box is ticked
+        # and its own is installed (dispatcher/own_ollama.py), which then answers at own_ollama_address.
+        self.system_ollama, self.system_ollama_command = self.ollama, self.ollama_command
+        self.own_ollama = False
+        self.own_ollama_address = visor.get("own_ollama_address", own_ollama.ADDRESS)
+        # Where its service is written, and the program that installs it: other ones only in tests.
+        self.own_unit_dir = os.path.expanduser("~/.config/systemd/user")
+        self.own_program = os.path.join(HERE, "own_ollama.py")
+        self.own = {"job": None, "log": None, "ok": True, "said": "", "checked": None, "check_now": False,
+                    "restart": False, "start_failed": None}
         self.fetching, self.fetch_said = None, {}
         # Tools: programs from the owner's GitHub repositories for agents to use, a note each in the tools
         # folder (tools.py), installed under agent_tools, with flatpak apps run by this flatpak program.
@@ -141,6 +152,10 @@ class Config:
         # Media jobs: their tools, and where what they make goes in the notes.
         self.media = media.Settings(parser["media"] if parser.has_section("media") else None, self.state_dir)
         self.media_folder = visor.get("media_folder", os.path.join(self.tasks, "media"))
+        # Visor's own Ollama, beside the media tools unless visor.conf says otherwise.
+        self.own_ollama_home = visor.get("own_ollama_home") or os.path.join(
+            parser["media"].get("tools", "/srv/code/tools") if parser.has_section("media") else "/srv/code/tools",
+            "ollama")
         # The sample notes, one for each kind of note, in a folder of their own.
         self.samples_folder = visor.get("samples_folder", os.path.join(self.tasks, "samples"))
         # Games: each a folder of its own, its story note in place, played turn by turn (game.py).

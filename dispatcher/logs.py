@@ -34,6 +34,7 @@ KEEPS_ITS_RUNS = ("chat", "game", "opera")
 TOOL_LOGS = ("~/.var/app/org.godotengine.Godot/data/godot/app_userdata/*/logs", "~/.npm/_logs")
 # What the journal says of the services visor relies on: (who, the journal's command for it).
 SERVICES = (("Ollama", ["journalctl", "-u", "ollama"]),
+            ("visor's own Ollama", ["journalctl", "--user", "-u", "visor-ollama"]),
             ("the dispatcher", ["journalctl", "--user", "-u", "visor-dispatch"]),
             ("the VPN tunnel", ["journalctl", "--user", "-u", "visor-vpn"]))
 # The journal's lines worth copying into visor's log: what went wrong.
@@ -324,7 +325,7 @@ class Logs:
             "game's runs are never cleared, since they carry on from them: only their live logs are.",
             "- Never cleared: notes and their answers, generated media, chats, games, characters' memories and "
             "board logs.",
-            f"- Ollama's log, and that of visor's own services (the dispatcher, the VPN tunnel): "
+            f"- Ollama's log, and that of visor's own services (the dispatcher, the VPN tunnel, its own Ollama): "
             f"the system's journal, {journal}. What goes wrong there is copied into visor's log as it happens"
             + ("." if seen else ", but visor cannot read Ollama's part of the journal: add its account to the "
                                  "`systemd-journal` group (`docs/setting-up.md`)."),

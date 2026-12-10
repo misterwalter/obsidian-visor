@@ -149,6 +149,8 @@ CALLS="$OUT/model-calls.jsonl"
 # The model server, as visor.conf has it (`ollama`); the ollama program is pointed at it too.
 MODEL_SERVER="${VISOR_OLLAMA:-127.0.0.1:11434}"
 export OLLAMA_HOST="$MODEL_SERVER"
+# The ollama program, of the same Ollama as the server: visor's own (own_ollama.py) when it uses that.
+OLLAMA="${VISOR_OLLAMA_COMMAND:-ollama}"
 # The VPN tunnel's proxy on this machine (examples/wireproxy.conf).
 VPN_PROXY="${VISOR_VPN_PROXY:-127.0.0.1:25344}"
 # The way to the internet, as the dispatcher found it: tunnel, direct (no VPN installed, and the
@@ -760,10 +762,10 @@ fi
 # last run, would be joined by this one: swap fills in a minute and the model
 # server is killed. So unload any other model, then wait for its runner to be
 # gone, since unloading returns before the memory is given back.
-for other in $(ollama ps 2>/dev/null | awk 'NR > 1 {print $1}'); do
+for other in $("$OLLAMA" ps 2>/dev/null | awk 'NR > 1 {print $1}'); do
   [ "${other%:latest}" = "${MODEL%:latest}" ] && continue
   say "unloading $other, which is still loaded"
-  ollama stop "$other" || say "WARNING: could not unload $other"
+  "$OLLAMA" stop "$other" || say "WARNING: could not unload $other"
 done
 # A model's runner is a program the model server starts, whatever it is called in this version
 # of Ollama and whichever account runs it: any process `ollama serve` started. With the server
@@ -774,8 +776,8 @@ runner_alive() {
   pgrep -P "$serve" > /dev/null
 }
 for _ in $(seq 1 60); do
-  loaded="$(ollama ps 2>/dev/null | awk 'NR > 1 {print $1}' | grep -v "^${MODEL%:latest}\(:latest\)\?$")"
-  if [ -n "$loaded" ] || { [ -z "$(ollama ps 2>/dev/null | awk 'NR > 1')" ] && runner_alive; }; then
+  loaded="$("$OLLAMA" ps 2>/dev/null | awk 'NR > 1 {print $1}' | grep -v "^${MODEL%:latest}\(:latest\)\?$")"
+  if [ -n "$loaded" ] || { [ -z "$("$OLLAMA" ps 2>/dev/null | awk 'NR > 1')" ] && runner_alive; }; then
     say "waiting for the previous model to unload"; sleep 5
   else
     break
@@ -953,7 +955,7 @@ if [ -n "$PAUSED" ]; then
   say "PAUSED: $PAUSED"
   # The point of a pause: the next part starts with a fresh model. Not one for the tools' checks: the model is
   # fine, and loading it again only costs time.
-  [ -n "$TOOLS_AGAIN" ] || ollama stop "$MODEL" || say "WARNING: could not unload $MODEL"
+  [ -n "$TOOLS_AGAIN" ] || "$OLLAMA" stop "$MODEL" || say "WARNING: could not unload $MODEL"
 elif [ "$AGENT" != 0 ]; then
   say "AGENT FAILED: $(grep -v '^[[:space:]]*$' "$OUT/agent.err" | tail -n 1)"
 fi

@@ -266,6 +266,7 @@ class ToolNotes:
         os.makedirs(job)
         spec = {"name": name, "url": asked[0], "branch": asked[1], "network": asked[2], "root": self.agent_tools,
                 "job": job, "flatpak": self.flatpak, "vpn_proxy": self.vpn_proxy, "forum": board.FORUM,
+                "model_port": self.ollama.rsplit(":", 1)[-1],
                 "installed": kept.get("installed"), "again": again, "update_apps": due, "note": tools.definition(tool),
                 "failed": dict(kept["failed"], url=asked[0], code=asked[3])
                 if kept.get("failed", {}).get("asked") == asked else None}

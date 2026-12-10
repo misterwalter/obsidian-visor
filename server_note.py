@@ -71,6 +71,7 @@ RETAIN = (retention.LINE, "retain_logs", 0, retention.MOST,
           "3 in the morning, and says in its own log what it cleared. A note, its answers and what it made are "
           "never deleted, nor what a chat or a game carries on from.")
 DIRECT = "Allow non-VPN web traffic"
+OWN = "Own Ollama"
 # The Prompt writer choice that has no model rewrite appearances.
 NO_WRITER = "none"
 # The forum's house secret (board.py): written here by the owner, kept by visor outside the notes, and shown here
@@ -79,12 +80,12 @@ HOUSE, HOUSE_SET = "House secret", "(set)"
 KEYS = ("auto-update", "update now", "pause", "restart", "default model", "review", "galleries", "reviewer",
         "prompt writer",
         "fast decoder", "full decoder", "safe search", HOUSE.lower(),
-        DIRECT.lower(), retention.KEY, latents.KEY) + tuple(line.lower() for line, *_ in TIMING)
+        DIRECT.lower(), OWN.lower(), retention.KEY, latents.KEY) + tuple(line.lower() for line, *_ in TIMING)
 # DuckDuckGo's levels of safe search, and what each does.
 SAFE_SEARCH = board.SAFE_SEARCH_SAYS
 # A server's on/off settings: (the box, the setting it is).
 SWITCHES = (("auto-update", "auto"), ("pause", "paused"), ("review", "review"), (DIRECT.lower(), "direct"),
-            ("galleries", "galleries"))
+            ("galleries", "galleries"), (OWN.lower(), "own_ollama"))
 
 
 def network(state, allowed):
@@ -118,6 +119,21 @@ def network(state, allowed):
                   "GitHub projects; visor's own updates; and the local network and this machine, which a note reaches "
                   "only when it says so (`LAN:`, `Loopback:`), and then directly.", ""]
     return lines
+
+
+def own_ollama(on, state):
+    """The `## Ollama` section: the box for visor's own Ollama, what it does, and what visor has of it now."""
+    return ["## Ollama", "",
+            settings.toggle(OWN, on, "visor installs Ollama itself, serves it and keeps it up to date, with no root"),
+            "",
+            "The Ollama installed for the whole system is root's: visor can neither update it nor restart it. Ticked, "
+            "visor installs Ollama's latest release from GitHub in a folder of its own on the server, checked against "
+            "the checksum the release publishes, serves it with its own account at an address of its own, and uses "
+            "it in place of the system's. It looks for a newer release every six hours, and when `Update now` is "
+            "ticked; it installs one while idle, and serves it once no model is loaded. Its models are its own: "
+            "visor pulls those whose note has `Fetch` ticked, while idle, which takes the disk space and the "
+            "download again. Unticked, visor stops its own and goes back to the system's, keeping what it installed "
+            "and pulled.", ""] + list(state) + [""]
 
 
 # ── The models no note names ──────────────────────────────────────────────────
@@ -209,7 +225,7 @@ def read_loose(text):
 
 
 def render(said, version, health, models, problems=(), reading=({}, {}, ()), net=None, logs=(), loose=None,
-           tools=None, house=None, decoders=()):
+           tools=None, house=None, decoders=(), ollama=None):
     """The note, whole. said: the settings as they stand ({"auto", "paused", "default_model",
     "review", "reviewer", "direct"} and each
     TIMING setting). version: {"commits": [(when, message, hash)],
@@ -218,7 +234,8 @@ def render(said, version, health, models, problems=(), reading=({}, {}, ()), net
     net: the VPN's state for `## Network` ({"installed", "up", "proxy"}). logs: a line for each log on this
     server, for `## Logs`. loose: the models no note names, and visor's own (loose_section); None leaves the
     section out. tools: the lines of `## Tools`, each tool and what this server has of it; None leaves it out.
-    house: whether a house secret is kept for the forum; None leaves its line out."""
+    house: whether a house secret is kept for the forum; None leaves its line out. ollama: what visor has of its
+    own Ollama, under its box in `## Ollama`; None leaves the section out."""
     net = net or {"installed": True, "up": False, "proxy": ""}
     lines = ["# Visor", "",
              "This server's version, settings and health. Tick or untick a box to change a setting: one on its "
@@ -251,6 +268,8 @@ def render(said, version, health, models, problems=(), reading=({}, {}, ()), net
     lines += [settings.toggle("Pause", said["paused"], "take no new notes until this is unticked; a run going now "
                                                       "finishes"),
               settings.toggle("Restart", False, "restart visor once, when nothing is running; then this clears"), ""]
+    if ollama is not None:
+        lines += own_ollama(said.get("own_ollama", False), ollama)
     lines += network(net, said.get("direct", False))
     lines += ["## Settings", ""]
     lines += [settings.toggle("Review", said["review"], "after each build, a second model reviews it against the task"),
@@ -337,7 +356,8 @@ def read(text, said, models, decoders=()):
                 "safe search": said.get("safe_search", "moderate")}
     standing.update({key: "yes" if said.get(setting) else "no" for key, setting in SWITCHES})
     # The on/off settings are single boxes; an older note's groups of yes and no are read below.
-    switched = settings.toggles(text, ("Auto-update", "Update now", "Pause", "Restart", "Review", DIRECT, "Galleries"))
+    switched = settings.toggles(text, ("Auto-update", "Update now", "Pause", "Restart", "Review", DIRECT, "Galleries",
+                                       OWN))
     for key, setting in SWITCHES:
         if key in switched:
             found[setting] = switched[key]

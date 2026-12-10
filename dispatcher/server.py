@@ -396,7 +396,7 @@ class Server:
         """The settings VISOR.md shows and steers, as they stand."""
         said = {"auto": self.self_update, "paused": self.paused, "default_model": self.default_model,
                 "review": self.review, "galleries": self.galleries, "reviewer": self.reviewer, "prompt_writer": self.prompt_writer or "none",
-                "direct": self.allow_direct,
+                "direct": self.allow_direct, "own_ollama": self.own_ollama,
                 "safe_search": self.safe_search, "retain_logs": self.retain_logs,
                 "keep_latents": self.keep_latents, "fast_decoder": self.fast_decoder or "none",
                 "full_decoder": self.full_decoder or "none"}
@@ -422,6 +422,7 @@ class Server:
         self.chosen_fast_decoder = said.get("fast_decoder", self.chosen_fast_decoder)
         self.chosen_full_decoder = said.get("full_decoder", self.chosen_full_decoder)
         self.allow_direct = said.get("direct", self.allow_direct)
+        self.own_ollama = said.get("own_ollama", self.own_ollama)
         self.safe_search = said.get("safe_search", self.safe_search)
         if "live_log_every" in said:
             self.live_log_every = str(said["live_log_every"])
@@ -481,6 +482,7 @@ class Server:
             self._take_house(text)
             if "update now" in asked:
                 self.update_asked = True
+                self.own["check_now"] = True
                 self.log(f"{server_note.NAME}: update now, at the next idle moment")
             if "restart" in asked:
                 self.restart_asked = True
@@ -510,7 +512,7 @@ class Server:
                                    getattr(self, "logs_said", ()),
                                    loose=self.loose_view(), tools=self.tools_section(),
                                    house=bool(board.house_secret(self.chan_house)),
-                                   decoders=sorted(self.media.decoders))
+                                   decoders=sorted(self.media.decoders), ollama=self.own_ollama_lines())
         if fresh != text:
             write_file(path, fresh)
         self._server_written = fresh
