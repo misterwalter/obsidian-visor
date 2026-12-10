@@ -18,6 +18,9 @@ import subprocess
 import sys
 import tempfile
 
+import gallery
+import notefiles
+
 HERE = os.path.dirname(os.path.realpath(__file__))
 SUITE = os.path.join(HERE, "suite")
 
@@ -131,6 +134,109 @@ def copy_work(source, dest):
     """A copy of a working folder without its history or bookmarks."""
     shutil.rmtree(dest, ignore_errors=True)
     shutil.copytree(source, dest, ignore=shutil.ignore_patterns(".git", "__pycache__", ".bookmarks.json"))
+
+
+# ── Code notes: what a step left, readable in the notes ──
+#
+# A step's folder in the notes holds the model's code as plain files, which the notes app neither lists nor shows,
+# and the next step starts from it, so nothing is added to it. Beside it, a note shows every file in it in a code
+# block: `step 2 pages (code).md` beside `step 2 pages/`.
+
+STEP_FOLDER = re.compile(r"^step (\d+) (\S+)$")
+CODE_NOTE = " (code).md"
+
+
+def code_note_path(folder):
+    """Where a step folder's code note goes: beside it."""
+    return folder.rstrip(os.sep) + CODE_NOTE
+
+
+def given(suite=SUITE):
+    """The files the benchmark itself puts in a step's folder, the visible tests: {path in the folder: their
+    text}, so a code note can leave out what the model did not write."""
+    found = {}
+    steps = os.path.join(suite, "steps")
+    for step in sorted(os.listdir(steps)):
+        visible = os.path.join(steps, step, "visible")
+        for top, _, files in os.walk(visible):
+            for name in files:
+                path = os.path.join(top, name)
+                text = notefiles.text_of(path)
+                if text is not None:
+                    found["tests/" + os.path.relpath(path, visible).replace(os.sep, "/")] = text
+    return found
+
+
+def code_files(folder, suite=SUITE):
+    """What a code note shows of a step's folder: ({path: text or None}, [what was left out, said]). Paths are
+    relative to the folder, with forward slashes, in counting order; None is a file shown only by name (no text,
+    or too long). Left out: hidden files and folders, caches, the stories the model was given, and the
+    benchmark's own tests as it gave them."""
+    files, left = {}, []
+    as_given = given(suite)
+    for top, dirs, names in os.walk(folder):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "__pycache__"
+                   and not (top == folder and d == "stories")]
+        for name in names:
+            if name.startswith(".") or name.endswith((".pyc", ".pyo")):
+                continue
+            path = os.path.join(top, name)
+            rel = os.path.relpath(path, folder).replace(os.sep, "/")
+            text = notefiles.text_of(path)
+            if rel in as_given and text == as_given[rel]:
+                left.append(f"`{rel}`, the benchmark's own tests as it gave them")
+                continue
+            files[rel] = text
+    if os.path.isdir(os.path.join(folder, "stories")):
+        left.insert(0, "`stories/`, the stories the model was given to read")
+    return dict(sorted(files.items(), key=lambda item: gallery.order(item[0]))), left
+
+
+def code_note(folder, heading, results=None, before=None, suite=SUITE):
+    """A step folder's code note: every file in it in a code block, under its name and its path in the folder.
+    heading: the note's title. results: a link to the run's results, or None. before: (the folder of the step
+    before, how to call it), to say what changed since, or None for the first step."""
+    files, left = code_files(folder, suite)
+    name = os.path.basename(folder.rstrip(os.sep))
+    lines = [f"# {heading}", "",
+             f"The code the model had written when this step ended, file by file: the folder `{name}/` beside this "
+             "note, which the next step started from."
+             + (f" How the step went is in {results}." if results else ""), ""]
+    if before:
+        earlier, _ = code_files(before[0], suite)
+        added = [p for p in files if p not in earlier]
+        changed = [p for p in files if p in earlier and files[p] != earlier[p]]
+        removed = [p for p in earlier if p not in files]
+        said = [f"{what} {', '.join(f'`{p}`' for p in paths)}" for what, paths in
+                (("added", added), ("changed", changed), ("removed", removed)) if paths]
+        lines += [f"Since {before[1]}: " + ("; ".join(said) if said else "nothing changed") + ".", ""]
+    else:
+        lines += ["The first step: everything here is the model's own.", ""]
+    if left:
+        lines += ["Not shown: " + "; ".join(left) + ".", ""]
+    if not files:
+        lines += ["The folder held nothing else: the model wrote no files.", ""]
+        return "\n".join(lines)
+    lines += ["## Files", ""]
+    for path, text in files.items():
+        size = f"{len(text.splitlines())} lines" if text is not None else "not shown: no text, or over 1 MB"
+        lines.append(f"- `{path}`, {size}")
+    lines.append("")
+    for path, text in files.items():
+        lines += [f"## {os.path.basename(path)}", "", f"Path: `{name}/{path}`", ""]
+        lines += [notefiles.fenced(text, path) if text is not None else
+                  "*Not shown: it is no text, or it is over 1 MB.*\n"]
+    return "\n".join(lines)
+
+
+def step_folders(run):
+    """A run's step folders, in step order: [(number, step name, folder)]."""
+    found = []
+    for name in os.listdir(run) if os.path.isdir(run) else []:
+        match = STEP_FOLDER.match(name)
+        if match and os.path.isdir(os.path.join(run, name)):
+            found.append((int(match.group(1)), match.group(2), os.path.join(run, name)))
+    return sorted(found)
 
 
 def prepare(step, previous, stories, dest, suite=SUITE):

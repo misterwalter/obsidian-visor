@@ -41,6 +41,13 @@ prompt, including any start Ollama kept from the request before, so it can look 
 processor really is; the stories' timings are Ollama's own counts of what it read afresh. Tokens carry to other
 hardware: tokens divided by a card's speed estimates the time there.
 
+Each coding step's code is kept in the run's folder as `step N <name>/`, the folder the next step started
+from, and beside it as a note, `step N <name> (code).md`, which the notes app can show: every file the model
+wrote in a code block, under its name and its path, what changed since the step before, and what was left out
+(the stories it was given, the benchmark's own tests as it gave them). `results.md` links each step's note.
+Runs from before code notes get theirs too: visor looks for step folders without one once an hour. Nothing
+under `models/benchmarks/` is read as naming a model, so code there is never taken for a recipe.
+
 The hidden tests are public in the repository, so a future model may have seen them. If a model ever does
 suspiciously well, a new suite version with new steps starts a new column: the row says which version it ran.
 

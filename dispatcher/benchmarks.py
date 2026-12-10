@@ -20,6 +20,7 @@ under `## Benchmarks` on the model's note, and the box is unticked.
 
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -27,9 +28,11 @@ import urllib.request
 
 import grading
 import models
-from dispatcher.notes import GAVE_WAY, HARNESS, slug
+from dispatcher.notes import GAVE_WAY, HARNESS, slug, write_file
 
 SEED = 20261130
+# How often the runs' code notes are looked for: those of runs from before code notes, written once.
+CODE_EVERY = 3600
 ROW_HEAD = ("| Date | Suite | Stories | Steps | Reader opens its stories | Reads | Writes | Tokens | Hours | Details |\n"
             "|---|---|---|---|---|---|---|---|---|---|")
 
@@ -48,7 +51,7 @@ class Benchmarks:
     # ── What is asked ──
 
     def benchmark_folder(self):
-        return os.path.join(self.models_folder, "benchmarks")
+        return os.path.join(self.models_folder, models.BENCHMARK_FOLDER)
 
     def _bench_path(self):
         return os.path.join(self.state_dir, "benchmark.json")
@@ -281,6 +284,7 @@ class Benchmarks:
             if os.path.isdir(workspace):
                 grading.copy_work(workspace, kept)
                 result["kept"] = kept
+                self.benchmark_code(home)
                 coding = [s["name"] for s in suite["steps"] if s["kind"] == "agent"]
                 done = coding[:coding.index(step["name"]) + 1]
                 result["graded"] = grading.grade(kept, done)
@@ -406,5 +410,55 @@ class Benchmarks:
                       f"Loaded in {s['load_s']} s; read {s['read_tokens']} tokens in {s['read_s']} s, wrote "
                       f"{s['write_tokens']} in {s['write_s']} s.", ""]
             lines += [f"- [{'x' if ok else ' '}] {what}" for what, ok in s["checks"]] + [""]
-        lines += ["## Code", ""] + [f"- {os.path.basename(r['kept'])}" for r in state["steps"].values() if r.get("kept")]
+        lines += ["## Code", "", "Each step's code, file by file, in a note beside its folder:", ""]
+        lines += [f"- {self._code_link(r['kept'])}" for r in state["steps"].values() if r.get("kept")]
         return "\n".join(lines) + "\n"
+
+    # ── The code each step left, as notes ──
+
+    def _code_link(self, folder):
+        """A link to a step folder's code note, named as the folder is; the folder's name alone while it has none."""
+        return self.link(grading.code_note_path(folder), os.path.basename(folder))
+
+    def benchmark_code(self, run):
+        """Write the code note of each step folder of a run that has none yet (grading.code_note), and make the
+        run's results link to them. Returns how many were written."""
+        written, before = 0, None
+        details = os.path.join(run, "results.md")
+        for number, step, folder in grading.step_folders(run):
+            note = grading.code_note_path(folder)
+            if not os.path.exists(note):
+                heading = f"{os.path.basename(run)}: step {number}, {step}"
+                results = self.link(details, "the results") if os.path.exists(details) else None
+                write_file(note, grading.code_note(folder, heading, results, before))
+                written += 1
+            before = (folder, f"step {number} ({step})")
+        # A run written up before code notes lists its folders by name alone: each becomes a link to its note.
+        try:
+            with open(details, encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            return written
+        fixed = text
+        for _, _, folder in grading.step_folders(run):
+            name = os.path.basename(folder)
+            fixed = re.sub(rf"^- {re.escape(name)}$", lambda _m, folder=folder: f"- {self._code_link(folder)}", fixed,
+                           flags=re.MULTILINE)
+        if fixed != text:
+            write_file(details, fixed)
+        return written
+
+    def sync_benchmark_code(self):
+        """Every run under models/benchmarks/ given its code notes: the runs before code notes too. Looked at once
+        an hour; a running benchmark writes its own as each step ends."""
+        if self.now() - getattr(self, "_bench_code_at", -CODE_EVERY) < CODE_EVERY:
+            return
+        self._bench_code_at = self.now()
+        top = self.benchmark_folder()
+        written = 0
+        for name in sorted(os.listdir(top)) if os.path.isdir(top) else []:
+            run = os.path.join(top, name)
+            if os.path.isdir(run) and grading.step_folders(run):
+                written += self.benchmark_code(run)
+        if written:
+            self.log(f"benchmarks: wrote {written} code note{'s' if written != 1 else ''}, one beside each step's folder")

@@ -24,6 +24,42 @@ def names(folder):
     return sorted(n for n in os.listdir(folder) if is_note(n))
 
 
+# The longest text file shown as a note, in a code block (code_block).
+CODE_LIMIT = 1024 * 1024
+
+
+def text_of(path, limit=CODE_LIMIT):
+    """A file's text, for showing it in a note; None when it is no text (it holds a zero byte, or is not UTF-8), or
+    is over limit bytes."""
+    try:
+        if os.path.getsize(path) > limit:
+            return None
+        with open(path, "rb") as f:
+            data = f.read()
+        if b"\0" in data:
+            return None
+        return data.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def fenced(text, name):
+    """Text in a code block, its language named by the file name's extension; the fence longer than any run of
+    back-ticks in it, so that nothing in the text can close it."""
+    language = name.rsplit(".", 1)[-1].lower() if "." in os.path.basename(name) else ""
+    fence = "```"
+    while fence in text:
+        fence += "`"
+    return f"{fence}{language}\n{text.rstrip()}\n{fence}\n"
+
+
+def code_block(path, name, limit=CODE_LIMIT):
+    """A text file of a kind notes do not show (a script) as a note's code block; None when it is no text, or too
+    long (text_of)."""
+    text = text_of(path, limit)
+    return None if text is None else fenced(text, name)
+
+
 def walk(top):
     """The notes in a folder and every folder inside it that is not hidden: (folder, [note names]), folders in
     order."""

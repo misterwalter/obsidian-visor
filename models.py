@@ -742,6 +742,8 @@ def ollama_name(tag):
 
 # Anything a model note says that names a file or a model in Ollama, read from its text as it is: the safety net
 # under the notes as visor reads them, for a note half-written by sync, or one visor cannot read at all.
+# The folder in models/ that a benchmark writes in (dispatcher/benchmarks.py).
+BENCHMARK_FOLDER = "benchmarks"
 _RAW_FILE = re.compile(r"[\w.+\-]+\.(?:safetensors|gguf|ckpt|pth?|bin|sft|onnx)\b", re.IGNORECASE)
 _RAW_OLLAMA = re.compile(r"^\s*(?:FROM|Ollama\s*:)\s*(\S+)", re.IGNORECASE | re.MULTILINE)
 
@@ -758,6 +760,10 @@ def raw_names(folder, but=None):
     if not walked:
         return None
     for root, _, names in walked:
+        # A benchmark's results, stories and code notes name no model: a line of code like `from x import y`
+        # would read as a recipe's FROM.
+        if os.path.relpath(root, folder).replace(os.sep, "/").split("/")[0] == BENCHMARK_FOLDER:
+            continue
         for filename in names:
             if not notefiles.is_note(filename):
                 continue

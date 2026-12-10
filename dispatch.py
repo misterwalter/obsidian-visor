@@ -174,6 +174,7 @@ class Dispatcher(Config, ModelNotes, OwnOllama, ToolNotes, Benchmarks, Galleries
         if not dry_run:
             self._upkeep(self.sync_server_note)
             self._upkeep(self.sync_models)
+            self._upkeep(self.sync_benchmark_code)
             self._upkeep(self.sync_tools)
             self._upkeep(self.sync_panels)
             self._upkeep(self.sync_characters)

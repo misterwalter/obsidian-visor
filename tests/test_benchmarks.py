@@ -7,6 +7,7 @@
 
 import os
 import sys
+import tempfile
 import types
 import unittest
 
@@ -67,6 +68,7 @@ class WrittenTest(unittest.TestCase):
         self.me = types.SimpleNamespace(link=lambda path, shown=None: f"[[{shown}]]", model_link=lambda n: f"[[{n}]]")
         self.me._bench_totals = lambda state: Benchmarks._bench_totals(self.me, state)
         self.me._bench_rates = Benchmarks._bench_rates
+        self.me._code_link = lambda folder: Benchmarks._code_link(self.me, folder)
 
     def test_the_row_says_the_scores_speeds_and_cost_at_a_glance(self):
         row = Benchmarks._bench_row(self.me, "m", {"version": 1}, self.STATE, "d/results.md", None)
@@ -90,6 +92,93 @@ class WrittenTest(unittest.TestCase):
         self.assertIn("- [ ] uses `river`", text)
         self.assertIn("The finished reader opens its own stories: 3/4.", text)
         self.assertIn("ANSWER 1: x", text)
+        self.assertIn("## Code", text)
+        self.assertIn("- [[step 1 library]]", text, "a link to the step's code note")
+
+
+def put(root, files):
+    for path, text in files.items():
+        os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
+        with open(os.path.join(root, path), "w" if isinstance(text, str) else "wb") as f:
+            f.write(text)
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+class CodeNoteTest(unittest.TestCase):
+    """Each step's code, readable in the notes: a note beside its folder (grading.code_note, Benchmarks.benchmark_code)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.run = os.path.join(self.tmp.name, "models", "benchmarks", "qwen4a 2026-12-08 14.02")
+        with open(os.path.join(grading.SUITE, "steps", "fix", "visible", "test_edges.py"), encoding="utf-8") as f:
+            self.edges = f.read()
+        put(self.run, {
+            "step 1 library/library.py": "def load(folder):\n    return []\n",
+            "step 1 library/stories/short.md": "Once upon a time.",
+            "step 1 library/__pycache__/library.cpython-315.pyc": b"\0\1",
+            "step 1 library/.hidden": "x",
+            "step 2 pages/library.py": "def load(folder):\n    return sorted(folder)\n",
+            "step 2 pages/pages.py": "PAGE = 40\n```\nnot the end\n",
+            "step 2 pages/tests/test_edges.py": self.edges,
+            "step 2 pages/tests/test_mine.py": "import unittest\n",
+            "step 2 pages/data.bin": b"\0\0\0",
+            "results.md": "# Benchmark\n\n## Code\n\n- step 1 library\n- step 2 pages\n",
+        })
+        self.logged = []
+        self.me = types.SimpleNamespace(log=self.logged.append, now=lambda: 10_000.0,
+                                        benchmark_folder=lambda: os.path.dirname(self.run))
+        root = self.tmp.name
+        def link(path, shown=None):
+            stem = os.path.relpath(path, root)[:-3]
+            return f"[[{stem}|{shown or os.path.basename(stem)}]]" if os.path.exists(path) else (shown or stem)
+        self.me.link = link
+        self.me._code_link = lambda folder: Benchmarks._code_link(self.me, folder)
+        self.me.benchmark_code = lambda run: Benchmarks.benchmark_code(self.me, run)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_every_file_the_model_wrote_in_a_code_block_under_its_name_and_path(self):
+        Benchmarks.benchmark_code(self.me, self.run)
+        note = read(os.path.join(self.run, "step 2 pages (code).md"))
+        self.assertTrue(note.startswith("# qwen4a 2026-12-08 14.02: step 2, pages\n"))
+        self.assertIn("## pages.py\n\nPath: `step 2 pages/pages.py`\n\n````py\nPAGE = 40\n```\nnot the end\n````\n", note,
+                      "a fence longer than any in the code")
+        self.assertIn("## test_mine.py\n\nPath: `step 2 pages/tests/test_mine.py`\n\n```py\nimport unittest\n```", note)
+        self.assertIn("## data.bin\n\nPath: `step 2 pages/data.bin`\n\n*Not shown: it is no text", note)
+        self.assertIn("- `library.py`, 2 lines\n", note)
+        self.assertLess(note.index("## data.bin"), note.index("## library.py"))
+        self.assertIn("Since step 1 (library): added `data.bin`, `pages.py`, `tests/test_mine.py`; changed `library.py`.", note)
+        self.assertIn("`tests/test_edges.py`, the benchmark's own tests as it gave them", note)
+        self.assertNotIn("## test_edges.py", note)
+        first = read(os.path.join(self.run, "step 1 library (code).md"))
+        self.assertIn("The first step: everything here is the model's own.", first)
+        self.assertIn("`stories/`, the stories the model was given to read", first)
+        for left_out in ("Once upon a time", ".hidden", ".pyc", "__pycache__"):
+            self.assertNotIn(left_out, first)
+        self.assertIn("[[models/benchmarks/qwen4a 2026-12-08 14.02/results|the results]]", first)
+
+    def test_earlier_runs_results_link_their_steps_code_and_nothing_is_written_twice(self):
+        Benchmarks.sync_benchmark_code(self.me)
+        self.assertEqual(self.logged, ["benchmarks: wrote 2 code notes, one beside each step's folder"])
+        results = read(os.path.join(self.run, "results.md"))
+        self.assertIn("- [[models/benchmarks/qwen4a 2026-12-08 14.02/step 1 library (code)|step 1 library]]\n", results)
+        self.assertIn("- [[models/benchmarks/qwen4a 2026-12-08 14.02/step 2 pages (code)|step 2 pages]]\n", results)
+        self.assertEqual(Benchmarks.benchmark_code(self.me, self.run), 0, "written once")
+        self.me._bench_code_at = None
+        del self.me._bench_code_at
+        Benchmarks.sync_benchmark_code(self.me)
+        self.assertEqual(len(self.logged), 1)
+
+    def test_a_code_note_is_no_model_name_however_its_code_reads(self):
+        Benchmarks.benchmark_code(self.me, self.run)
+        put(self.run, {"step 3 reader (code).md": "```py\nfrom library import load\n```\n"})
+        names = models.raw_names(os.path.join(self.tmp.name, "models"))
+        self.assertNotIn("library", names[1])
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@ import kinds
 import livelog
 import models
 import network
+import notefiles
 import projects
 import settings
 import sources
@@ -50,21 +51,9 @@ SHOW_TEXT_LIMIT = 1024 * 1024   # a text file notes do not show, brought in as a
 def _as_note(source, name):
     """A text file of a kind notes do not show (a script), as a note: the file whole in a code block, its
     language named by its extension. None when it is no text, or too long to read as a note."""
-    try:
-        if os.path.getsize(source) > SHOW_TEXT_LIMIT:
-            return None
-        with open(source, "rb") as f:
-            data = f.read()
-        if b"\0" in data:
-            return None
-        text = data.decode("utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None
-    language = name.rsplit(".", 1)[-1].lower() if "." in name else ""
-    fence = "```"
-    while fence in text:
-        fence += "`"
-    return f"{fence}{language}\n{text.rstrip()}\n{fence}\n"
+    return notefiles.code_block(source, name, SHOW_TEXT_LIMIT)
+
+
 # What a note's Canon only: line may say. Left out, it is yes.
 CANON_ONLY = {"yes": True, "on": True, "true": True, "no": False, "off": False, "false": False}
 
