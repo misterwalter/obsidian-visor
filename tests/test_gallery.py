@@ -58,13 +58,32 @@ class GalleryTest(unittest.TestCase):
                          ["chapter 02 part 3.md", "chapter 2 part 9.md",
                           "chapter 2 part 10.md", "chapter 10 part 1.md"])
 
-    def test_folders_inside_come_first_as_links_and_only_those_with_something_to_show(self):
-        self.make("top.md", "media/a/pic.png", "media/b/.hidden.png", "media/c/notes.txt")
+    def test_folders_inside_come_first_as_links_and_only_those_with_a_gallery(self):
+        self.make("top.md", "cover.png", "media/m.png", "media/a/pic.png", "media/b/.hidden.png", "media/c/notes.txt")
         gallery.apply(self.root, self.put)
-        self.assertEqual(self.read("_gallery.md"), "[[media/_gallery|media]]\n![[top.md]]\n")
-        self.assertEqual(self.read("media", "_gallery.md"), "[[media/a/_gallery|a]]\n")
+        self.assertEqual(self.read("_gallery.md"), "[[media/_gallery|media]]\n![[cover.png]]\n![[top.md]]\n")
+        self.assertEqual(self.read("media", "_gallery.md"), "[[media/a/_gallery|a]]\n![[media/m.png]]\n")
         for empty in ("b", "c"):
             self.assertFalse(os.path.exists(os.path.join(self.root, "media", empty, "_gallery.md")))
+
+    def test_only_a_folder_holding_media_has_a_gallery(self):
+        self.make("notes/a.md", "papers/doc.pdf", "papers/b.md", "sounds/song.mp3", "sounds/lyrics.md",
+                  "films/film.MP4", "outer/inner/pic.jpg", "PICS/Shot.PNG")
+        gallery.apply(self.root, self.put)
+        for bare in ("notes", "papers", "outer"):
+            self.assertFalse(os.path.exists(os.path.join(self.root, bare, "_gallery.md")), bare)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "_gallery.md")), "folders inside with media are not enough")
+        self.assertEqual(self.read("sounds", "_gallery.md"), "![[sounds/lyrics.md]]\n![[sounds/song.mp3]]\n")
+        self.assertEqual(self.read("films", "_gallery.md"), "![[films/film.MP4]]\n")
+        self.assertEqual(self.read("outer", "inner", "_gallery.md"), "![[outer/inner/pic.jpg]]\n")
+        self.assertEqual(self.read("PICS", "_gallery.md"), "![[PICS/Shot.PNG]]\n")
+
+    def test_visor_s_gallery_in_a_folder_with_no_picture_goes(self):
+        self.make("notes/a.md")
+        write(os.path.join(self.root, "notes", "_gallery.md"), "![[notes/a.md]]\n")
+        done = gallery.apply(self.root, self.put)
+        self.assertEqual(done["removed"], 1)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "notes", "_gallery.md")))
 
     def test_hidden_files_and_folders_galleries_and_half_written_files_are_left_out(self):
         self.make("a.png", ".obsidian/x.md", ".trash/old.md", "b.png.part", "c.sync-conflict-20261208.md",

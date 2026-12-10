@@ -25,7 +25,10 @@ Each on/off setting is a single box: ticked is on, unticked is off.
 - **Review**, and the **Default model** and **Reviewer** groups, as in
   `visor.conf`.
 - **Galleries** (ticked to begin with): a `_gallery.md` in every folder of the
-  notes, a page to scroll through what the folder holds: links to the galleries
+  notes that holds media (a picture, sound or video), a page to scroll through
+  what the folder holds. A folder of notes and PDFs alone has none, even when
+  folders inside it have media.
+  Each has links to the galleries
   of the folders inside it, then each note, picture, sound, video and PDF in it,
   embedded, in counting order (`3.png` before `11.png`). The underscore puts it
   first in the list of files. Visor keeps them up to date within a pass or two

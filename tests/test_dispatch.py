@@ -4519,12 +4519,14 @@ class DispatchTest(unittest.TestCase):
         self.note("inbox", "plan.md", "Project: game\nModel: official\nPlan: x\n")
         self.d.once()
         self.assertFalse(os.path.exists(os.path.join(self.tasks, "output", "plan", "_gallery.md")), "off to begin with")
+        open(os.path.join(self.tasks, "output", "plan", "shot.png"), "wb").close()
         self.edit_server_note("- [ ] Galleries (", "- [x] Galleries (")
         self.d.once()
         self.assertTrue(self.d.galleries)
-        self.assertEqual(self.read("output/plan", "_gallery.md"), "![[output/plan/plan.md]]\n",
+        self.assertEqual(self.read("output/plan", "_gallery.md"), "![[output/plan/plan.md]]\n![[output/plan/shot.png]]\n",
                          "made in the pass that read the box")
-        self.assertIn("[[output/_gallery|output]]", self.read("", "_gallery.md"))
+        self.assertFalse(os.path.exists(os.path.join(self.tasks, "output", "_gallery.md")), "no media of its own: none")
+        self.assertFalse(os.path.exists(os.path.join(self.tasks, "_gallery.md")))
         # In the folders visor reads notes from, a gallery is never one of them.
         for folder in ("inbox", "models", "scheduled", "idle"):
             self.note(folder, "_gallery.md", "![[x.png]]\n")

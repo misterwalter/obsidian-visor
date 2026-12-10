@@ -274,7 +274,7 @@ def render(said, version, health, models, problems=(), reading=({}, {}, ()), net
     lines += ["## Settings", ""]
     lines += [settings.toggle("Review", said["review"], "after each build, a second model reviews it against the task"),
               settings.toggle("Galleries", said.get("galleries", True),
-                              "a `_gallery.md` in every folder of the notes, to scroll through what it holds; "
+                              "a `_gallery.md` in every folder of the notes that holds pictures, sound or video, to scroll through what it holds; "
                               "unticked, visor takes its galleries away"), ""]
     lines += settings.group("Default model", list(models), said["default_model"]) + [""]
     lines += settings.group("Reviewer", list(models), said["reviewer"]) + [""]

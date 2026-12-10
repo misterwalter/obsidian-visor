@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Galleries: a `_gallery.md` in every folder of the notes, a page to scroll through what the folder holds.
+"""Galleries: a `_gallery.md` in every folder of the notes that holds media (a picture, sound or video), a page to
+scroll through what the folder holds. A folder of notes and PDFs alone has none, whatever its folders hold: a page of
+text notes embedded one after another is no use.
 
 Each is visor's: links to the galleries of the folders inside it, then an embed of each note, picture, sound,
 video and PDF in the folder, in the order a person would count them (`3.png` before `11.png`). The leading
@@ -15,9 +17,11 @@ import os
 import re
 
 NAME = "_gallery.md"
-# What the notes app shows inside a page: notes, pictures, sound, video and PDFs.
-EMBEDDABLE = (".md", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif", ".bmp",
-              ".mp3", ".wav", ".m4a", ".ogg", ".flac", ".mp4", ".webm", ".mov", ".mkv", ".ogv", ".pdf")
+# Media: pictures, sound and video. A folder holding any has a gallery.
+MEDIA = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif", ".bmp",
+         ".mp3", ".wav", ".m4a", ".ogg", ".flac", ".mp4", ".webm", ".mov", ".mkv", ".ogv")
+# What the notes app shows inside a page: notes, media and PDFs.
+EMBEDDABLE = (".md",) + MEDIA + (".pdf",)
 # Left out of a gallery: files a sync tool or an editor is still writing, and copies made by a sync conflict.
 PASSING = re.compile(r"(\.(tmp|part|partial|crdownload|visor-tmp)$|\.sync-conflict-|^~\$)", re.IGNORECASE)
 # A name a `[[...]]` link cannot hold: such a file is embedded the other way, `![](<path>)`.
@@ -54,8 +58,9 @@ def _embed(root, path):
 
 
 def build(root):
-    """What every folder's gallery should hold, from root down: {folder: text}, "" for a folder with nothing to
-    show (no file to embed, and no folder inside with a gallery). Hidden folders are left out."""
+    """What every folder's gallery should hold, from root down: {folder: text}, "" for a folder with no media of its
+    own, which has none. A gallery links the galleries of the folders inside it, then embeds every file it can
+    show. Hidden folders are left out."""
     wanted = {}
     for top, dirs, files in os.walk(root, topdown=False):
         if any(part.startswith(".") for part in os.path.relpath(top, root).split(os.sep) if part != "."):
@@ -64,7 +69,8 @@ def build(root):
         shown = sorted((f for f in files if _wanted(f)), key=order)
         lines = [f"[[{_path(root, os.path.join(top, d, NAME[:-3]))}|{d}]]" for d in inside]
         lines += [_embed(root, os.path.join(top, f)) for f in shown]
-        wanted[top] = "\n".join(lines) + "\n" if lines else ""
+        has_media = any(f.lower().endswith(MEDIA) for f in shown)
+        wanted[top] = "\n".join(lines) + "\n" if has_media else ""
     return wanted
 
 

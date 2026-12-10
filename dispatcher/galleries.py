@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keeping the galleries (gallery.py): a `_gallery.md` in every folder of the notes, or none, as VISOR.md's
+"""Keeping the galleries (gallery.py): a `_gallery.md` in every folder of the notes that holds media, or none, as VISOR.md's
 `Galleries` box says.
 
 Every pass, visor works out what each folder's gallery should hold and writes the ones that changed, so a new
