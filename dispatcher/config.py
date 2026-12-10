@@ -15,6 +15,7 @@ import characters
 import fetch
 import folders
 import game
+import livelog
 import media
 import models
 import own_ollama
@@ -425,6 +426,16 @@ class Config:
             text = f.read()
         write_file(path, flagged(text, problem))
         return move(path, self.out(kind))
+
+    def narrate_into(self, log, *args, **kwargs):
+        """self.narrate (game.ask), with what the model thought kept in a live log, folded, before whatever the
+        caller writes of its answer: kept too when the answer is stopped or fails. log None keeps nothing."""
+        thought = []
+        try:
+            return self.narrate(*args, thinking=thought, **kwargs)
+        finally:
+            if log and thought:
+                livelog.append(log, livelog.thinking("".join(thought)))
 
     def live_log(self, note_name, who):
         """One log per note and model: every part and every round of it, in order."""

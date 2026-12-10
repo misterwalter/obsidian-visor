@@ -14,6 +14,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
 import game  # noqa: E402
+import livelog  # noqa: E402
 
 NOTE = """Game:
 Characters: Mara
@@ -242,6 +243,69 @@ class Context(unittest.TestCase):
         missing = ask("missing")
         self.assertEqual((missing.returncode, missing.stdout), (1, ""))
         self.assertIn(f"Ollama, at {self.address}, could not say how long a context missing has: ", missing.stderr)
+
+
+
+class Chat(http.server.BaseHTTPRequestHandler):
+    """Answers as Ollama's /api/chat does, streamed: the pieces it was given, one line each."""
+    pieces = []
+
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        data = "".join(json.dumps(p) + "\n" for p in Chat.pieces).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+class Thinking(unittest.TestCase):
+    """What a model thinks is kept apart from its answer (game.ask's thinking, livelog.thinking)."""
+
+    def setUp(self):
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), Chat)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.address = f"127.0.0.1:{self.server.server_port}"
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def test_ollamas_thinking_and_a_think_block_in_the_answer_are_kept_and_left_out_of_the_answer(self):
+        Chat.pieces = [{"message": {"thinking": "They asked for a "}}, {"message": {"thinking": "story."}},
+                       {"message": {"content": "<think>Short, then.</think>Once"}},
+                       {"message": {"content": " upon a time."}, "done": True}]
+        thought = []
+        self.assertEqual(game.ask(self.address, "m", [], thinking=thought), "Once upon a time.")
+        self.assertEqual("".join(thought), "They asked for a story.\n\nShort, then.")
+        self.assertEqual(game.ask(self.address, "m", []), "Once upon a time.", "and nothing asked, nothing kept")
+
+    def test_a_jobs_live_log_keeps_the_thinking_before_the_answer_even_when_the_answer_fails(self):
+        import tempfile
+        import types
+        from dispatcher.config import Config
+        with tempfile.TemporaryDirectory() as tmp:
+            log = os.path.join(tmp, "game - narrator.md")
+            def narrate(*args, thinking=None, **kwargs):
+                thinking.append("Where were we?")
+                if kwargs.get("fail"):
+                    raise game.GameError("stopped")
+                return "On we go."
+            me = types.SimpleNamespace(narrate=narrate)
+            self.assertEqual(Config.narrate_into(me, log, "address", "m", []), "On we go.")
+            with self.assertRaises(game.GameError):
+                Config.narrate_into(me, log, "address", "m", [], fail=True)
+            self.assertEqual(Config.narrate_into(me, None, "address", "m", []), "On we go.", "no log, nothing kept")
+            with open(log, encoding="utf-8") as f:
+                self.assertEqual(f.read().count("> [!quote]- Thinking\n> Where were we?\n"), 2)
+
+    def test_thinking_comes_into_a_log_folded_and_nothing_when_there_was_none(self):
+        self.assertEqual(livelog.thinking("First this.\nThen that.\n"),
+                         "> [!quote]- Thinking\n> First this.\n> Then that.\n\n")
+        self.assertEqual(livelog.thinking("  \n"), "")
 
 
 if __name__ == "__main__":

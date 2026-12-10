@@ -196,20 +196,23 @@ class Benchmarks:
     # ── Stories ──
 
     def _bench_story(self, name, model, prompt, home):
-        """Write one story with the model, through Ollama's own API, and keep it. Returns what was found, or None
+        """Write one story with the model, through Ollama's own API, and keep it, with what the model thought before
+        it in `thinking/`, apart from the stories, which the reader's steps read. Returns what was found, or None
         when the owner's work came first."""
         request = {"model": model["ollama"], "stream": True,
                    "messages": [{"role": "user", "content": prompt["prompt"]}],
                    "options": {"seed": SEED, "num_predict": int(model.get("max tokens") or 8192)}}
         http = urllib.request.Request(f"http://{self.ollama}/api/chat", json.dumps(request).encode(),
                                       {"Content-Type": "application/json"})
-        text, last, checked = [], {}, time.time()
+        text, thought, last, checked = [], [], {}, time.time()
         with urllib.request.urlopen(http, timeout=900) as reply:
             for line in reply:
                 if not line.strip():
                     continue
                 piece = json.loads(line)
-                text.append((piece.get("message") or {}).get("content") or "")
+                message = piece.get("message") or {}
+                text.append(message.get("content") or "")
+                thought.append(message.get("thinking") or "")
                 if piece.get("done"):
                     last = piece
                 if time.time() - checked > 5:
@@ -217,9 +220,22 @@ class Benchmarks:
                     if self._owner_waiting():
                         return None
         story = "".join(text)
+        # A model that thinks in its answer, between <think> tags, rather than apart from it.
+        thought.extend("\n\n" + block for block in re.findall(r"<think>(.*?)</think>", story, re.DOTALL))
+        story = re.sub(r"<think>.*?</think>", "", story, flags=re.DOTALL)
         saved = grading.story_file(prompt["name"], story, os.path.join(home, "stories"))
+        thinking = "".join(thought).strip()
+        kept = None
+        if thinking:
+            kept = os.path.join(home, "thinking", f"{prompt['name']}.md")
+            os.makedirs(os.path.dirname(kept), exist_ok=True)
+            write_file(kept, f"# What {name} thought before writing `{prompt['name']}`\n\n{thinking}\n")
         s = 1e9
         return {"file": os.path.relpath(saved, self.tasks), "words": len(story.split()),
+                "thinking": os.path.relpath(kept, self.tasks) if kept else None,
+                "thinking_words": len(thinking.split()),
+                # Why the answer ended: `stop`, the model ended it; `length`, it reached `Max tokens`.
+                "ended": last.get("done_reason"), "limit": int(model.get("max tokens") or 8192),
                 "checks": grading.check_story(prompt, story),
                 "load_s": round((last.get("load_duration") or 0) / s, 2),
                 "read_tokens": last.get("prompt_eval_count"), "read_s": round((last.get("prompt_eval_duration") or 0) / s, 2),
@@ -409,6 +425,13 @@ class Benchmarks:
             lines += [f"### {story}", "", f"[[{s['file'][:-3]}|the story]], {s['words']} words. "
                       f"Loaded in {s['load_s']} s; read {s['read_tokens']} tokens in {s['read_s']} s, wrote "
                       f"{s['write_tokens']} in {s['write_s']} s.", ""]
+            if s.get("thinking"):
+                lines += [f"It thought first: [[{s['thinking'][:-3]}|what it thought]], {s['thinking_words']} words. "
+                          "The tokens written count its thinking too.", ""]
+            if s.get("ended") == "length":
+                lines += [f"**It stopped at `Max tokens` ({s['limit']}) before it ended on its own**"
+                          + (": all of it went on thinking, and the story is empty." if s.get("thinking") and not s["words"]
+                             else "."), ""]
             lines += [f"- [{'x' if ok else ' '}] {what}" for what, ok in s["checks"]] + [""]
         lines += ["## Code", "", "Each step's code, file by file, in a note beside its folder:", ""]
         lines += [f"- {self._code_link(r['kept'])}" for r in state["steps"].values() if r.get("kept")]

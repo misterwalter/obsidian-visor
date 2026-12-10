@@ -179,8 +179,9 @@ class BoardTime:
             for step in range(board.MOST_STEPS):
                 if stop and stop():
                     raise game.Stopped()
-                answer = self.narrate(self.ollama, ollama, board.step_prompt(rules, steps, board.MOST_STEPS - step),
-                                      {"num_predict": 1200}, think, stop, keep=self._keep_loaded())
+                answer = self.narrate_into(log, self.ollama, ollama,
+                                           board.step_prompt(rules, steps, board.MOST_STEPS - step),
+                                           {"num_predict": 1200}, think, stop, keep=self._keep_loaded())
                 verb, argument, body = board.action(answer)
                 livelog.append(log, f"*{time.strftime('%H:%M')}* {(verb or 'unreadable')} {argument}\n\n")
                 if verb == "DONE":
@@ -215,7 +216,7 @@ class BoardTime:
                                   f"you started /{argument[0]}/ >>{made.get('no')}"))
                 elif verb == "SEARCH" and may_search and argument:
                     names, said = self._board_search(home, rules, argument, started, ollama, think, stop,
-                                                     self.safe_search_of(character))
+                                                     self.safe_search_of(character), log=log)
                     searched.append((argument, names))
                     steps.append((f"You searched the web for: {argument}", said, f"you searched for {argument}"))
                 else:
@@ -224,8 +225,8 @@ class BoardTime:
             # What they took from it, in their own words.
             visit = "\n".join(f"- {line}" for _, _, line in steps[1:]) or "- You looked around, and did nothing more."
             visit += "".join(f"\n\nYour post, /{b}/ >>{n}:\n{t}" for b, n, _, _, t in posted)
-            answer = self.narrate(self.ollama, ollama, board.reflect_prompt(rules, notes, visit),
-                                  {"num_predict": 1600}, think, None, keep=self._keep_loaded())
+            answer = self.narrate_into(log, self.ollama, ollama, board.reflect_prompt(rules, notes, visit),
+                                       {"num_predict": 1600}, think, None, keep=self._keep_loaded())
             write_file(notes_path, board.notes_page(name, answer))
             for (b, t), text in seen_threads.items():
                 try:
@@ -267,7 +268,7 @@ class BoardTime:
         level = (character.get("safe search") or "default").lower()
         return level if level in board.SAFE_SEARCH else self.safe_search
 
-    def _board_search(self, home, rules, words, started, ollama, think, stop, safe="moderate"):
+    def _board_search(self, home, rules, words, started, ollama, think, stop, safe="moderate", log=None):
         """A search on the web, at a level of safe search, the top pages fetched, and the character's notes
         on those they keep, in finds/. Returns (the finds' names, what to show them of it)."""
         try:
@@ -283,8 +284,8 @@ class BoardTime:
                 pages.append((title, address, board.page_text(self._fetch_web(address)) or snippet))
             except board.BoardError:
                 pages.append((title, address, snippet))
-        answer = self.narrate(self.ollama, ollama, board.finds_prompt(rules, words, pages), {"num_predict": 1200},
-                              think, stop, keep=self._keep_loaded())
+        answer = self.narrate_into(log, self.ollama, ollama, board.finds_prompt(rules, words, pages),
+                                   {"num_predict": 1200}, think, stop, keep=self._keep_loaded())
         names = []
         for title, address, notes in board.kept(answer, pages):
             filename = f"{started[:10]} {re.sub(r'[^A-Za-z0-9 ._-]+', '', title).strip()[:60] or 'find'}"

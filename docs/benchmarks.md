@@ -16,7 +16,10 @@ how the score grows with time, and speed. Nothing is turned into one number.
    (about how long), an `Include:` line (words the story must use), and the prompt. A script checks that the
    story is not empty or a refusal, is about as long as asked, uses the words, and does not loop. Whether it is
    any good is for you to read: each is kept in `models/benchmarks/<model> <date>/stories/`. Written straight from
-   Ollama, so its timings are Ollama's own: loading, reading the prompt, writing.
+   Ollama, so its timings are Ollama's own: loading, reading the prompt, writing. A model that thinks first
+   (its note's `Thinks`) does so here, and what it thought is kept in `thinking/`, apart from the stories, which
+   the reader reads; the details link it, and say when the answer stopped at `Max tokens` rather than ending on
+   its own: a story left empty because its thinking used every token is said as that.
 2. **A story reader, built in rounds.** The model builds a small command-line reader for those stories in
    Python: `library.py` (read the folder), `pages.py` (split into pages), `reader.py` (list, read with bookmarks),
    then search and chapters added to it, then a round that fixes edge cases. Each is a fresh agent round on the

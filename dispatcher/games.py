@@ -293,8 +293,8 @@ class Games:
                     - game.words(so_far) - game.words(opening)
                 history = "\n\n".join([opening] + game.fitted(texts, max(budget, 200)))
                 prompt = game.messages(rules, history, pages, present, so_far, asked)
-                answer = game.reply(self.narrate(self.ollama, self.models[plan["model"]], prompt, options, think, stop,
-                                                 keep=self._keep_loaded()))
+                answer = game.reply(self.narrate_into(log, self.ollama, self.models[plan["model"]], prompt, options,
+                                                      think, stop, keep=self._keep_loaded()))
                 if not answer["story"]:
                     if written:
                         break
@@ -316,8 +316,8 @@ class Games:
                                           picture_guide=self._prompt_guide(plan["image"]))
                 prompt = game.messages(rules, "\n\n".join([opening] + game.fitted(texts, 1500) + written[-1:]),
                                        pages, present, "", asked)
-                extra = game.reply(self.narrate(self.ollama, self.models[plan["model"]], prompt, options, think, stop,
-                                                keep=self._keep_loaded()))
+                extra = game.reply(self.narrate_into(log, self.ollama, self.models[plan["model"]], prompt, options,
+                                                     think, stop, keep=self._keep_loaded()))
                 answer = dict(answer, suggestions=extra["suggestions"], picture=extra["picture"])
         except game.Stopped:
             stopped = True
@@ -460,8 +460,9 @@ class Games:
         self.save_state(state)
         self.write_status()
         try:
-            answer = self.narrate(self.ollama, self.models[plan["model"]], prompt, None, think, self._owner_waiting,
-                                  keep=self._keep_loaded())
+            answer = self.narrate_into(self.live_log(os.path.basename(path), "narrator"), self.ollama,
+                                       self.models[plan["model"]], prompt, None, think, self._owner_waiting,
+                                       keep=self._keep_loaded())
         except game.Stopped:
             return f"game {name}: memory stopped for other work"
         except game.GameError as error:

@@ -174,6 +174,19 @@ class CodeNoteTest(unittest.TestCase):
         Benchmarks.sync_benchmark_code(self.me)
         self.assertEqual(len(self.logged), 1)
 
+    def test_a_story_that_ran_out_on_thinking_says_so_and_links_the_thinking(self):
+        state = dict(WrittenTest.STATE, stories={"politics": dict(
+            WrittenTest.STATE["stories"]["short"], words=0, thinking="models/benchmarks/m x/thinking/politics.md",
+            thinking_words=9000, ended="length", limit=16384)})
+        me = types.SimpleNamespace(link=lambda path, shown=None: f"[[{shown}]]", model_link=lambda n: f"[[{n}]]")
+        me._bench_totals = lambda s: Benchmarks._bench_totals(me, s)
+        me._bench_rates = Benchmarks._bench_rates
+        me._code_link = lambda folder: os.path.basename(folder)
+        text = Benchmarks._bench_details(me, "m", {"version": 1}, state, None)
+        self.assertIn("It thought first: [[models/benchmarks/m x/thinking/politics|what it thought]], 9000 words.", text)
+        self.assertIn("**It stopped at `Max tokens` (16384) before it ended on its own**: all of it went on thinking, "
+                      "and the story is empty.", text)
+
     def test_a_code_note_is_no_model_name_however_its_code_reads(self):
         Benchmarks.benchmark_code(self.me, self.run)
         put(self.run, {"step 3 reader (code).md": "```py\nfrom library import load\n```\n"})

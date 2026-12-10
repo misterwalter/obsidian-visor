@@ -50,6 +50,12 @@ def shorten(text, lines, width=LINE_WIDTH):
     return "\n".join(shown)
 
 
+def thinking(text):
+    """A model's thinking, for a log: a callout that stays folded until opened, as an agent's is (Renderer)."""
+    text = clean(text).strip()
+    return f"> [!quote]- Thinking\n{quoted(text)}\n\n" if text else ""
+
+
 def quoted(text):
     """Text inside a callout: every line starts with "> "."""
     return "\n".join("> " + line if line else ">" for line in text.split("\n"))

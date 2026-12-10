@@ -3689,7 +3689,7 @@ class DispatchTest(unittest.TestCase):
         """A stand-in for the narrator: its answers in turn, the last again when they run out; each
         may be a function of (prompt, stop). What it was asked is kept."""
         asked = []
-        def narrate(address, model, prompt, options=None, think=None, stop=None, keep=None):
+        def narrate(address, model, prompt, options=None, think=None, stop=None, keep=None, thinking=None):
             asked.append({"model": model, "prompt": prompt, "options": options, "think": think, "keep": keep})
             answer = answers[min(len(asked), len(answers)) - 1]
             if isinstance(answer, Exception):

@@ -510,11 +510,13 @@ def summary(text):
 
 # ── Asking the model ──────────────────────────────────────────────────────────
 
-def ask(address, model, prompt, options=None, think=None, stop=None, keep=None, timeout=900, fmt=None):
+def ask(address, model, prompt, options=None, think=None, stop=None, keep=None, timeout=900, fmt=None, thinking=None):
     """The model's answer to a prompt, through Ollama, streamed so that stop() is asked every
     few seconds while it comes; when stop() says so, Stopped is raised. keep: how many seconds
     Ollama keeps the model loaded afterwards (None: its own default, five minutes). fmt: a JSON
-    schema the answer must fit, which Ollama holds the model to."""
+    schema the answer must fit, which Ollama holds the model to. thinking: a list that the model's
+    thinking is added to, piece by piece, as it comes (Ollama's own, and any `<think>` block in the
+    answer), so that what it thought is there even when the answer is stopped or fails."""
     body = {"model": model, "messages": prompt, "stream": True}
     if fmt is not None:
         body["format"] = fmt
@@ -535,7 +537,10 @@ def ask(address, model, prompt, options=None, think=None, stop=None, keep=None, 
                 chunk = json.loads(line)
                 if chunk.get("error"):
                     raise GameError(f"the model `{model}` said: {chunk['error']}")
-                parts.append((chunk.get("message") or {}).get("content", ""))
+                message = chunk.get("message") or {}
+                parts.append(message.get("content", ""))
+                if thinking is not None and message.get("thinking"):
+                    thinking.append(message["thinking"])
                 if stop and time.monotonic() - checked > 2:
                     checked = time.monotonic()
                     if stop():
@@ -544,7 +549,11 @@ def ask(address, model, prompt, options=None, think=None, stop=None, keep=None, 
                     break
     except (OSError, ValueError) as error:
         raise GameError(f"the model `{model}` could not be asked: {error}")
-    return re.sub(r"<think>.*?</think>", "", "".join(parts), flags=re.DOTALL).strip()
+    answer = "".join(parts)
+    if thinking is not None:
+        thinking.extend("\n\n" + block.strip() for block in re.findall(r"<think>(.*?)</think>", answer, re.DOTALL)
+                        if block.strip())
+    return re.sub(r"<think>.*?</think>", "", answer, flags=re.DOTALL).strip()
 
 
 def keep(address, model, seconds, timeout=10):

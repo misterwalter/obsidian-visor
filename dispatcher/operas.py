@@ -588,6 +588,8 @@ class Operas:
         if model not in self.models:
             raise game.GameError(f"{who}'s model, `{model or 'none'}`, is not one visor knows")
         ollama = self.models[model]
+        # Their thinking is kept in the log only when the game hides nothing from you: while you play, it would
+        # tell you what the others plan, as their talk and notebooks would.
         spec = self.language.get(model) or {}
         think = False if (spec.get("thinks") or "no").lower() in models.YES else None
         stop = (lambda: self._inbox_waiting()) if self.idle_run else None
@@ -595,8 +597,9 @@ class Operas:
         state["last_model"] = model
         state["calls"] = state.get("calls", 0) + 1
         if kind == "recap":
-            answer = self.narrate(self.ollama, ollama, opera.recap_prompt(state, power, who, character, memory),
-                                  {"num_predict": 900}, think, stop, keep=self._keep_loaded())
+            answer = self.narrate_into(None if secret else log, self.ollama, ollama,
+                                       opera.recap_prompt(state, power, who, character, memory),
+                                       {"num_predict": 900}, think, stop, keep=self._keep_loaded())
             self._opera_remember(name, state, power, who, answer)
             state["recap_due"].remove(power)
             state["recapped"].append(power)
@@ -608,8 +611,9 @@ class Operas:
             asked, schema = opera.orders_ask(state, power, places), opera.orders_schema(state, power)
         prompt = [{"role": "system", "content": system},
                   {"role": "user", "content": opera.situation(state, power, places) + "\n\n" + asked}]
-        answer = opera.answer_of(self.narrate(self.ollama, ollama, prompt, {"num_predict": 1500}, think, stop,
-                                              keep=self._keep_loaded(), fmt=schema))
+        answer = opera.answer_of(self.narrate_into(None if secret else log, self.ollama, ollama, prompt,
+                                                   {"num_predict": 1500}, think, stop, keep=self._keep_loaded(),
+                                                   fmt=schema))
         state["notebooks"][power] = opera.notebook_of(answer, state["notebooks"].get(power, ""))
         if kind == "talk":
             sent = opera.send(state, power, opera.messages_of(answer))

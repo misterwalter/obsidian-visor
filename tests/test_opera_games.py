@@ -70,7 +70,7 @@ class OperaGamesTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def narrate(self, address, model, prompt, options=None, think=None, stop=None, keep=None, fmt=None):
+    def narrate(self, address, model, prompt, options=None, think=None, stop=None, keep=None, fmt=None, thinking=None):
         """A stand-in for every character: a word to the first two it may write to, and each unit's first order."""
         who = re.match(r"You are (\w+)", prompt[0]["content"]).group(1)
         self.asked.append((who, fmt, prompt))
@@ -235,7 +235,7 @@ class OperaGamesTest(unittest.TestCase):
     def test_open_talk_goes_on_while_anyone_has_something_to_answer(self):
         answered = set()
         plain = self.narrate
-        def narrate(address, model, prompt, options=None, think=None, stop=None, keep=None, fmt=None):
+        def narrate(address, model, prompt, options=None, think=None, stop=None, keep=None, fmt=None, thinking=None):
             who = re.match(r"You are (\w+)", prompt[0]["content"]).group(1)
             if fmt and "messages" in fmt["properties"] and "Someone has written to you" in prompt[-1]["content"]:
                 self.asked.append((who, fmt, prompt))

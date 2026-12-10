@@ -57,7 +57,8 @@ code its orders use (`PAR`, `BUR`); `talk/`, a note a conversation;
 the notes app does not show (its name starts with a dot) and Obsidian Sync never
 copies to the owner's devices. In a game the owner plays, `talk/` holds only
 their own conversations and the table's, and `memory/` nothing, until the game
-ends; the live log says what happened and never what was said.
+ends; the live log says what happened and never what was said, nor what the
+players thought.
 
 **Ending a game.** The page's last section, `## Ending the game`, is kept apart
 from the boxes of a turn. While a game runs it has **End the game early**: the
