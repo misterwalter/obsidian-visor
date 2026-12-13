@@ -186,23 +186,22 @@ theirs to keep, in their folder in `characters/` (`memory.py`):
   never to rewrite the whole file, which at a few tokens a second is minutes of
   copying. Past about 1,000 tokens they are asked to shorten it in that run.
 - `memory/`, pages linked from it, read when the work turns to them.
-- `bench/`, the scripts they write to help themselves, on their PATH in every
+- `bench/`, the scripts they write to help themselves, last on their PATH in every
   run of theirs and never in the project.
 - `journal/`, an entry for each round: what visor knows of it (the note, the
   task, the model, how long, what changed, the tests, the pull request), then
   their own sentence or two, said with `journal "..."` during the run.
-- `attic/`, by month: what they took out of memory, and scripts they took off
-  the bench, kept with when and the tags they had. Never shown as memory again,
-  but there to read.
 - `records/`, made for the run, read-only: the chats they are in, the games and
   Opera games they played, their board notes and visits, as the notes have them.
   `search WORDS` finds a line in any of it, and in what `Browse:` gives.
 
 The wall shows all of it at `/run/self`, a copy made for each part, with the
-journal, attic and records read-only. When the part ends, visor puts back what
-it changed: a line or page taken out goes to the attic, one added or rewritten
-comes back, and a page the owner changed meanwhile stays theirs, the run's
-version beside it. The reply ends with what changed (**Gordon's memory, from
+journal and records read-only. When the part ends, visor puts back what
+it changed: a line or page taken out is gone, one added or rewritten comes back, and a page the owner changed meanwhile stays theirs, the run's
+version beside it. A `memory.md` that is there but
+cannot be read (not UTF-8, over 400 KB, or closed to visor's account) is never
+written over: the note comes back saying so.
+The reply ends with what changed (**Gordon's memory, from
 this run:**), so a strange idea is seen the day it arrives.
 
 **What a character knows is tagged with what they could read.** Every line,

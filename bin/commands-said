@@ -21,7 +21,7 @@ for command in "$@"; do
     image) echo "- \`image \"PROMPT\" ...\`: draw a picture; embed it in your reply as \`![[name]]\`." ;;
     remember) echo "- \`remember \"a line\"\` (\`--under \"HEADING\"\`): keep a line on the front page of your memory, for next" \
                    "time. Use it the moment you learn something worth keeping." ;;
-    search) echo "- \`search WORDS\` (\`--in PLACE\`): find lines in your memory, journal, attic and records, and in what" \
+    search) echo "- \`search WORDS\` (\`--in PLACE\`): find lines in your memory, journal and records, and in what" \
                  "the owner lets this run read; the best matches first." ;;
     journal) echo "- \`journal \"a sentence or two\"\`: your words for this run's journal entry, how it went for you." ;;
     *) echo "commands-said: no such command: $command" >&2; exit 2 ;;

@@ -2,7 +2,6 @@
 characters.py); each character a folder with their own note and memory."""
 
 import collections
-import glob
 import json
 import os
 import re
@@ -286,6 +285,9 @@ class Chats:
             return None if value.lower() in known else f"`{what}: {value}` is not one visor knows: use {', '.join(known)}."
         each = {}
         for who in present:
+            problem = memory.problem(os.path.join(self.characters_folder, who))
+            if problem:
+                return {"error": problem}
             own = {key: said.get(key) or people[who].get(key) for key in ("model", "thinking", "web", "chan", "quality", "speak")}
             # What else their turns may reach: the chat's line, else their own; nothing, else.
             own.update({key: (said.get(key) or people[who].get(key) or "").strip() for key in network.LINES})
@@ -429,9 +431,8 @@ class Chats:
         persona_file = os.path.join(self.tasks_state, slug(name) + "-persona.md")
         write_file(persona_file, persona + (self._prompt_guides(cast, who) if cast else ""))
         task_file = os.path.join(self.tasks_state, slug(name) + ".md")
-        runs = state["chat"]["runs"]
-        last = runs.get(key)
-        carries_on = bool(last and glob.glob(os.path.join(self.results, last, "harness-log", "*.jsonl")))
+        last = state["chat"]["runs"].get(key)
+        carries_on = bool(last and runs.conversation(self.results, last))
         # Carrying on means the model's own saved conversation, which holds the turns as they were. If the
         # owner has since edited any of them, it reads the whole chat afresh from the note instead.
         seen = state["chat"].get("seen", {}).get(key)
@@ -468,7 +469,7 @@ class Chats:
         state["runs"].append({"run": run_name, "model": model, "round": "chat", "exit": exit_code,
                               "finished": _stamp(), "pull_request": "none"})
         if run_name and exit_code == 0:
-            runs[key] = run_name
+            state["chat"]["runs"][key] = run_name
         self.save_state(state)
         pictures = {}
         try:
@@ -499,9 +500,10 @@ class Chats:
 
     def _stage_chat_self(self, who, into, known, keep_note=True):
         """A character's folder for a chat turn, at `into`: what the owner left there, and their memory as the chat
-        may know it (memory.stage_memory); not their journal, attic or bench. Returns what was shown."""
+        may know it (memory.stage_memory); not their journal or bench. Returns what was shown."""
         home = os.path.join(self.characters_folder, who)
-        skip = {characters.MEMORY, characters.MEMORY_FOLDER, memory.JOURNAL, memory.ATTIC, memory.BENCH}
+        skip = {characters.MEMORY, characters.MEMORY_FOLDER, memory.JOURNAL, memory.BENCH,
+                "attic"}   # an older visor kept what was taken out of memory there: never shown
         if not keep_note:
             skip.add(os.path.basename(characters.note_path(home)))
         shutil.copytree(home, into, ignore=lambda folder, names: [
@@ -511,8 +513,7 @@ class Chats:
     def _merge_chat_self(self, who, into, shown, known, run_name, keep=False):
         """What a chat turn changed of a character's memory, put back into their folder (memory.merge_memory)."""
         try:
-            changed = memory.merge_memory(os.path.join(self.characters_folder, who), into, shown, known,
-                                          memory.now(self.now()), run_name or "")
+            changed = memory.merge_memory(os.path.join(self.characters_folder, who), into, shown, known)
             if changed["preferred"]:
                 self.log(f"{who} would like to be called {changed['preferred']}: their memory's front page says so")
         except (OSError, ValueError, KeyError) as error:

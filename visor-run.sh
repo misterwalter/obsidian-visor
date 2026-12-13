@@ -14,7 +14,7 @@
 #               looked at or graded: a benchmark's step, whose next step starts from what this one left
 # --character DIR  an agent's round done by a character, as themselves: DIR holds you.md (who they are and the
 #               front page of their memory, for the instructions), name, and self/, the copy of their memory,
-#               bench, journal and attic this run may know (memory.py), which the wall shows at /run/self. The
+#               bench and journal this run may know (memory.py), which the wall shows at /run/self. The
 #               dispatcher puts back what the run changed there
 # --keep DIR    with `-` and --agent: the folder starts as a copy of DIR (empty if there is none) and goes back to
 #               DIR when the round ends, for the errand's next run (`- [x] Persistent Workspace`)
@@ -265,12 +265,11 @@ if [ -n "$FORK" ]; then
   [ "${HARNESS_FORKS:-no}" = yes ] || { say "$HARNESS cannot carry on an earlier conversation (--fork)"; exit 2; }
   # The earlier part's conversation, copied to where the wall lets the harness read it.
   # A subfolder, so that this run's own conversation stays the only one at the top.
-  earlier=("$RESULTS/$FORK"/harness-log/*.jsonl)
-  [ "${#earlier[@]}" = 1 ] && [ -f "${earlier[0]}" ] \
-    || { say "expected one conversation in $RESULTS/$FORK/harness-log, found ${#earlier[@]}"; exit 1; }
+  earlier="$(python3 "$HERE/runs.py" conversation "$RESULTS" "$FORK")" \
+    || { say "expected one conversation, a plain file, in $RESULTS/$FORK/harness-log"; exit 1; }
   mkdir -p "$OUT/harness-log/earlier"
-  FORK_SESSION="$OUT/harness-log/earlier/$(basename "${earlier[0]}")"
-  cp "${earlier[0]}" "$FORK_SESSION"
+  FORK_SESSION="$OUT/harness-log/earlier/$(basename "$earlier")"
+  cp "$earlier" "$FORK_SESSION"
   say "carrying on the conversation of $FORK"
 fi
 
@@ -1033,12 +1032,8 @@ REFUSED=$(( $(refusals) - REFUSED_BY_CHECK ))
 harness_final_message > "$OUT/final-message.md" 2> /dev/null
 # With `finish`: what it said with it, after what it last said in its reply, once if the two are the same.
 if [ -s "${VISOR_FINISH_DIR:-/nonexistent}/message" ]; then
-  python3 - "$OUT/final-message.md" "$VISOR_FINISH_DIR/message" <<'EOF'
-import sys
-said, finished = (open(path, encoding="utf-8", errors="replace").read().strip() for path in sys.argv[1:3])
-whole = finished if not said or said in finished else said if finished in said else said + "\n\n" + finished
-open(sys.argv[1], "w", encoding="utf-8").write(whole + "\n")
-EOF
+  unread="$(python3 "$HERE/talk.py" finished "$OUT/final-message.md" "$VISOR_FINISH_DIR/message" 2>&1)" \
+    || say "WARNING: $unread"
 fi
 [ -s "$OUT/final-message.md" ] || say "WARNING: the agent left no closing message"
 # What the round made, checked once more by each tool that covers it (its final check, else its check), outside

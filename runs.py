@@ -15,8 +15,10 @@ VISOR.md's Retain Logs (days), and never sooner than a day: the day lets a note 
 while (a sync, a move), and leaves a run made by hand there to look at.
 
     runs.py name NOTE MODEL HARNESS WORK RESULTS   make a new run's results folder; print its name
+    runs.py conversation RESULTS RUN               print where a run's saved conversation is, to carry on from
 """
 
+import glob
 import os
 import re
 import shutil
@@ -56,6 +58,14 @@ def new(note, model, harness, work, results, when=None):
             except FileExistsError:
                 pass
         n += 1
+
+
+def conversation(results, run):
+    """Where a run's one saved conversation is, for a later run to carry on; None when there is none. The agent could
+    write in that folder, and what is carried on is copied to where the next one reads it: a link there would be
+    followed to whatever visor's account can read, so only a plain file is a conversation."""
+    found = glob.glob(os.path.join(glob.escape(os.path.join(results, run)), "harness-log", "*.jsonl"))
+    return found[0] if len(found) == 1 and os.path.isfile(found[0]) and not os.path.islink(found[0]) else None
 
 
 def claimed(states, notes):
@@ -113,6 +123,10 @@ def remove(path):
 
 
 def main(argv):
+    if len(argv) == 4 and argv[1] == "conversation":
+        found = conversation(argv[2], argv[3])
+        print(found or "", end="")
+        return 0 if found else 1
     if len(argv) == 7 and argv[1] == "name":
         try:
             print(new(*argv[2:]))

@@ -69,8 +69,8 @@ put in front of it every turn; longer pages in `memory/` are linked from it by
 name and read when the talk turns to them. It adds a line with `remember` and
 changes one with the edit tool, never rewriting the whole page, which is slow.
 A turn is given a copy of the memory as the chat may know it, and what it
-changed is put back after it (`memory.py`): a line taken out goes to the
-character's `attic/`, and what was learned in a chat set in a private project's
+changed is put back after it (`memory.py`): a line taken out is gone,
+and what was learned in a chat set in a private project's
 world is tagged with it. It is the same memory they work with on notes
 (`Character:`, in `dispatcher.md`).
 

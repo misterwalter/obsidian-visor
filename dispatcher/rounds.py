@@ -2,7 +2,6 @@
 a project, in parts, with tries and a review; Agent, an errand, on a project or in a folder of its own;
 and what each note's runs have been."""
 
-import glob
 import hashlib
 import json
 import os
@@ -22,6 +21,7 @@ import models
 import network
 import notefiles
 import projects
+import runs
 import settings
 import sources
 import talk
@@ -477,7 +477,7 @@ class Rounds:
                 break
             # The next part starts with a fresh model, carrying on the same conversation; when
             # the part saved none, this note is all it will know of the one before, besides the files.
-            if glob.glob(os.path.join(self.results, run_name, "harness-log", "*.jsonl")):
+            if runs.conversation(self.results, run_name):
                 fork = run_name
             else:
                 self.log(f"{name}: no conversation saved by {run_name}; the next part starts "
@@ -843,8 +843,12 @@ class Rounds:
                 if name in heard["told"]:
                     continue
                 heard["told"].add(name)
-                with open(os.path.join(told_dir, name), encoding="utf-8", errors="replace") as f:
-                    said = "".join(c for c in f.read()[:20000] if c in "\n\t" or ord(c) >= 32).strip()
+                try:
+                    said = talk.handed(os.path.join(told_dir, name), talk.TELL_LIMIT)
+                except OSError as error:
+                    self.log(f"{os.path.basename(note_path)}: what the agent left in {name!r} to tell you was not read: {error}")
+                    continue
+                said = "".join(c for c in said if c in "\n\t" or ord(c) >= 32).strip()
                 if said:
                     fresh = talk.told(fresh, said, time.strftime("%H:%M"))
                     for_the_log.append(f"\n**From the agent, {time.strftime('%H:%M')}:** {said}\n")
@@ -1022,7 +1026,8 @@ class Rounds:
             known = ", ".join(self.known_characters()) or "none yet"
             return said, None, (f"`Character: {said}` is not one visor knows: {known}. A character is a folder in "
                                 "`characters/`, made with a `New character:` note.")
-        return who, self.sync_character(who, settled_only=False)[0], None
+        problem = memory.problem(os.path.join(self.characters_folder, who)) or None
+        return who, self.sync_character(who, settled_only=False)[0], problem
 
     def _known_tags(self, reading, project):
         """What a run knows besides what anyone may (memory.py): each of the owner's sources it reads, and its
@@ -1034,13 +1039,13 @@ class Rounds:
 
     def _stage_self(self, name, who, character, known):
         """A character's own, for one part (memory.py): their memory and bench as the run may know them, their
-        journal and attic to read, and who they are for its instructions. The wall shows it at /run/self."""
+        journal to read, and who they are for its instructions. The wall shows it at /run/self."""
         folder = os.path.join(self.state_dir, "selves")
         os.makedirs(folder, exist_ok=True)
         dest = tempfile.mkdtemp(prefix=slug(name)[:20] + "-", dir=folder)
         home, own = os.path.join(self.characters_folder, who), os.path.join(dest, "self")
         shown = {"memory": memory.stage_memory(home, own, known), "bench": memory.stage_bench(home, own, known)}
-        memory.stage_past(home, own, known)
+        memory.stage_journal(home, own, known)
         records = self.stage_records(who, own, known)
         memory.save_shown(os.path.join(dest, "shown.json"), shown)
         write_file(os.path.join(dest, "name"), who + "\n")
@@ -1054,14 +1059,14 @@ class Rounds:
         """What a part changed of a character's memory and bench, put back into their folder (memory.py), and
         what they said for the journal kept for the round's entry."""
         home, own = os.path.join(self.characters_folder, who), os.path.join(dest, "self")
-        when = memory.now(self.now())
         try:
             shown = memory.load_shown(os.path.join(dest, "shown.json"))
-            mem = memory.merge_memory(home, own, shown["memory"], known, when, run_name or "")
-            bench = memory.merge_bench(home, own, shown["bench"], known, when, run_name or "")
+            mem = memory.merge_memory(home, own, shown["memory"], known)
+            bench = memory.merge_bench(home, own, shown["bench"], known)
         except (OSError, ValueError, KeyError) as error:
             self.log(f"{who}: could not keep what {run_name or 'the run'} changed in their memory: {error}")
             mem, bench = None, None
+            self.character_round["memory"]["problem"] = str(error)
         round_ = self.character_round
         if mem:
             round_["memory"]["preferred"] = mem.get("preferred") or round_["memory"].get("preferred", "")
@@ -1072,10 +1077,9 @@ class Rounds:
         for key, names in (bench or {}).items():
             round_["bench"][key] += names
         try:
-            with open(os.path.join(own, "entry.md"), encoding="utf-8") as f:
-                round_["words"] += f.read()
-        except OSError:
-            pass
+            round_["words"] += memory.words(own)
+        except OSError as error:
+            self.log(f"{who}: could not read what {run_name or 'the run'} said for their journal: {error}")
         shutil.rmtree(dest, ignore_errors=True)
 
     def _journal(self, who, name, header, round_, model, project, run_name, result, parts, known):

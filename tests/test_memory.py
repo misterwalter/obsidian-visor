@@ -2,6 +2,7 @@
 
 import datetime
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -114,14 +115,14 @@ class StageAndMergeTest(unittest.TestCase):
         self.assertEqual(sorted(bench), ["play.py"])
         self.assertFalse(os.path.exists(os.path.join(self.staged, "bench", "_tags.md")))
 
-    def test_pages_changed_added_and_taken_out_go_back_and_the_old_goes_to_the_attic(self):
+    def test_pages_changed_added_and_taken_out_go_back(self):
         known = {"canon"}
         shown = memory.stage_memory(self.home, self.staged, known)
         write(os.path.join(self.staged, "memory", "the-game.md"), "How the game goes: Q quits.\n")
         write(os.path.join(self.staged, "memory", "diary.md"), "Overwrite what I could not see.\n")
         write(os.path.join(self.staged, "memory.md"), "# Memory\n\n- [[controls]]: the keys\n")
         write(os.path.join(self.staged, "memory", "controls.md"), "WASD.\n")
-        report = memory.merge_memory(self.home, self.staged, shown, known, WHEN, "run7")
+        report = memory.merge_memory(self.home, self.staged, shown, known)
         self.assertEqual(report["pages"]["changed"], ["the-game"])
         self.assertEqual(report["pages"]["added"], ["controls", "diary 2"], "the hidden page stays as it was")
         self.assertEqual(report["removed"], ["- keep it short"])
@@ -129,34 +130,108 @@ class StageAndMergeTest(unittest.TestCase):
                          "---\ntags:\n  - from/journal\n---\nPrivate.\n")
         changed = read(os.path.join(self.home, "memory", "the-game.md"))
         self.assertEqual(memory.page_tags(changed), {"canon"})
-        attic = read(os.path.join(self.home, "attic", "2026-12.md"))
-        self.assertIn("How the game goes.", attic)
-        self.assertIn("- keep it short", attic)
+        self.assertNotIn("keep it short", read(os.path.join(self.home, "memory.md")))
         self.assertIn("- a secret #from/journal", read(os.path.join(self.home, "memory.md")))
-        memory.stage_past(self.home, os.path.join(self.tmp.name, "past"), set())
-        self.assertIn("keep it short", read(os.path.join(self.tmp.name, "past", "attic", "2026-12.md")))
+        shown = memory.stage_memory(self.home, self.staged + "2", known)
+        os.remove(os.path.join(self.staged + "2", "memory", "the-game.md"))
+        report = memory.merge_memory(self.home, self.staged + "2", shown, known)
+        self.assertEqual(report["pages"]["removed"], ["the-game"])
+        self.assertFalse(os.path.exists(os.path.join(self.home, "memory", "the-game.md")))
+        self.assertEqual(sorted(os.listdir(self.home)), ["bench", "memory", "memory.md"], "nothing else is kept of it")
+
+    def test_what_a_run_left_too_large_or_unreadable_is_not_taken_for_taken_out(self):
+        shown = memory.stage_memory(self.home, self.staged, set())
+        bench = memory.stage_bench(self.home, self.staged, set())
+        with open(os.path.join(self.staged, "memory", "the-game.md"), "wb") as f:
+            f.write(b"caf\xe9")
+        write(os.path.join(self.staged, "bench", "play.py"), "x" * (memory.BENCH_FILE_LIMIT + 1))
+        self.assertEqual(memory.merge_memory(self.home, self.staged, shown, set())["pages"]["removed"], [])
+        report = memory.merge_bench(self.home, self.staged, bench, set())
+        self.assertEqual((report["removed"], report["skipped"]), ([], ["play.py"]))
+        self.assertEqual(read(os.path.join(self.home, "memory", "the-game.md")), "How the game goes.\n")
+        self.assertEqual(read(os.path.join(self.home, "bench", "play.py")), "print('play')\n")
 
     def test_a_page_the_owner_changed_meanwhile_is_theirs_and_the_run_s_goes_beside_it(self):
         shown = memory.stage_memory(self.home, self.staged, set())
         write(os.path.join(self.home, "memory", "the-game.md"), "The owner's version.\n")
         write(os.path.join(self.staged, "memory", "the-game.md"), "The run's version.\n")
-        report = memory.merge_memory(self.home, self.staged, shown, set(), WHEN)
+        report = memory.merge_memory(self.home, self.staged, shown, set())
         self.assertEqual(read(os.path.join(self.home, "memory", "the-game.md")), "The owner's version.\n")
         self.assertEqual(read(os.path.join(self.home, "memory", "the-game 2.md")), "The run's version.\n")
         self.assertEqual(report["pages"]["added"], ["the-game 2"])
 
-    def test_the_bench_keeps_new_scripts_with_the_run_s_tags_and_shelves_what_it_dropped(self):
+    def test_the_bench_keeps_new_scripts_with_the_run_s_tags_and_drops_what_it_took_off(self):
         known = {"journal"}
         shown = memory.stage_bench(self.home, self.staged, known)
         write(os.path.join(self.staged, "bench", "move.sh"), "#!/bin/sh\necho move\n")
         os.chmod(os.path.join(self.staged, "bench", "move.sh"), 0o755)
         os.remove(os.path.join(self.staged, "bench", "play.py"))
-        report = memory.merge_bench(self.home, self.staged, shown, known, WHEN)
+        report = memory.merge_bench(self.home, self.staged, shown, known)
         self.assertEqual((report["added"], report["removed"]), (["move.sh"], ["play.py"]))
         self.assertTrue(os.access(os.path.join(self.home, "bench", "move.sh"), os.X_OK))
         self.assertFalse(os.path.exists(os.path.join(self.home, "bench", "play.py")))
-        self.assertTrue(os.path.exists(os.path.join(self.home, "attic", "bench", "2026-12-12 1430 play.py")))
         self.assertEqual(memory.bench_tags(self.home), {"peek.py": {"journal"}, "move.sh": {"journal"}})
+
+    def test_a_front_page_that_cannot_be_read_is_never_written_over(self):
+        front = os.path.join(self.home, "memory.md")
+        for n, broken in enumerate((b"# Memory\n\n- caf\xe9\n", b"# Memory\n\n" + b"- a fact\n" * 50_000)):
+            with open(front, "wb") as f:
+                f.write(broken)
+            self.assertIn("characters/Gordon/memory.md", memory.problem(self.home))
+            staged = self.staged + str(n)
+            shown = memory.stage_memory(self.home, staged, set())
+            write(os.path.join(staged, "memory.md"), "# Memory\n\n- new\n")
+            with self.assertRaises(OSError):
+                memory.merge_memory(self.home, staged, shown, set())
+            with open(front, "rb") as f:
+                self.assertEqual(f.read(), broken)
+        os.remove(front)
+        self.assertEqual(memory.problem(self.home), "", "none yet is no problem")
+        self.assertEqual(memory.front_page(self.home), memory.FRONT_START)
+
+    def test_a_run_cannot_make_the_front_page_too_long_to_read_again(self):
+        line = "- " + "a hidden fact " * 20 + "#from/journal\n"
+        write(os.path.join(self.home, "memory.md"), "# Memory\n\n" + line * 1300)
+        before = read(os.path.join(self.home, "memory.md"))
+        shown = memory.stage_memory(self.home, self.staged, set())
+        write(os.path.join(self.staged, "memory.md"), "# Memory\n\n" + ("- " + "new " * 75 + "\n") * 200)
+        with self.assertRaises(OSError):
+            memory.merge_memory(self.home, self.staged, shown, set())
+        self.assertEqual(read(os.path.join(self.home, "memory.md")), before)
+
+    def test_links_and_pipes_a_run_leaves_are_never_read(self):
+        secrets = os.path.join(self.tmp.name, "secrets")
+        write(os.path.join(secrets, "key.md"), "PRIVATE KEY\n")
+        for swap in ("a file at a time", "whole folders"):
+            staged = os.path.join(self.tmp.name, swap)
+            shown = memory.stage_memory(self.home, staged, set())
+            bench = memory.stage_bench(self.home, staged, set())
+            key = os.path.join(secrets, "key.md")
+            os.remove(os.path.join(staged, "memory.md"))
+            os.symlink(key, os.path.join(staged, "memory.md"))
+            os.symlink(key, os.path.join(staged, "entry.md"))
+            if swap == "whole folders":
+                for folder in ("memory", "bench"):
+                    shutil.rmtree(os.path.join(staged, folder))
+                    os.symlink(secrets, os.path.join(staged, folder))
+            else:
+                for folder in ("memory", "bench"):
+                    os.symlink(key, os.path.join(staged, folder, "x.md"))
+                    os.symlink(secrets, os.path.join(staged, folder, "deeper"))
+                os.mkfifo(os.path.join(staged, "memory", "pipe.md"))   # read, it would hang for good
+                os.chmod(os.path.join(staged, "memory"), 0o555)        # shut, so that it cannot be tidied
+            memory.merge_memory(self.home, staged, shown, set())
+            memory.merge_bench(self.home, staged, bench, set())
+            self.assertEqual(memory.words(staged), "")
+            for top, _, names in os.walk(self.home):
+                for name in names:
+                    self.assertNotIn("PRIVATE KEY", read(os.path.join(top, name)), name)
+            self.assertIn("- keep it short", read(os.path.join(self.home, "memory.md")), "a link is no front page")
+        self.assertEqual(read(os.path.join(secrets, "key.md")), "PRIVATE KEY\n", "what a link points to is left alone")
+
+    def test_a_run_s_own_words_are_kept_to_a_length(self):
+        write(os.path.join(self.staged, "entry.md"), "x" * 1_000_000)
+        self.assertEqual(len(memory.words(self.staged)), memory.WORDS_LIMIT)
 
     def test_a_journal_entry_has_visor_s_facts_their_words_and_the_run_s_tags(self):
         path = memory.journal_entry(self.home, WHEN, "playtest.md", ["round: agent", "exit 0"],
@@ -166,7 +241,7 @@ class StageAndMergeTest(unittest.TestCase):
         self.assertEqual(memory.page_tags(text), {"journal"})
         self.assertIn("- round: agent\n", text)
         self.assertIn("ten minutes again", text)
-        memory.stage_past(self.home, os.path.join(self.tmp.name, "past"), set())
+        memory.stage_journal(self.home, os.path.join(self.tmp.name, "past"), set())
         self.assertEqual(os.listdir(os.path.join(self.tmp.name, "past", "journal")), [], "tagged: not shown")
 
     def test_a_name_they_ask_for_on_their_front_page_is_told_once(self):
@@ -174,9 +249,9 @@ class StageAndMergeTest(unittest.TestCase):
         shown = memory.stage_memory(self.home, self.staged, set())
         with open(os.path.join(self.staged, "memory.md"), "a") as f:
             f.write("Preferred name: Gordie\n")
-        self.assertEqual(memory.merge_memory(self.home, self.staged, shown, set(), WHEN)["preferred"], "Gordie")
+        self.assertEqual(memory.merge_memory(self.home, self.staged, shown, set())["preferred"], "Gordie")
         shown = memory.stage_memory(self.home, self.staged, set())
-        self.assertEqual(memory.merge_memory(self.home, self.staged, shown, set(), WHEN)["preferred"], "",
+        self.assertEqual(memory.merge_memory(self.home, self.staged, shown, set())["preferred"], "",
                          "asked already: not told again")
         self.assertIn("**Gordon would like to be called Gordie.**",
                       memory.said("Gordon", {"added": [], "removed": [], "preferred": "Gordie",

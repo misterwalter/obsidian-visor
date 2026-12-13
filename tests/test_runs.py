@@ -42,6 +42,23 @@ class Names(unittest.TestCase):
     def test_a_name_with_nothing_safe_in_it_still_makes_one(self):
         self.assertEqual(runs.new("???", ":::", "pi", self.work, self.results, WHEN), f"run-model-pi-{WHEN}")
 
+    def test_a_conversation_is_carried_on_only_from_a_plain_file(self):
+        kept = os.path.join(self.results, "run1", "harness-log")
+        os.makedirs(os.path.join(kept, "earlier"))
+        self.assertIsNone(runs.conversation(self.results, "run1"))
+        secret, saved = os.path.join(self.tmp.name, "secret"), os.path.join(kept, "session.jsonl")
+        with open(secret, "w") as f:
+            f.write("PRIVATE KEY")
+        asked = lambda: subprocess.run([sys.executable, os.path.join(HERE, "runs.py"), "conversation", self.results, "run1"],
+                                       capture_output=True, text=True, timeout=20)
+        os.symlink(secret, saved)
+        self.assertIsNone(runs.conversation(self.results, "run1"), "a link would be copied into the next run's wall")
+        self.assertEqual((asked().returncode, asked().stdout), (1, ""))
+        os.remove(saved)
+        with open(saved, "w") as f:
+            f.write("{}\n")
+        self.assertEqual((asked().returncode, asked().stdout), (0, saved))
+
     def test_two_runs_in_one_minute_are_numbered_and_each_gets_its_own_folder(self):
         first = runs.new("chat", "writer", "pi", self.work, self.results, WHEN)
         second = runs.new("chat", "writer", "pi", self.work, self.results, WHEN)

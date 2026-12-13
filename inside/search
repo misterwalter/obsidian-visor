@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-# Search what you can read for words: your memory, journal, attic and records, and what the owner lets this run
+# Search what you can read for words: your memory, journal and records, and what the owner lets this run
 # read. Short answers, a line each, the best first: read a file's lines around one with your read tool.
 #
 #   search controls quit                   every line with those words, the most of them first
-#   search --in journal "level two"        one place: memory, journal, attic, records, bench, or a source's name
+#   search --in journal "level two"        one place: memory, journal, records, bench, or a source's name
 #   search --more save                     up to 60 lines, not 15
 #
 # Words are matched in any case, a quoted phrase as it stands.
@@ -12,7 +12,7 @@ import re
 import sys
 
 PLACES = {"memory": ["/run/self/memory.md", "/run/self/memory"], "journal": ["/run/self/journal"],
-          "attic": ["/run/self/attic"], "records": ["/run/self/records"], "bench": ["/run/self/bench"]}
+          "records": ["/run/self/records"], "bench": ["/run/self/bench"]}
 TEXT = (".md", ".txt", ".py", ".sh", ".json", ".jsonl", ".csv", ".log", ".org", ".gd", ".js", ".lua")
 
 

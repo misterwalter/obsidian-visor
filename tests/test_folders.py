@@ -98,6 +98,22 @@ class FoldersTest(unittest.TestCase):
         folders.snapshot(self.folder)
         self.assertEqual(count(), 2)
 
+    def test_a_link_the_run_left_is_never_followed(self):
+        secret = os.path.join(self.root, "secret")
+        with open(secret, "w") as f:
+            f.write("PRIVATE KEY")
+        work = self.run_writes("run1", {"Chapter5a.md": "Chapter five.\n", "Chapter4a.md": None})
+        os.symlink(secret, os.path.join(work, "Notes.md"))
+        os.symlink(secret, os.path.join(work, "Chapter4a.md"))
+        self.git("add", "-A", cwd=work)
+        self.git("commit", "--quiet", "-m", "links", cwd=work)
+        lines = folders.deliver(work, self.folder)
+        self.assertIn("- NOT DELIVERED: `Notes.md`: it is not a plain file", lines)
+        self.assertIn("- NOT DELIVERED: `Chapter4a.md`: it is not a plain file", lines)
+        self.assertEqual(sorted(n for n in os.listdir(self.folder) if n.endswith(".md")),
+                         ["Chapter4a.md", "Chapter5a.md", "Story Bible.md"])
+        self.assertEqual(self.read("Chapter4a.md"), "The owner's chapter four.\n")
+
     def test_a_new_file_is_copied_and_a_changed_one_becomes_the_next_draft(self):
         work = self.run_writes("run1", {"Chapter5a.md": "Chapter five.\n",
                                         "Chapter4a.md": "The bot's chapter four.\n",

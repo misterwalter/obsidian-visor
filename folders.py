@@ -129,6 +129,10 @@ def deliver(work, folder):
         if status == "D":
             lines.append(f"- left alone: `{rel}`, which the run deleted")
             continue
+        if os.path.islink(source) or not os.path.isfile(source):
+            # Copied, a link would bring in whatever it leads to on this machine, outside the agent's wall.
+            lines.append(f"- NOT DELIVERED: `{rel}`: it is not a plain file")
+            continue
         out = outside_canon(rel)
         stem = os.path.splitext(os.path.basename(rel))[0]
         if status == "A" and stem[-1:].isdigit():

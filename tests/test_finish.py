@@ -7,6 +7,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -42,6 +43,29 @@ class FinishTest(unittest.TestCase):
         self.finish(stdin="Line one.\nLine two.\n")
         self.assertEqual(self.message(), "Line one.\nLine two.\n", "the last one given")
         self.assertEqual(os.listdir(self.finish_dir), ["message"], "no half-written message is left")
+
+    def test_a_link_or_a_pipe_left_in_place_of_the_message_is_never_read(self):
+        secret, final = os.path.join(self.tmp.name, "secret"), os.path.join(self.tmp.name, "final.md")
+        with open(secret, "w") as f:
+            f.write("PRIVATE KEY")
+        message = os.path.join(self.finish_dir, "message")
+        def ended():
+            with open(final, "w") as f:
+                f.write("Done.\n")
+            done = subprocess.run([sys.executable, os.path.join(HERE, "talk.py"), "finished", final, message],
+                                  capture_output=True, text=True, timeout=20)
+            with open(final) as f:
+                return done.returncode, f.read()
+        os.symlink(secret, message)
+        self.assertEqual(ended(), (1, "Done.\n"), "what it said in its reply stands")
+        os.remove(message)
+        os.mkfifo(message)
+        self.assertEqual(ended(), (1, "Done.\n"))
+        os.remove(message)
+        self.finish("Added the test.")
+        self.assertEqual(ended(), (0, "Done.\n\nAdded the test.\n"))
+        self.finish("Done. Added the test.")
+        self.assertEqual(ended(), (0, "Done. Added the test.\n"), "said once")
 
     def test_nothing_empty_or_too_long_and_without_the_folder_it_says_how_to_end(self):
         self.assertEqual(self.finish("   ").returncode, 2)

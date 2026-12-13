@@ -647,9 +647,7 @@ class DispatchTest(unittest.TestCase):
         self.assertNotIn("Nor this", note, "the script ends where the narrator speaks for the owner")
         # What each remembered is back in their own folder.
         self.assertEqual(open(os.path.join(self.tasks, "characters", "Mara", "memory.md")).read(), "# Memory\n\n- The owner asked about Tom.\n")
-        (attic,) = os.listdir(os.path.join(self.tasks, "characters", "Mara", "attic"))
-        self.assertIn("- The owner brings a flask.", open(os.path.join(self.tasks, "characters", "Mara", "attic", attic)).read(),
-                      "the line the narrator dropped is kept in her attic")
+        self.assertFalse(os.path.exists(os.path.join(self.tasks, "characters", "Mara", "attic")))
         self.assertEqual(open(os.path.join(self.tasks, "characters", "Tom", "memory", "the-boat.md")).read(), "It was late.\n")
 
     def test_separate_minds_each_run_as_themselves_and_the_note_grows_a_turn_at_a_time(self):
@@ -4367,6 +4365,41 @@ class DispatchTest(unittest.TestCase):
         self.note("inbox", "story.md", "Project: story\nAgent: look back on the world\nCharacter: Gordon\n")
         self.d.once()
         self.assertIn("records/chats/Story night.md", self.character_of(1)["files"], "on the story itself, it is his")
+
+    def test_a_memory_that_cannot_be_read_hands_the_note_or_the_chat_back_and_is_left_alone(self):
+        self.character("Gordon", "A playtester.", model="writer")
+        front = os.path.join(self.tasks, "characters", "Gordon", "memory.md")
+        with open(front, "wb") as f:
+            f.write(b"# Memory\n\n- caf\xe9\n")
+        self.note("inbox", "look.md", "Agent: look\nCharacter: Gordon\n")
+        self.note("inbox", "talk.md", "Chat: Gordon\n\n## You\nHello.\n")
+        self.d.once()
+        self.d.once()
+        self.assertEqual(self.calls_made(), [], "nothing is run on it")
+        for note in ("look.md", "talk.md"):
+            self.assertIn("cannot read Gordon's memory", self.read("output", note))
+        with open(front, "rb") as f:
+            self.assertEqual(f.read(), b"# Memory\n\n- caf\xe9\n")
+
+    def test_a_link_or_a_pipe_left_for_tell_is_never_read_and_the_next_message_still_comes(self):
+        out = os.path.join(self.results, "run")
+        told = os.path.join(out, "told")
+        os.makedirs(told)
+        secret = os.path.join(self.results, "secret")
+        with open(secret, "w") as f:
+            f.write("PRIVATE KEY")
+        os.symlink(secret, os.path.join(told, "1.md"))
+        os.mkfifo(os.path.join(told, "2.md"))   # read, it would hang visor for good
+        os.mkdir(os.path.join(told, "3.md"))
+        with open(os.path.join(told, "4.md"), "w") as f:
+            f.write("Which save format?\n")
+        self.note("working", "game.md", "Agent: look\n")
+        note, log = os.path.join(self.tasks, "working", "game.md"), os.path.join(self.results, "log.md")
+        self.d._talk(note, out, {"told": set(), "read": set()}, log)
+        with open(note) as f:
+            text = f.read()
+        self.assertNotIn("PRIVATE KEY", text)
+        self.assertIn("Which save format?", text)
 
     def test_a_character_visor_does_not_know_hands_the_note_back(self):
         self.note("inbox", "who.md", "Agent: anything\nCharacter: Nobody\n")

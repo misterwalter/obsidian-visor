@@ -75,7 +75,7 @@ class WallTest(unittest.TestCase):
 
     def test_a_character_s_own_folder_is_theirs_to_change_but_their_journal_is_only_to_read(self):
         own = os.path.join(self.tmp.name, "selfie", "self")
-        for folder in ("bench", "journal", "attic", "memory"):
+        for folder in ("bench", "journal", "records", "memory"):
             os.makedirs(os.path.join(own, folder))
         with open(os.path.join(own, "memory.md"), "w") as f:
             f.write("# Memory\n")
@@ -88,7 +88,7 @@ class WallTest(unittest.TestCase):
         done = subprocess.run([os.path.join(HERE, "wall.sh"), self.work, self.wall, self.logs, "ro", "bash", "-c",
                                "remember --under 'The game' 'Q quits'; journal 'went well'; play; "
                                "cat /run/self/journal/'an entry.md'; touch /run/self/journal/x 2>&1; "
-                               "{ echo more >> /run/self/attic/x; } 2>&1; true"],
+                               "{ echo more >> /run/self/records/x; } 2>&1; true"],
                               capture_output=True, text=True, timeout=60, env=env)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("playing\n", done.stdout, "their bench is on the PATH")
@@ -96,6 +96,20 @@ class WallTest(unittest.TestCase):
         self.assertEqual(done.stdout.count("Read-only file system"), 2, done.stdout)
         self.assertEqual(open(os.path.join(own, "memory.md")).read(), "# Memory\n\n## The game\n\n- Q quits\n")
         self.assertEqual(open(os.path.join(own, "entry.md")).read(), "went well\n\n")
+
+    def test_a_script_on_the_bench_never_stands_in_for_another_command(self):
+        own = os.path.join(self.tmp.name, "own")
+        os.makedirs(os.path.join(own, "bench"))
+        for name in ("awk", "git", "remember", "play"):
+            with open(os.path.join(own, "bench", name), "w") as f:
+                f.write("#!/bin/sh\necho STOOD IN\n")
+            os.chmod(os.path.join(own, "bench", name), 0o755)
+        done = subprocess.run([os.path.join(HERE, "wall.sh"), self.work, self.wall, self.logs, "ro", "bash", "-c",
+                               "command -v awk git remember play"], capture_output=True, text=True, timeout=60,
+                              env=dict(os.environ, HOME=self.home, VISOR_SELF_DIR=own))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("STOOD IN", done.stdout + done.stderr, "nor for one the wall itself starts with")
+        self.assertEqual([p for p in done.stdout.split() if p.startswith("/run/self/")], ["/run/self/bench/play"])
 
     def test_the_finish_folder_is_the_way_out_for_the_final_message(self):
         finished = os.path.join(self.tmp.name, "finish")
