@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Your words for this run's journal entry: how it went for you, what you would tell yourself next time.
+#
+#   journal "The controls beat me for ten minutes again; bench/play.py fixed it."
+#
+# Visor writes the entry when the run ends: the facts it knows (the task, how long, what changed, the tests),
+# then what you said here. A sentence or two is plenty. Said more than once, each is kept, in order.
+# Up to 4000 characters in all.
+[ "${1:-}" = --help ] && { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0; }  # its header, above, says how
+set -u
+FILE=/run/self/entry.md
+LIMIT=4000
+[ -d /run/self ] && [ -w /run/self ] || { echo "journal: this run keeps no journal" >&2; exit 2; }
+if [ $# -gt 0 ]; then text="$*"; else text="$(cat)"; fi
+[ -n "${text//[[:space:]]/}" ] || { echo "journal: say something: journal \"how it went\"" >&2; exit 2; }
+had=0; [ -f "$FILE" ] && had="$(wc -c < "$FILE")"
+[ $((had + ${#text})) -le "$LIMIT" ] || { echo "journal: that is over $LIMIT characters in all; keep it short" >&2; exit 2; }
+printf '%s\n\n' "$text" >> "$FILE" && echo "kept for this run's journal entry." \
+  || { echo "journal: could not keep it" >&2; exit 1; }

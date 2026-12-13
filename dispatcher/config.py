@@ -19,6 +19,7 @@ import livelog
 import media
 import models
 import own_ollama
+import owner
 import projects
 import latents
 import retention
@@ -82,8 +83,15 @@ class Config:
         self.chosen_fast_decoder = visor.get("fast_decoder", "fast-decoder").strip().lower()
         self.chosen_full_decoder = visor.get("full_decoder", "full-decoder").strip().lower()
         self.runner = visor.get("runner", os.path.join(HERE, "visor-run.sh"))
-        self.results = visor.get("results", "/srv/code/results")
+        # Each run's record, and each errand's folder kept from one run to the next (`- [x] Persistent Workspace`):
+        # in the notes, for the owner to see what is on the server. Visor's, not notes: nothing looks for a note
+        # there (apart). The working copies of repositories, clones with their history, stay on the server.
+        self.results = visor.get("results", os.path.join(self.tasks, "results"))
         self.work = visor.get("work", "/srv/code/work")
+        self.workspaces = visor.get("workspaces", os.path.join(self.tasks, "workspaces"))
+        # Who the server is for, as the models are told (owner.py): VISOR.md's `## You` sets them.
+        self.owner_name = visor.get("preferred_name", "").strip()
+        self.owner_pronouns = visor.get("pronouns", "").strip()
         # Each folder project's history, kept outside its folder (folders.py).
         self.folders = visor.get("folders", "/srv/code/folders")
         # Live logs: what each run is doing, readable in the notes while it goes.
@@ -274,7 +282,8 @@ class Config:
             return
         changed, problems, listed = ({}, [], []) if text is None else projects.read_panel(text, project, models)
         for key, value in changed.items():
-            was = projects.own_model(project, models) if key == "model" else project.get(key) or "nothing"
+            was = (projects.own_model(project, models) if key == "model" else
+                   project.get(key) or ("no" if key == "private" else "nothing"))
             label = (projects.REACH[key][0] if key in projects.REACH else
                      retention.LINE if key == retention.KEY else key.capitalize())
             listed.append(f"- {_stamp()}: {label}, {was} → {value or 'nothing'}")
@@ -401,6 +410,11 @@ class Config:
         settings_ = self.project_settings(project)
         return tuple((header[key] or "").strip() or settings_.get(key, "") for key in ("lan", "loopback"))
 
+    def apart(self):
+        """The folders in the notes folder that hold visor's records, not notes: a run's record and an errand's kept
+        folder. Nothing that looks for a note looks there, and no gallery is made there."""
+        return {os.path.realpath(p) for p in (self.results, self.workspaces)}
+
     def folder(self, name):
         return os.path.join(self.tasks, name)
 
@@ -431,6 +445,12 @@ class Config:
         """self.narrate (game.ask), with what the model thought kept in a live log, folded, before whatever the
         caller writes of its answer: kept too when the answer is stopped or fails. log None keeps nothing."""
         thought = []
+        if len(args) >= 3 and isinstance(args[2], list) and (self.owner_name or self.owner_pronouns):
+            # Visor's instructions, the system messages, name the person the server is for (owner.py); what the
+            # notes hold, in the others, is left as it is.
+            told = owner.about(self.owner_name, self.owner_pronouns)
+            args = (args[0], args[1], [dict(m, content=told + "\n" + owner.named(m["content"], self.owner_name))
+                                       if m.get("role") == "system" else m for m in args[2]]) + tuple(args[3:])
         try:
             return self.narrate(*args, thinking=thought, **kwargs)
         finally:

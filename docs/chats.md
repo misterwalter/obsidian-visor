@@ -13,9 +13,13 @@ folder made by hand is given whatever of those it lacks.
 after them (`characters/Mara/Mara.md`, so that `[[Mara]]` finds it), is visor's
 note for it, kept the way a project's is: settings as groups of tick
 boxes (`Model`, `Thinking`, `Image`, `Quality`, `Web`, `Safe search`, `Chan`),
-their `Tripcode:` on the forum, the typed lines `Speak:`, `LAN:` and
-`Loopback:`, then who they are and how they look, in the owner's words. Its
-`memory.md` and the pages in `memory/` are the character's own. A character is
+their `Tripcode:` on the forum, the typed lines `Pronouns:`, `Speak:`, `LAN:`
+and `Loopback:`, then who they are and how they look, in the owner's words. Its
+`memory.md` and the pages in `memory/` are the character's own. Their pronouns
+are told to them and to everyone in a chat with them; a `Preferred name:` line
+they add to their front page asks to be called something else, which visor
+logs, and says in the reply of a note they worked on. Renaming them, their
+folder and note, is the owner's to do. A character is
 the same in every chat; a line in a chat note overrides the same setting of
 everyone present, for that chat. A name visor does not know gets their own note
 made for them, and the note comes back. A folder renamed in Obsidian keeps the
@@ -62,8 +66,13 @@ in the notes app, there for the other characters, and never read aloud.
 
 **Memory** is a small wiki the character keeps: the front page, `memory.md`, is
 put in front of it every turn; longer pages in `memory/` are linked from it by
-name and read when the talk turns to them. After a turn the front page and the
-pages are copied back, and nothing else.
+name and read when the talk turns to them. It adds a line with `remember` and
+changes one with the edit tool, never rewriting the whole page, which is slow.
+A turn is given a copy of the memory as the chat may know it, and what it
+changed is put back after it (`memory.py`): a line taken out goes to the
+character's `attic/`, and what was learned in a chat set in a private project's
+world is tagged with it. It is the same memory they work with on notes
+(`Character:`, in `dispatcher.md`).
 
 **A setting.** `Project: <name>` on a chat note sets it in the world of a folder
 project, as the project's `canon/` folder has it. The dispatcher gathers the

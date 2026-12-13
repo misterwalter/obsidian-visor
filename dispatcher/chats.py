@@ -1,6 +1,7 @@
 """Chats and characters: a note is one conversation, with one character or several (chat.py,
 characters.py); each character a folder with their own note and memory."""
 
+import collections
 import glob
 import json
 import os
@@ -13,6 +14,7 @@ import characters
 import chat
 import game
 import media
+import memory
 import models
 import network
 import notefiles
@@ -489,6 +491,114 @@ class Chats:
         reply = chat.with_pictures_described((result["message"] or "").strip(), pictures)
         return run_name, exit_code, result, reply
 
+    def _chat_known(self, plan):
+        """What a chat knows besides what anyone may (memory.py): the world it is set in, when its project is
+        private."""
+        found = (plan.get("setting") or {}).get("name")
+        return [memory.tag(found)] if found and (self.projects.get(found) or {}).get("private") == "yes" else []
+
+    def _stage_chat_self(self, who, into, known, keep_note=True):
+        """A character's folder for a chat turn, at `into`: what the owner left there, and their memory as the chat
+        may know it (memory.stage_memory); not their journal, attic or bench. Returns what was shown."""
+        home = os.path.join(self.characters_folder, who)
+        skip = {characters.MEMORY, characters.MEMORY_FOLDER, memory.JOURNAL, memory.ATTIC, memory.BENCH}
+        if not keep_note:
+            skip.add(os.path.basename(characters.note_path(home)))
+        shutil.copytree(home, into, ignore=lambda folder, names: [
+            n for n in names if n.startswith(".") or (os.path.samefile(folder, home) and n in skip)])
+        return memory.stage_memory(home, into, known)
+
+    def _merge_chat_self(self, who, into, shown, known, run_name, keep=False):
+        """What a chat turn changed of a character's memory, put back into their folder (memory.merge_memory)."""
+        try:
+            changed = memory.merge_memory(os.path.join(self.characters_folder, who), into, shown, known,
+                                          memory.now(self.now()), run_name or "")
+            if changed["preferred"]:
+                self.log(f"{who} would like to be called {changed['preferred']}: their memory's front page says so")
+        except (OSError, ValueError, KeyError) as error:
+            self.log(f"{who}: could not keep what {run_name or 'the turn'} changed in their memory: {error}")
+        if not keep:
+            shutil.rmtree(into, ignore_errors=True)
+
+    def _records_of(self, who):
+        """What a character took part in, as visor keeps it, for them to read (memory.py): the chats they are in,
+        the games and Opera games they played, their time on the board. A list of (the file, where it goes in
+        their records/, its tags): a chat or a game set in a private project is tagged with it."""
+        low, found = who.lower(), []
+        def tags_of(project):
+            project = (project or "").strip()
+            hit = {k.lower(): k for k in self.projects}.get(project.lower()) if project else None
+            return [memory.tag(hit)] if hit and self.projects[hit].get("private") == "yes" else []
+        def named(said):
+            items = said if isinstance(said, list) else re.split(r",|;|\band\b", said or "")
+            return {settings.named(n).strip().lower() for n in items if n and settings.named(n).strip()}
+        passed = {os.path.realpath(p) for p in (self.logs, self.characters_folder, self.games_folder, self.opera_folder,
+                                                self.media_folder, self.samples_folder)} | self.apart()
+        for top, dirs, files in os.walk(self.tasks):
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and os.path.realpath(os.path.join(top, d)) not in passed)
+            for filename in sorted(files):
+                if not notefiles.is_note(filename):
+                    continue
+                path = os.path.join(top, filename)
+                try:
+                    with open(path, encoding="utf-8", errors="replace") as f:
+                        head = f.read(4000)
+                except OSError:
+                    continue
+                if not re.search(r"(?im)^chat\s*:", head):
+                    continue
+                header = parse_header(split_note(head)[0])
+                if header["round"] == "chat" and low in named(header["round text"]):
+                    found.append((path, os.path.join("chats", filename), tags_of(header.get("project"))))
+        for name, story in self.games():
+            try:
+                with open(story, encoding="utf-8", errors="replace") as f:
+                    header = parse_header(split_note(f.read())[0])
+            except OSError:
+                continue
+            if low in named(header.get("characters")):
+                tags = tags_of(header.get("project"))
+                found.append((story, os.path.join("games", name + ".md"), tags))
+                kept = os.path.join(self.games_folder, name, game.MEMORY)
+                if os.path.isfile(kept):
+                    found.append((kept, os.path.join("games", name + " - memory.md"), tags))
+        for name, page in self.operas():
+            state = self._opera_load(name) or {}
+            if low in {str(p).lower() for p in (state.get("players") or {}).values() if p}:
+                found.append((page, os.path.join("operas", name + ".md"), []))
+                history = os.path.join(self.opera_folder, name, "history.md")
+                if os.path.isfile(history):
+                    found.append((history, os.path.join("operas", name + " - history.md"), []))
+        home = os.path.join(self.characters_folder, who)
+        for kept in (board.NOTES, board.LOG):
+            if os.path.isfile(os.path.join(home, kept)):
+                found.append((os.path.join(home, kept), os.path.join("board", kept), []))
+        for sub in (board.THREADS, board.FINDS):
+            folder = os.path.join(home, sub)
+            if os.path.isdir(folder):
+                for top, dirs, files in os.walk(folder):
+                    dirs[:] = [d for d in dirs if not d.startswith(".")]
+                    found += [(os.path.join(top, f), os.path.join("board", os.path.relpath(os.path.join(top, f), home)), [])
+                              for f in files if notefiles.is_note(f)]
+        return found
+
+    def stage_records(self, who, into, known):
+        """A copy of a character's records that a run knowing `known` may read, into `into`/records. Returns how
+        many of each kind."""
+        counts = collections.Counter()
+        for source, rel, tags in self._records_of(who):
+            if not memory.shown(tags, known):
+                continue
+            target = os.path.join(into, memory.RECORDS, rel)
+            try:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                shutil.copyfile(source, target)
+            except OSError:
+                continue
+            counts[rel.split(os.sep, 1)[0]] += 1
+        os.makedirs(os.path.join(into, memory.RECORDS), exist_ok=True)
+        return dict(counts)
+
     def _board_context(self, who):
         """What a character has of their time on the board, for a chat: their notes and latest visits."""
         home = os.path.join(self.characters_folder, who)
@@ -547,13 +657,20 @@ class Chats:
             if who == chat.YOU:
                 break
             own = plan["each"][who]
-            home = os.path.join(self.characters_folder, who)
+            # Their folder as this chat may know it (memory.py): what they remember is put back after the turn.
+            home = os.path.join(self.state_dir, "selves", slug(name)[:20] + "-" + slug(who))
+            shutil.rmtree(home, ignore_errors=True)
+            shown = self._stage_chat_self(who, home, self._chat_known(plan))
             persona = chat.persona(who, people[who], {n: people[n] for n in present if n != who}, plan["scene"],
                                    plan.get("setting"))
             heard = lambda carries_on: chat.since(conversation, who) if carries_on else conversation
-            run_name, exit_code, result, reply = self._run_chat(
-                name, path, state, who, who, own["model"], home, persona, heard,
-                self._cast_file(name, who, [who], plan), self._setting_flags(plan), own)
+            run_name = None
+            try:
+                run_name, exit_code, result, reply = self._run_chat(
+                    name, path, state, who, who, own["model"], home, persona, heard,
+                    self._cast_file(name, who, [who], plan), self._setting_flags(plan), own)
+            finally:
+                self._merge_chat_self(who, home, shown, self._chat_known(plan), run_name)
             failed = self._failed(run_name, exit_code, result, reply)
             said_ = "\n\n".join(part for part in (reply, failed) if part)
             conversation.append((who, said_))
@@ -570,26 +687,22 @@ class Chats:
         host = plan["each"][present[0]]   # the first named sets what the narrator runs with
         room = os.path.join(self.state_dir, "rooms", slug(name))
         shutil.rmtree(room, ignore_errors=True)
-        for who in present:
-            home = os.path.join(self.characters_folder, who)
-            shutil.copytree(home, os.path.join(room, who), ignore=shutil.ignore_patterns(os.path.basename(characters.note_path(home)), ".*"))
+        known = self._chat_known(plan)
+        shown = {who: self._stage_chat_self(who, os.path.join(room, who), known, keep_note=False) for who in present}
         def heard(carries_on):
             if not carries_on:
                 return conversation
             last = max((i for i, (who, _) in enumerate(conversation) if who != chat.YOU), default=-1)
             return conversation[last + 1:]
-        run_name, exit_code, result, reply = self._run_chat(
-            name, path, state, "narrator", "narrator", host["model"], room,
-            chat.cast(present, people, plan["scene"], plan["turns"], plan.get("setting")), heard,
-            self._cast_file(name, present[0], present, plan), ["--narrator"] + self._setting_flags(plan), host)
-        for who in present:
-            for kept in [os.path.join(who, "memory.md")] + sorted(
-                    p for p in glob.glob(os.path.join(room, who, "memory", "*.md")) if notefiles.is_note(p)):
-                kept = os.path.relpath(kept, room) if os.path.isabs(kept) else kept
-                if os.path.isfile(os.path.join(room, kept)):
-                    target = os.path.join(self.characters_folder, kept)
-                    os.makedirs(os.path.dirname(target), exist_ok=True)
-                    copy_in(os.path.join(room, kept), target)
+        run_name = None
+        try:
+            run_name, exit_code, result, reply = self._run_chat(
+                name, path, state, "narrator", "narrator", host["model"], room,
+                chat.cast(present, people, plan["scene"], plan["turns"], plan.get("setting")), heard,
+                self._cast_file(name, present[0], present, plan), ["--narrator"] + self._setting_flags(plan), host)
+        finally:
+            for who in present:
+                self._merge_chat_self(who, os.path.join(room, who), shown[who], known, run_name, keep=True)
         failed = self._failed(run_name, exit_code, result, reply)
         speeches = chat.script(reply, present)[:plan["turns"]]
         if failed:

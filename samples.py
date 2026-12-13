@@ -166,8 +166,13 @@ def _rows(ctx, *extra, project_row=None):
             project_row or f"| `Project: <name>` | Which project. Visor knows: {ctx['project_list']}. | The note comes "
             "back to you with an error. |"]
     rows += list(extra)
-    rows += ["| `Model: <model>` | Which model does the work: one from the list below. | The project's own "
-             "setting, else the default model in `VISOR.md`. |",
+    rows += ["| `Model: <model>` | Which model does the work: one from the list below. | The character's own, "
+             "with `Character:`; else the project's own setting, else the default model in `VISOR.md`. |",
+             "| `Character: <name>` | A character from `characters/` does the work, as themselves, with their own "
+             "memory: what they remember, the scripts on their bench, their journal, the chats and games they were "
+             "in. They keep it as they go, and the reply says what they added. What they learn while reading your "
+             "sources (`Browse:`) or on a private project is tagged so, and kept from runs that have neither. | "
+             "Nobody in particular: the agent remembers nothing from run to run. |",
              "| `Thinking: yes` or `no`, or `low`, `medium`, `high` | Whether the model thinks before it answers, and "
              "how hard. Its thinking appears in the live log. Slower. Only for a model whose note has "
              "`Thinks` ticked. | The project's own setting, else no thinking. |",
@@ -273,6 +278,11 @@ def write(ctx):
     return _header(dict(ctx, project=folder), "Write: ", canon=True) + guide("How a Write note works", body + "\n\n" + WAITS_SAID)
 
 
+KEEP_ROW = ("| `Persistent Workspace`, a box | With no project: the errand's folder is kept for its next run, which "
+            "starts with what this one left in it, its notes to itself among them. For an errand that goes on: a "
+            "daily one, or one you send again. | Unticked: an empty folder each run, deleted when it ends. |")
+
+
 def agent(ctx):
     project_row = (f"| `Project: <name>` | A project to work on, if the errand needs one. Visor knows: "
                    f"{ctx['project_list']}. On a repository, what it changes goes on a branch of its own and is pushed, "
@@ -283,8 +293,10 @@ def agent(ctx):
         "network, something to fetch or make. It works with the shell and whatever the note gives it (`Web:`, "
         "`LAN:`, `Browse:` and the rest), and answers in the note. Say what you want after `Agent:`, or below the "
         "boxes. " + COPY,
-        _rows(ctx, BRANCH_ROW, CANON_ROW, project_row=project_row),
-        "**Files.** With no project, the agent starts in an empty folder of its own, deleted when the round ends. "
+        _rows(ctx, BRANCH_ROW, CANON_ROW, KEEP_ROW, project_row=project_row),
+        "**Files.** With no project, the agent starts in an empty folder of its own, deleted when the round ends, "
+        "unless `Persistent Workspace` is ticked: then the folder is kept, and each run starts in it as the last "
+        "one left it. "
         "What it should hand you (a picture, a list, a page it found) it shows: each comes into "
         "`tasks/media/<this note's name>/` and is embedded in the reply. With a project, what it changes stays in "
         "the project, and what it shows goes in the project's `shown/` folder. `Repeat: daily` with `Web` ticked "

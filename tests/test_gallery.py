@@ -78,6 +78,14 @@ class GalleryTest(unittest.TestCase):
         self.assertEqual(self.read("outer", "inner", "_gallery.md"), "![[outer/inner/pic.jpg]]\n")
         self.assertEqual(self.read("PICS", "_gallery.md"), "![[PICS/Shot.PNG]]\n")
 
+    def test_visor_s_records_in_the_notes_get_no_gallery(self):
+        self.make("workspaces/garden/plot.png", "results/run1/shot.png", "shots/a.png")
+        skip = {os.path.realpath(os.path.join(self.root, f)) for f in ("workspaces", "results")}
+        gallery.apply(self.root, self.put, skip=skip)
+        for apart in (("workspaces", "garden"), ("results", "run1"), ("workspaces",), ("results",)):
+            self.assertFalse(os.path.exists(os.path.join(self.root, *apart, "_gallery.md")), apart)
+        self.assertEqual(self.read("shots", "_gallery.md"), "![[shots/a.png]]\n")
+
     def test_visor_s_gallery_in_a_folder_with_no_picture_goes(self):
         self.make("notes/a.md")
         write(os.path.join(self.root, "notes", "_gallery.md"), "![[notes/a.md]]\n")
@@ -169,6 +177,7 @@ class KeepingTest(unittest.TestCase):
         self.logged = []
         self.d = Galleries()
         self.d.tasks, self.d.galleries, self.d.log = self.tmp.name, True, self.logged.append
+        self.d.apart = lambda: set()   # visor's records kept in the notes: none here
 
     def tearDown(self):
         self.tmp.cleanup()

@@ -28,7 +28,7 @@ class Galleries:
             self._gallery_known, self._gallery_read, self._gallery_on = {}, now, on
         elif not on:
             return  # taken away already; looked at again within the hour
-        done = gallery.apply(self.tasks, write_file, on=on, known=self._gallery_known)
+        done = gallery.apply(self.tasks, write_file, on=on, known=self._gallery_known, skip=self.apart())
         if done["written"] or done["removed"]:
             self.log(f"galleries: {done['written']} written, {done['removed']} taken away")
         said = getattr(self, "_gallery_said", set())

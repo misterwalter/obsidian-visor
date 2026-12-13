@@ -17,6 +17,7 @@ import board
 import chat
 import kinds
 import livelog
+import memory
 import models
 import network
 import notefiles
@@ -120,8 +121,13 @@ class Rounds:
                 self.log(f"{project}: could not read its own note: {error}")
         if header["problems"]:
             return None, None, None, "visor could not read the top of the note: " + " ".join(header["problems"])
+        who, character, problem = self._character_of(header)
+        if problem:
+            return None, None, None, problem
         said_thinking, said_web, said_chan = self._for_this_note(header, project)
-        model = (header["model"] or self._model_of(project)).strip().lower()
+        # A note that names no model is done on the character's own, when it names one visor has.
+        theirs = ((character or {}).get("model") or "").strip().lower()
+        model = (header["model"] or (theirs if theirs in self.models else "") or self._model_of(project)).strip().lower()
         if model not in self.models:
             known = ", ".join(sorted(self.models)) or "none yet"
             return None, None, None, f"`Model: {header['model'] or model}` is not one visor knows: use {known}."
@@ -278,7 +284,13 @@ class Rounds:
         reading = self._reading_asked(header)[0]
         given_tools = self._tools_asked(header, project)[0]
         own = (header["self-directed"] or "no").strip().lower() in YES and round_ == "build"
-        chan_as = (header["chan as"] or "").strip()
+        # An errand with no project whose folder is kept for its next run, under the note's name.
+        keep = (os.path.join(self.workspaces, slug(name)) if round_ == "agent" and not project
+                and (header["persistent workspace"] or "no").strip().lower() in YES else "")
+        # A character does the work as themselves: their memory in front of them, and on the board, their name.
+        who, character, _ = self._character_of(header)
+        known = self._known_tags(reading, project)
+        chan_as = (header["chan as"] or "").strip() or (who or "")
         outward = (["use the web"] if web else []) + (
             ["read and post on the board"] if chan == "all" else ["read the board"] if chan else [])
         warning = sources.warning([(n, self.reading_described(n)) for n in reading], outward)
@@ -302,9 +314,13 @@ class Rounds:
             self.log(f"{name}: the workspace of {continue_build} is gone; the build starts from main")
             continue_build = None
         while True:
+            self.character_round = {"memory": {"added": [], "removed": [],
+                                               "pages": {"added": [], "changed": [], "removed": []}},
+                                    "bench": {"added": [], "changed": [], "removed": [], "skipped": []}, "words": ""}
             run_name, exit_code, result, parts, log, continue_build = self._run_in_parts(
                 path, name, state, round_, model, project, task_file, rest, fix, continue_build,
-                (thinking, web, chan, branch, canon, reading, own, chan_as, lan, loopback, given_tools))
+                (thinking, web, chan, branch, canon, reading, own, chan_as, lan, loopback, given_tools, keep,
+                 (who, character, known)))
             path = self._wherever_the_owner_put(path)
             broke = (round_ == "build" and exit_code == 0 and result["pushed"] and result["tests_before"] == "0"
                      and result["tests_after"] not in ("0", "none", "n/a"))
@@ -320,6 +336,11 @@ class Rounds:
             append_to_note(path, self._section(round_, model, run_name, exit_code, result, parts, log,
                                                self._canon_said(header, project),
                                                self._bring_out_shown(name, project, parts), attempt, said))
+            if who:
+                kept = self._journal(who, name, header, round_, model, project, run_name, result, parts, known)
+                remembered = memory.said(who, self.character_round["memory"], self.character_round["bench"], kept)
+                if remembered:
+                    append_to_note(path, remembered)
             if result["stopped"]:
                 break
             if self.review and round_ == "build" and result["pushed"] and exit_code != PAUSED_EXIT and not (broke and tried < tries):
@@ -342,9 +363,9 @@ class Rounds:
     def _run_in_parts(self, path, name, state, round_, model, project, task_file, rest, fix, continue_build, asked):
         """One try of a round: a part after another, each a run of visor-run.sh carrying on the one
         before (its conversation, or a note on where it got to), until one ends or is stopped: as
-        many parts as the work takes. asked: (thinking, web, chan, branch, canon, reading, own, chan_as, lan, loopback, tools) as
-        the note has them. Returns (run_name, exit_code, result, parts, log, continue_build) of the last part."""
-        thinking, web, chan, branch, canon, reading, own, chan_as, lan, loopback, given_tools = asked
+        many parts as the work takes. asked: (thinking, web, chan, branch, canon, reading, own, chan_as, lan, loopback, tools,
+        keep, (character's name, character, tags known)) as the note has them. Returns (run_name, exit_code, result, parts, log, continue_build) of the last part."""
+        thinking, web, chan, branch, canon, reading, own, chan_as, lan, loopback, given_tools, keep, (who, character, known) = asked
         settings_ = self.project_settings(project)
         parts = []
         resume, fork = "", ""
@@ -373,11 +394,17 @@ class Rounds:
                 flags += ["--chan", chan] + (["--chan-as", chan_as] if chan_as else [])
             if own:
                 flags += ["--self-directed"]
+            if keep:
+                os.makedirs(keep, exist_ok=True)
+                flags += ["--keep", keep]
             for tool_name, folder in given_tools:
                 flags += ["--tool", f"{tool_name}={folder}"]
             staged = self._stage_reading(name, reading, log) if reading else None
             if staged:
                 flags += ["--reading", staged]
+            selfie = self._stage_self(name, who, character, known) if who else None
+            if selfie:
+                flags += ["--character", selfie]
             if fork:
                 # The task and the discussion are in the conversation it carries on.
                 flags += ["--fork", fork]
@@ -407,11 +434,14 @@ class Rounds:
                     before = f.read()
                 if talk.opened(before) != before:
                     write_file(path, talk.opened(before))
+            run_name = None
             try:
                 run_name, exit_code = self._run(cmd, path, talk_log=log)
             finally:
                 if staged:
                     shutil.rmtree(staged, ignore_errors=True)
+                if selfie:
+                    self._merge_self(selfie, who, known, run_name)
             result = self._read_result(run_name)
             state["runs"].append({"run": run_name, "model": model, "round": round_, "exit": exit_code,
                                   "finished": _stamp(), "pull_request": result["pull_request"],
@@ -660,7 +690,8 @@ class Rounds:
                 return candidate
         # Anywhere else in the notes folder the owner keeps notes.
         for top, dirs, files in os.walk(self.tasks):
-            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and os.path.join(top, d) != self.folder("working"))
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and os.path.join(top, d) != self.folder("working")
+                             and os.path.realpath(os.path.join(top, d)) not in self.apart())
             if name in files:
                 return os.path.join(top, name)
         fresh = os.path.join(self.out("unknown"), name)
@@ -744,6 +775,8 @@ class Rounds:
                                                 VISOR_CHAN_REDACT=self.chan_redact,
                                                 VISOR_CHAN_TRIPCODES=self.chan_tripcodes,
                                                 VISOR_CHAN_HOUSE=self.chan_house, VISOR_FLATPAK=self.flatpak,
+                                                VISOR_OWNER_NAME=self.owner_name,
+                                                VISOR_OWNER_PRONOUNS=self.owner_pronouns,
                                                 **(env or {})))
             run_name, told, heard = None, False, {"told": set(), "read": set()}
             began, ticks = time.time(), sorted(every)
@@ -923,10 +956,15 @@ class Rounds:
         """The sources a note's `Browse:` line names, and what stops one being read: (names, problem).
         Each is looked at again now: a folder can have moved since VISOR.md last said."""
         names = sources.asked(header.get("browse"))
+        who, character, _ = self._character_of(header)
+        theirs = sources.asked((character or {}).get("browse"))
+        names += [n for n in theirs if n not in names]   # what the character may always read, too
         known = list(self.reading) + [sources.BUILT_IN]
         for name in names:
             if name not in known:
-                return names, (f"`Browse: {header['browse']}` names `{name}`, and visor has no source called that. "
+                said = (f"`Browse: {header['browse']}`" if name in sources.asked(header.get("browse")) else
+                        f"{who}'s own `Browse: {character.get('browse')}`, in their note,")
+                return names, (f"{said} names `{name}`, and visor has no source called that. "
                                f"It has: {', '.join(f'`{k}`' for k in known)}. Sources are added under `## Browse` "
                                "in `VISOR.md`.")
             if name == sources.BUILT_IN:
@@ -972,6 +1010,103 @@ class Rounds:
             except (OSError, ValueError):
                 pass
         return False
+
+    def _character_of(self, header):
+        """The character a note's `Character:` line names: (their name, their settings, problem); Nones when it
+        names none."""
+        said = (header.get("character") or "").strip()
+        if not said:
+            return None, None, None
+        who = {n.lower(): n for n in self.known_characters()}.get(said.lower())
+        if not who:
+            known = ", ".join(self.known_characters()) or "none yet"
+            return said, None, (f"`Character: {said}` is not one visor knows: {known}. A character is a folder in "
+                                "`characters/`, made with a `New character:` note.")
+        return who, self.sync_character(who, settled_only=False)[0], None
+
+    def _known_tags(self, reading, project):
+        """What a run knows besides what anyone may (memory.py): each of the owner's sources it reads, and its
+        project when that is private."""
+        known = {memory.tag(n) for n in reading}
+        if project and self.project_settings(project).get("private") == "yes":
+            known.add(memory.tag(project))
+        return sorted(known)
+
+    def _stage_self(self, name, who, character, known):
+        """A character's own, for one part (memory.py): their memory and bench as the run may know them, their
+        journal and attic to read, and who they are for its instructions. The wall shows it at /run/self."""
+        folder = os.path.join(self.state_dir, "selves")
+        os.makedirs(folder, exist_ok=True)
+        dest = tempfile.mkdtemp(prefix=slug(name)[:20] + "-", dir=folder)
+        home, own = os.path.join(self.characters_folder, who), os.path.join(dest, "self")
+        shown = {"memory": memory.stage_memory(home, own, known), "bench": memory.stage_bench(home, own, known)}
+        memory.stage_past(home, own, known)
+        records = self.stage_records(who, own, known)
+        memory.save_shown(os.path.join(dest, "shown.json"), shown)
+        write_file(os.path.join(dest, "name"), who + "\n")
+        write_file(os.path.join(dest, "you.md"),
+                   memory.you(who, (character or {}).get("who") or "", memory.front_for_prompt(own),
+                              shown["memory"]["tokens"], known, memory.shelf(own, records),
+                              pronouns=(character or {}).get("pronouns") or ""))
+        return dest
+
+    def _merge_self(self, dest, who, known, run_name):
+        """What a part changed of a character's memory and bench, put back into their folder (memory.py), and
+        what they said for the journal kept for the round's entry."""
+        home, own = os.path.join(self.characters_folder, who), os.path.join(dest, "self")
+        when = memory.now(self.now())
+        try:
+            shown = memory.load_shown(os.path.join(dest, "shown.json"))
+            mem = memory.merge_memory(home, own, shown["memory"], known, when, run_name or "")
+            bench = memory.merge_bench(home, own, shown["bench"], known, when, run_name or "")
+        except (OSError, ValueError, KeyError) as error:
+            self.log(f"{who}: could not keep what {run_name or 'the run'} changed in their memory: {error}")
+            mem, bench = None, None
+        round_ = self.character_round
+        if mem:
+            round_["memory"]["preferred"] = mem.get("preferred") or round_["memory"].get("preferred", "")
+            round_["memory"]["added"] += mem["added"]
+            round_["memory"]["removed"] += mem["removed"]
+            for key in ("added", "changed", "removed"):
+                round_["memory"]["pages"][key] += mem["pages"][key]
+        for key, names in (bench or {}).items():
+            round_["bench"][key] += names
+        try:
+            with open(os.path.join(own, "entry.md"), encoding="utf-8") as f:
+                round_["words"] += f.read()
+        except OSError:
+            pass
+        shutil.rmtree(dest, ignore_errors=True)
+
+    def _journal(self, who, name, header, round_, model, project, run_name, result, parts, known):
+        """A character's journal entry for a round they did: what visor knows of it, and their own words."""
+        asked = re.sub(r"\s+", " ", header.get("round text") or "").strip()
+        facts = [f"{round_} round" + (f" on {project}" if project else "") + f", for [[{os.path.splitext(name)[0]}]]",
+                 f"asked: {asked[:300]}" if asked else "",
+                 f"model: {model}",
+                 f"run: `{run_name}`" + (f", in {len(parts)} parts" if len(parts) > 1 else "") if run_name else
+                 "the run did not start",
+                 result.get("summary") or ""]
+        if round_ == "build":
+            facts.append(f"tests before: {result.get('tests_before', 'n/a')}, after: {result.get('tests_after', 'n/a')}"
+                         " (exit codes: 0 passed)")
+        try:
+            with open(os.path.join(self.results, run_name or "", "diffstat.txt"), encoding="utf-8") as f:
+                changed = [l.strip() for l in f.read().splitlines() if l.strip()]
+            if changed:
+                facts.append(f"changed: {changed[-1]}")
+        except OSError:
+            pass
+        if (result.get("pull_request") or "none") != "none":
+            facts.append(f"pull request: {result['pull_request']}")
+        if result.get("stopped"):
+            facts.append(f"stopped: {result['stopped']}")
+        home = os.path.join(self.characters_folder, who)
+        try:
+            return memory.journal_entry(home, memory.now(self.now()), name, facts, self.character_round["words"], known)
+        except OSError as error:
+            self.log(f"{who}: could not write their journal entry for {name}: {error}")
+            return None
 
     def _stage_reading(self, name, names, log):
         """A copy of each source the note reads, for this part alone (sources.stage): the wall shows it to

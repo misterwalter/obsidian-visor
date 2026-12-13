@@ -73,6 +73,30 @@ class WallTest(unittest.TestCase):
         (name,) = os.listdir(told)
         self.assertEqual(open(os.path.join(told, name)).read(), "Which save format?\n")
 
+    def test_a_character_s_own_folder_is_theirs_to_change_but_their_journal_is_only_to_read(self):
+        own = os.path.join(self.tmp.name, "selfie", "self")
+        for folder in ("bench", "journal", "attic", "memory"):
+            os.makedirs(os.path.join(own, folder))
+        with open(os.path.join(own, "memory.md"), "w") as f:
+            f.write("# Memory\n")
+        with open(os.path.join(own, "journal", "an entry.md"), "w") as f:
+            f.write("Yesterday.\n")
+        with open(os.path.join(own, "bench", "play"), "w") as f:
+            f.write("#!/bin/sh\necho playing\n")
+        os.chmod(os.path.join(own, "bench", "play"), 0o755)
+        env = dict(os.environ, HOME=self.home, VISOR_SELF_DIR=own)
+        done = subprocess.run([os.path.join(HERE, "wall.sh"), self.work, self.wall, self.logs, "ro", "bash", "-c",
+                               "remember --under 'The game' 'Q quits'; journal 'went well'; play; "
+                               "cat /run/self/journal/'an entry.md'; touch /run/self/journal/x 2>&1; "
+                               "{ echo more >> /run/self/attic/x; } 2>&1; true"],
+                              capture_output=True, text=True, timeout=60, env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("playing\n", done.stdout, "their bench is on the PATH")
+        self.assertIn("Yesterday.", done.stdout)
+        self.assertEqual(done.stdout.count("Read-only file system"), 2, done.stdout)
+        self.assertEqual(open(os.path.join(own, "memory.md")).read(), "# Memory\n\n## The game\n\n- Q quits\n")
+        self.assertEqual(open(os.path.join(own, "entry.md")).read(), "went well\n\n")
+
     def test_the_finish_folder_is_the_way_out_for_the_final_message(self):
         finished = os.path.join(self.tmp.name, "finish")
         os.makedirs(finished)

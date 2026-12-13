@@ -205,7 +205,7 @@ class Logs:
         projects' own notes are none of them: each is named after its character or project, which a note may be
         too, and their logs are found by the character or project (_board_logs)."""
         found = {}
-        passed = {os.path.realpath(self.logs), os.path.realpath(self.characters_folder)}
+        passed = {os.path.realpath(self.logs), os.path.realpath(self.characters_folder)} | self.apart()
         own = {os.path.realpath(self.panel_path(name)) for name in self.projects}
         for top, dirs, files in os.walk(self.tasks):
             dirs[:] = [d for d in dirs if not d.startswith(".") and os.path.realpath(os.path.join(top, d)) not in passed]

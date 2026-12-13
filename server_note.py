@@ -77,7 +77,9 @@ NO_WRITER = "none"
 # The forum's house secret (board.py): written here by the owner, kept by visor outside the notes, and shown here
 # only as HOUSE_SET.
 HOUSE, HOUSE_SET = "House secret", "(set)"
-KEYS = ("auto-update", "update now", "pause", "restart", "default model", "review", "galleries", "reviewer",
+# Who the server is for, as the models are told (owner.py): `## You`.
+PREFERRED, PRONOUNS = "Preferred name", "Pronouns"
+KEYS = (PREFERRED.lower(), PRONOUNS.lower(), "auto-update", "update now", "pause", "restart", "default model", "review", "galleries", "reviewer",
         "prompt writer",
         "fast decoder", "full decoder", "safe search", HOUSE.lower(),
         DIRECT.lower(), OWN.lower(), retention.KEY, latents.KEY) + tuple(line.lower() for line, *_ in TIMING)
@@ -247,6 +249,12 @@ def render(said, version, health, models, problems=(), reading=({}, {}, ()), net
     if problems:
         lines += ["> [!warning] Visor could not read all of this, and kept what was set before"]
         lines += [f"> - {problem}" for problem in problems] + [""]
+    lines += ["## You", "",
+              f"{PREFERRED}: {said.get('owner_name') or ''}".rstrip(),
+              f"{PRONOUNS}: {said.get('owner_pronouns') or ''}".rstrip(), "",
+              "What the models here call you, and your pronouns, as you would write them (`she/her`, `they/them`). "
+              "Every agent, character and narrator is told them, and calls you by your name. Left empty, they are "
+              "told about \"the owner\".", ""]
     lines += ["## Version", ""]
     lines += [f"- {when} · {message} (`{short}`)" for when, message, short in version.get("commits", [])] or ["- (not known)"]
     lines.append("")
@@ -367,6 +375,11 @@ def read(text, said, models, decoders=()):
         key, written = entry["key"], settings.named(entry["value"])
         if key == HOUSE.lower():
             continue  # read by read_house, and never kept with the rest
+        if key in (PREFERRED.lower(), PRONOUNS.lower()):
+            if entry["boxes"] is None:
+                value = re.sub(r"\s+", " ", written.strip().strip("`").strip())[:60]
+                found["owner_name" if key == PREFERRED.lower() else "owner_pronouns"] = value
+            continue
         boxes = None if entry["boxes"] is None else [(on, settings.named(c).strip()) for on, c in entry["boxes"]]
         if key in ("update now", "restart"):
             if boxes and any(on for on, _ in boxes):

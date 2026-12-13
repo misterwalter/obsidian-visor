@@ -294,7 +294,7 @@ class Thinking(unittest.TestCase):
                 if kwargs.get("fail"):
                     raise game.GameError("stopped")
                 return "On we go."
-            me = types.SimpleNamespace(narrate=narrate)
+            me = types.SimpleNamespace(narrate=narrate, owner_name="", owner_pronouns="")
             self.assertEqual(Config.narrate_into(me, log, "address", "m", []), "On we go.")
             with self.assertRaises(game.GameError):
                 Config.narrate_into(me, log, "address", "m", [], fail=True)

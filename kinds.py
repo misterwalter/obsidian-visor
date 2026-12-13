@@ -99,11 +99,16 @@ def folder(ctx):
     return ctx.get("folder") not in (False, UNKNOWN, NO_PROJECT)
 
 
+def no_project(ctx):
+    """A line for an errand with no project, in a folder of its own."""
+    return ctx.get("folder") == NO_PROJECT
+
+
 def agent(round_, *more):
     """A round run by an agent: the round's own line, then what it reads. Only an errand (`Agent:`) may leave
     out `Project:`, so for it alone the line is added, empty."""
     return [line(round_.capitalize(), given=True), line("Project", given=round_ != "agent"),
-            line("Model", models="language"),
+            line("Model", models="language"), line("Character"),
             line("Thinking"), WEB, line("LAN"), line("Loopback"), line("Chan"), line("Chan as"),
             line("Browse"), line("Tools")] + list(more)
 
@@ -118,7 +123,8 @@ LINES = {
     "plan": agent("plan", BRANCH, CANON_ONLY),
     "build": agent("build", line("Branch"), line("Tries", "2"), line("Self-directed", "no", box=True)),
     "write": agent("write", line("Canon only", "yes", box=True)),
-    "agent": agent("agent", BRANCH, CANON_ONLY),
+    # An errand's folder of its own, kept from one of its runs to the next (Persistent Workspace).
+    "agent": agent("agent", BRANCH, CANON_ONLY, line("Persistent Workspace", "no", when=no_project, box=True)),
     "chat": [line("Chat", given=True), line("Project"), line("Minds", "one narrator", box=True), line("Turns", "6"),
              line("Scene"), line("Model", models="language"), line("Thinking"), line("Image"), line("Quality", box=True), line("Speak"),
              WEB, line("LAN"), line("Loopback"), line("Chan")],

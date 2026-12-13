@@ -180,6 +180,8 @@ def world(setting):
 def persona(name, character, others, scene, setting=None):
     """Who a character is, for its own run: itself, the world and the scene, and who else is there."""
     lines = [character.get("who") or f"{name}, in conversation with the owner."]
+    if character.get("pronouns"):
+        lines += ["", f"Your pronouns are {character['pronouns']}."]
     if character.get("place"):
         lines += ["", "# Who you are in this world",
                   "This is more particular than the above, and where the two disagree, this is true here:",
@@ -202,7 +204,8 @@ def persona(name, character, others, scene, setting=None):
                   "Speak to them as well as to the owner when it is natural, by name. Say only your own part: "
                   "never write another's lines, or the owner's."]
         for other, theirs in others.items():
-            lines.append(f"- {other}" + (f": looks like this, if you draw them: {theirs['looks']}" if theirs.get("looks") else ""))
+            lines.append(f"- {other}" + (f" ({theirs['pronouns']})" if theirs.get("pronouns") else "")
+                         + (f": looks like this, if you draw them: {theirs['looks']}" if theirs.get("looks") else ""))
     return "\n".join(lines) + "\n"
 
 
@@ -214,6 +217,8 @@ def cast(present, people, scene, ceiling, setting=None):
     lines += ["# The characters you play"]
     for name in present:
         lines += ["", f"## {name}", people[name].get("who") or f"{name}."]
+        if people[name].get("pronouns"):
+            lines.append(f"Their pronouns are {people[name]['pronouns']}.")
         if people[name].get("place"):
             lines += [f"In this world, which is more particular than the above and wins where they disagree: "
                       + people[name]["place"]]

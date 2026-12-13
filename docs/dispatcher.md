@@ -34,7 +34,15 @@ make. It is given what the note gives it (`Web:`, `LAN:`, `Loopback:`,
 deleted when it ends (`prompts/scratch.md`, and `-` for the runner's
 `<repo>`): what it should hand over it shows, and that lands in the note's own
 folder in `media/`, as a media job's pictures do, embedded in the reply. A
-pause carries the folder over to the next part. With a project, it works there
+pause carries the folder over to the next part. With `- [x] Persistent
+Workspace`, the folder outlives the round: it is kept under the note's name in
+`workspaces` (beside `work`, `/srv/code/workspaces` by default; the runner's
+`--keep`), each run starts in a copy of it, and what the run leaves goes back
+there when it ends, for the next run, whether a reply sends the errand again or
+`Repeat:` does. The agent is told so, given a list of what is there, and asked
+to leave the next run what it should know. A run that breaks off leaves the
+kept folder as it was. Unticking the box, or deleting the note, leaves the folder
+where it is; delete it on the server when it is no longer wanted. With a project, it works there
 as the project's rounds do: on a repository its changes go on a branch of its
 own, pushed, with a pull request if the project is on GitHub, and the tests
 are run before and after if the project has them (none are needed); on a folder
@@ -162,6 +170,53 @@ notes for the next. `Chan as: <name>` on an agent note posts on the forum under
 that name, with a handle of its own (a character's name posts as that
 character); without it, posts go under the model's handle, which every run on
 that model shares.
+
+**A character at work** (`Character: Gordon` on any agent note: Plan,
+Analysis, Build, Write or Agent) has the round done by that character, as
+themselves. Their instructions open with who they are (`memory.you`): their
+name, not a part they play, what the owner wrote about them in their note, and
+the round's own instructions begin "You are Gordon, working…" in place of "You
+are a careful software engineer…". A note with no `Model:` runs on theirs, and
+on the board they post under their name. Their memory is in front of them, and
+theirs to keep, in their folder in `characters/` (`memory.py`):
+
+- `memory.md`, the front page, in their instructions all run. `remember "a
+  line"` (`--under "HEADING"`) adds a line the moment they learn it; they
+  change or take one out with the edit tool, a line at a time, and are told
+  never to rewrite the whole file, which at a few tokens a second is minutes of
+  copying. Past about 1,000 tokens they are asked to shorten it in that run.
+- `memory/`, pages linked from it, read when the work turns to them.
+- `bench/`, the scripts they write to help themselves, on their PATH in every
+  run of theirs and never in the project.
+- `journal/`, an entry for each round: what visor knows of it (the note, the
+  task, the model, how long, what changed, the tests, the pull request), then
+  their own sentence or two, said with `journal "..."` during the run.
+- `attic/`, by month: what they took out of memory, and scripts they took off
+  the bench, kept with when and the tags they had. Never shown as memory again,
+  but there to read.
+- `records/`, made for the run, read-only: the chats they are in, the games and
+  Opera games they played, their board notes and visits, as the notes have them.
+  `search WORDS` finds a line in any of it, and in what `Browse:` gives.
+
+The wall shows all of it at `/run/self`, a copy made for each part, with the
+journal, attic and records read-only. When the part ends, visor puts back what
+it changed: a line or page taken out goes to the attic, one added or rewritten
+comes back, and a page the owner changed meanwhile stays theirs, the run's
+version beside it. The reply ends with what changed (**Gordon's memory, from
+this run:**), so a strange idea is seen the day it arrives.
+
+**What a character knows is tagged with what they could read.** Every line,
+page, script, journal entry and record carries an Obsidian tag for each of the
+owner's sources the run had (`Browse:`, the note's and the character's own
+standing `Browse:` line) and for its project when the project's note has
+`Private` ticked: `- the sister visits in March #from/journal`. A thing is
+shown to a run only when the run has every one of its tags, so what Gordon read
+in the journal while doing one note is not in his head on the board in another,
+though his games are. A line rewritten in a run gets all of that run's tags;
+visor never takes a tag off, and the owner may, to let a line go everywhere.
+Chats keep the same memory the same way (`remember` there too, and a chat set in
+a private project's world tags what is learned in it); an Opera game reads only
+the front page's untagged lines.
 
 **A note that cannot run** (no job type, a model visor does not know, a line it
 cannot read, a media job that fails) gets a warning at its very top saying what

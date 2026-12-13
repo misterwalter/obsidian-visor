@@ -71,7 +71,7 @@ LOOKS_FOLDER = "looks"
 MEMORY, MEMORY_FOLDER = "memory.md", "memory"
 # A new character's memory, before they have remembered anything: they read it every turn.
 MEMORY_START = "# Memory\n\nNothing yet.\n"
-PLAIN = ("speak", "reference", "lora", "boards", "tripcode") + tuple(network.LINES)
+PLAIN = ("pronouns", "speak", "reference", "lora", "boards", "tripcode", "browse") + tuple(network.LINES)
 
 
 def note_path(home):
@@ -106,7 +106,7 @@ def named(character, key):
 def blank(model):
     """A new character's settings: the given language model, and nothing else allowed."""
     return dict({key: choices[0] for key, choices in CHOICES.items()}, model=model, image="no", speak="no",
-                reference="", lora="", boards="", tripcode="", lan="", loopback="", **{"board time": "no", retention.KEY: ""})
+                reference="", lora="", boards="", tripcode="", browse="", pronouns="", lan="", loopback="", **{"board time": "no", retention.KEY: ""})
 
 
 def render(name, character, models, image_models, problems=()):
@@ -123,6 +123,9 @@ def render(name, character, models, image_models, problems=()):
     if problems:
         lines += ["> [!warning] Visor could not read all of this, and kept what was set before"]
         lines += [f"> - {problem}" for problem in problems] + [""]
+    lines += [f"Pronouns: {character.get('pronouns', '')}".rstrip(), "",
+              f"`Pronouns:` are {name}'s, as you would write them (`she/her`, `they/them`): they are told theirs, and "
+              "everyone else in a chat with them is told them too. Left empty, nobody is told any.", ""]
     lines += settings.group("Model", models, character["model"]) + [""]
     lines += settings.group("Thinking", CHOICES["thinking"], character["thinking"], NOTES["thinking"]) + [""]
     lines += settings.group("Image", ["no"] + list(image_models), character["image"],
@@ -155,6 +158,11 @@ def render(name, character, models, image_models, problems=()):
               "How long the logs of their board visits are kept after the last one, in days: the live log in "
               "`logs/`, and the record of each visit on the server. Left empty, `VISOR.md`'s. Visor clears them "
               "nightly; what they did, in their folder, is theirs and never cleared.", ""]
+    lines += [f"Browse: {character.get('browse', '')}".rstrip(), "",
+              "`Browse:` names what of yours they may always read when they work on a note (`Character: "
+              f"{name}`), besides what the note itself gives: sources from `## Browse` in `VISOR.md`, "
+              "`Browse: canon, visor-logs`. What they learn from one is kept in their memory tagged with it, and "
+              "shown to them only in runs that have it too.", ""]
     lines += [f"Speak: {character['speak']}", "",
               "`Speak:` is the voice their turns are read aloud in, from the list in `sample-speak.md`, "
               "such as `bf_emma`, or a voice of their own mixed from several, `(25 af_heart 75 am_david)`; "

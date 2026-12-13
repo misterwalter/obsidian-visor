@@ -21,6 +21,8 @@
 #   read-only   /run/reading when VISOR_READING_DIR names a folder: the copy of what the owner lets
 #               this run read (sources.py), never the owner's own folders; /opt/tools/<name>, each
 #               tool the run was given (VISOR_TOOL_BINDS), its commands on the PATH
+#   writable    /run/self when VISOR_SELF_DIR names a folder: a character's memory and bench as this run may
+#               know them, the bench on the PATH; its journal/, attic/ and records/ read-only
 #   absent      everything else: the real home, other runs, the source clone, notes
 # Nothing inside names the owner: the account is `agent`, its home /home/agent, the
 # machine `visor`, and /etc's hostname, hosts and machine-id are generic.
@@ -98,11 +100,14 @@ if [ -n "${VISOR_TOOL_BINDS:-}" ] && [ -f "$VISOR_TOOL_BINDS" ]; then
   tool_path="${VISOR_TOOL_PATH:+$VISOR_TOOL_PATH:}"
   [ -d "$WALL/apps" ] && tool_path="/run/visor/apps:$tool_path"
 fi
+# A character's bench, their own scripts, first on the PATH after the tools' (bound below).
+self_path=""
+[ -n "${VISOR_SELF_DIR:-}" ] && [ -d "$VISOR_SELF_DIR" ] && self_path="/run/self/bench:"
 environment=(
   --setenv HOME "$INSIDE_HOME"
   --setenv USER agent
   --setenv LOGNAME agent
-  --setenv PATH "${tool_path}/opt/visor/inside:/opt/visor/npm-global/bin:/usr/local/bin:/usr/bin:/bin"
+  --setenv PATH "${tool_path}${self_path}/opt/visor/inside:/opt/visor/npm-global/bin:/usr/local/bin:/usr/bin:/bin"
   --setenv LANG C.UTF-8
   --setenv TERM dumb
 )
@@ -119,6 +124,15 @@ shown=()
 [ -n "${VISOR_FINISH_DIR:-}" ] && [ -d "$VISOR_FINISH_DIR" ] && shown+=(--bind "$(realpath "$VISOR_FINISH_DIR")" /run/finish)
 # And what it may read besides the project: a copy, which it cannot change (inside/browse).
 [ -n "${VISOR_READING_DIR:-}" ] && [ -d "$VISOR_READING_DIR" ] && shown+=(--ro-bind "$(realpath "$VISOR_READING_DIR")" /run/reading)
+# And a character's own: the copy of their memory and bench this run may know (memory.py), to change, and of
+# their journal and attic, to read. What they change goes back when the run ends.
+if [ -n "$self_path" ]; then
+  self_dir="$(realpath "$VISOR_SELF_DIR")"
+  shown+=(--bind "$self_dir" /run/self)
+  for past in journal attic records; do
+    [ -d "$self_dir/$past" ] && shown+=(--ro-bind "$self_dir/$past" "/run/self/$past")
+  done
+fi
 
 exec bwrap \
   --unshare-all --hostname visor --die-with-parent --new-session --clearenv \

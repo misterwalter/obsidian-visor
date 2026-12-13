@@ -12,6 +12,12 @@
 # --prepared DIR  with `-` and --agent: the folder starts as a copy of DIR (a project made ready for the errand),
 #               and is kept, as $RESULTS/<run>/workspace with its changes.diff, when the round ends, to be
 #               looked at or graded: a benchmark's step, whose next step starts from what this one left
+# --character DIR  an agent's round done by a character, as themselves: DIR holds you.md (who they are and the
+#               front page of their memory, for the instructions), name, and self/, the copy of their memory,
+#               bench, journal and attic this run may know (memory.py), which the wall shows at /run/self. The
+#               dispatcher puts back what the run changed there
+# --keep DIR    with `-` and --agent: the folder starts as a copy of DIR (empty if there is none) and goes back to
+#               DIR when the round ends, for the errand's next run (`- [x] Persistent Workspace`)
 # --plan-only   the agent may read but not edit; its plan and questions are the output
 # --analysis    the agent may read but not edit; its answer to the task is the output
 # --write       write prose into a folder project; what it writes comes back as drafts
@@ -78,7 +84,7 @@ REPO_SRC="${1:?repo required}"; [ "$REPO_SRC" = - ] || REPO_SRC="$(realpath "$RE
 SCRATCH=no; [ "$REPO_SRC" = - ] && SCRATCH=yes
 TASK="$(realpath "${2:?task file required}")"
 MODEL="${3:?model required}"; HARNESS="${4:?harness required: pi}"; shift 4
-ROUND="build"; NOTES=""; CONTINUE=""; BRANCH=""; FORK=""; TESTS=""; LIVE_LOG=""; FOLDER=no; CANON=no; SETTING=""; THINKING=""; WEB=no; SAFE_SEARCH=moderate; LAN=""; LOOPBACK=""; CHAN=""; CHAN_AS=""; PERSONA=""; DRAW=""; NARRATOR=no; READING=""; SELF=no; PREPARED=""; TOOLS=()
+ROUND="build"; NOTES=""; CONTINUE=""; BRANCH=""; FORK=""; TESTS=""; LIVE_LOG=""; FOLDER=no; CANON=no; SETTING=""; THINKING=""; WEB=no; SAFE_SEARCH=moderate; LAN=""; LOOPBACK=""; CHAN=""; CHAN_AS=""; PERSONA=""; DRAW=""; NARRATOR=no; READING=""; SELF=no; PREPARED=""; KEEP=""; CHARACTER=""; TOOLS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --plan-only) ROUND="plan" ;;
@@ -101,6 +107,8 @@ while [ $# -gt 0 ]; do
     --self-directed) SELF=yes ;;
     --reading) READING="$(realpath "$2")"; shift ;;
     --prepared) PREPARED="$(realpath "$2")"; shift ;;
+    --keep) KEEP="$(realpath -m "$2")"; shift ;;
+    --character) CHARACTER="$(realpath "$2")"; shift ;;
     --chan) CHAN="$2"; shift ;;
     --chan-as) CHAN_AS="$2"; shift ;;
     --chat) ROUND="chat" ;;
@@ -190,6 +198,15 @@ fi
 if [ -n "$PREPARED" ] && { [ "$SCRATCH" != yes ] || [ -n "$CONTINUE" ] || [ ! -d "$PREPARED" ]; }; then
   say "--prepared is for an errand with no project (- and --agent), starting from a folder that is there, and not from an earlier part (--continue)"; exit 2
 fi
+if [ -n "$KEEP" ] && { [ "$SCRATCH" != yes ] || [ -n "$PREPARED" ]; }; then
+  say "--keep is for an errand with no project (- and --agent), whose folder is kept for its next run; not with --prepared"; exit 2
+fi
+if [ -n "$CHARACTER" ]; then
+  { [ "$ROUND" != chat ] && [ -d "$CHARACTER/self" ] && [ -f "$CHARACTER/you.md" ] && [ -s "$CHARACTER/name" ]; } \
+    || { say "--character is for an agent's round, and names a folder holding self/, you.md and name"; exit 2; }
+  CHAR_NAME="$(head -n 1 "$CHARACTER/name")"
+  export VISOR_SELF_DIR="$CHARACTER/self"
+fi
 if [ "$SELF" = yes ] && [ "$ROUND" != build ]; then
   say "--self-directed is for a build round, on the agent's own project"; exit 2
 fi
@@ -230,7 +247,7 @@ if [ -n "$LIVE_LOG" ]; then
   mkdir -p "$(dirname "$LIVE_LOG")" && touch "$LIVE_LOG" \
     || { say "cannot write the live log $LIVE_LOG"; exit 1; }
   live_note "
-## $(date '+%Y-%m-%d %H:%M') · $ROUND round$([ "$SELF" = yes ] && echo ", self-directed") · $MODEL${THINKING:+ · thinking $THINKING}$([ "$WEB" = yes ] && echo " · web")${LAN:+ · LAN: $LAN}${LOOPBACK:+ · loopback: $LOOPBACK}${CHAN:+ · board: $CHAN}${READING:+ · browse: $READ_NAMES}${TOOL_NAMES:+ · tools: $TOOL_NAMES}
+## $(date '+%Y-%m-%d %H:%M') · $ROUND round$([ "$SELF" = yes ] && echo ", self-directed")${CHARACTER:+ · as $CHAR_NAME} · $MODEL${THINKING:+ · thinking $THINKING}$([ "$WEB" = yes ] && echo " · web")${LAN:+ · LAN: $LAN}${LOOPBACK:+ · loopback: $LOOPBACK}${CHAN:+ · board: $CHAN}${READING:+ · browse: $READ_NAMES}${TOOL_NAMES:+ · tools: $TOOL_NAMES}
 
 \`$RUN\`${FORK:+ · carries on the conversation of \`$FORK\`}${CONTINUE:+ · builds on \`$CONTINUE\`}
 "
@@ -292,7 +309,8 @@ if [ "$ROUND" = chat ]; then
   CLONE_FROM=""
 elif [ "$SCRATCH" = yes ]; then
   # No project: a folder of the errand's own, empty, or as the part of the round before this one left it
-  # (--continue), moved here. It is deleted when the round ends. An empty .git, for the wall, as a chat's.
+  # (--continue), moved here. It is deleted when the round ends, unless it is kept (--keep): then it starts as
+  # the errand's last round left it, and goes back there. An empty .git, for the wall, as a chat's.
   if [ -n "$CONTINUE" ] && [ -d "$WORKS/$CONTINUE" ]; then
     mv "$WORKS/$CONTINUE" "$WORK" || { say "could not move the folder of $CONTINUE to $WORK"; exit 1; }
     say "carrying on in the folder $CONTINUE left"
@@ -304,6 +322,15 @@ elif [ "$SCRATCH" = yes ]; then
     git -C "$WORK" add -A
     git -C "$WORK" -c user.name=visor -c user.email=visor@localhost commit --quiet --allow-empty -m "prepared" 
     say "starting in a copy of the prepared folder $(basename "$PREPARED")"
+  elif [ -n "$KEEP" ]; then
+    # A copy, so that a round that breaks off leaves the kept folder as it was. The baseline is committed, so
+    # that what the round changed can be told at the end.
+    [ -z "$CONTINUE" ] || say "WARNING: the folder of $CONTINUE is gone; starting from the kept one"
+    mkdir -p "$WORK" && { [ ! -d "$KEEP" ] || cp -a "$KEEP/." "$WORK/"; } && rm -rf "$WORK/.git"
+    git -C "$WORK" init --quiet
+    git -C "$WORK" add -A
+    git -C "$WORK" -c user.name=visor -c user.email=visor@localhost commit --quiet --allow-empty -m "kept"
+    say "starting in the kept folder $KEEP ($(find "$WORK" -mindepth 1 -not -path "$WORK/.git*" | wc -l) entries)"
   else
     [ -z "$CONTINUE" ] || say "WARNING: the folder of $CONTINUE is gone; starting from an empty one"
     mkdir -p "$WORK"
@@ -401,6 +428,9 @@ COMMANDS=()
 [ -n "$READING" ] && COMMANDS+=(browse)
 [ -n "$CHAN" ] && COMMANDS+=(chan)
 [ -n "$DRAW" ] && COMMANDS+=(image)
+# A character keeps their memory with a command, a line at a time; an agent's round keeps a journal too.
+[ -n "$CHARACTER" ] && COMMANDS+=(remember search journal)
+[ "$ROUND" = chat ] && COMMANDS+=(remember)
 
 # Standing instructions go in the system prompt, because a harness keeps that
 # whole when it summarises a long conversation. The first message does not
@@ -419,6 +449,15 @@ COMMANDS=()
     echo; echo "# Your folder"
     echo "Your memory's front page is $WORK/memory.md, and its pages are in $WORK/memory. Anything else the owner left for you is in $WORK."
   else
+    # A character is themselves: who they are and what they remember come first, and the round's instructions
+    # open with their name, not as somebody of the round's making ("You are a careful software engineer").
+    [ -z "$CHARACTER" ] || { cat "$CHARACTER/you.md"; echo; }
+    as_self() {
+      if [ -n "$CHARACTER" ]; then
+        sed "1s/^You are an\{0,1\} [a-z ]* working/You are $(printf '%s' "$CHAR_NAME" | sed 's/[&/\\]/\\&/g'), working/"
+      else cat; fi
+    }
+    {
     if [ "$SELF" = yes ]; then
       # The agent's own project: the practical advice everyone gets, without the opening that makes the work
       # the owner's task, and a session's own way of working in place of the round's.
@@ -430,12 +469,16 @@ COMMANDS=()
         folder) cat "$HERE/prompts/folder.md" ;;
         scratch) if [ -n "$PREPARED" ]; then
                    sed 's/in a folder of your own: empty when you started, and deleted when the round ends/in a folder of your own, which holds the project the owner prepared for you, and is kept for them when the round ends/' "$HERE/prompts/scratch.md"
+                 elif [ -n "$KEEP" ]; then
+                   sed -e 's/in a folder of your own: empty when you started, and deleted when the round ends\./in a folder of your own, kept from one run of this errand to the next: it holds what earlier runs left in it (nothing, on the first), and what you leave in it is there for the next. Look at what is there before you begin, and before you finish, leave in it what the next run should know: where you got to, and what you learned./' \
+                       -e 's/^Your folder is deleted when the round ends, so a file the owner should have/The owner does not see your folder, so a file they should have/' "$HERE/prompts/scratch.md"
                  else cat "$HERE/prompts/scratch.md"; fi ;;
         *) cat "$HERE/prompts/repository.md" ;;
       esac
       echo
       cat "$HERE/prompts/$ROUND.md"
     fi
+    } | as_self
   fi
   # The commands, said together and early: they are not in the model's list of tools, where it looks first.
   [ ${#COMMANDS[@]} -gt 0 ] && { echo; bash "$HERE/bin/commands-said" "${COMMANDS[@]}"; }
@@ -500,6 +543,14 @@ COMMANDS=()
     cat "$RULES"
   fi
 } > "$OUT/system-prompt.txt"
+# The person the server is for, by the name and pronouns VISOR.md's `## You` gives (owner.py): said once at the top,
+# and their name in place of "the owner" in what is said above. The task, added below, is never changed.
+OWNER_NAME="${VISOR_OWNER_NAME:-}"; OWNER_PRONOUNS="${VISOR_OWNER_PRONOUNS:-}"
+owned() { if [ -n "$OWNER_NAME" ]; then python3 "$HERE/owner.py" name "$OWNER_NAME"; else cat; fi; }
+if [ -n "$OWNER_NAME$OWNER_PRONOUNS" ]; then
+  { python3 "$HERE/owner.py" about "$OWNER_NAME" "$OWNER_PRONOUNS"; echo; owned < "$OUT/system-prompt.txt"; } \
+    > "$OUT/system-prompt.txt.new" && mv "$OUT/system-prompt.txt.new" "$OUT/system-prompt.txt"
+fi
 # The front page of a memory, as it is shown at the start of every turn: the character's
 # own, or for a narrator, each character's in turn.
 chat_memory() {
@@ -507,12 +558,12 @@ chat_memory() {
     for folder in "$WORK"/*/; do
       who="$(basename "$folder")"
       if [ -s "$folder/memory.md" ]; then echo "THE FRONT PAGE OF ${who^^}'S MEMORY, $who/memory.md:"; echo; cat "$folder/memory.md"
-      else echo "$who has no memory yet. Start $who/memory.md this turn if they learn or do anything."; fi
+      else echo "$who has no memory yet. Keep what they learn or do with \`remember --as $who\` this turn."; fi
       echo; echo "---"; echo
     done
   else
     if [ -s "$WORK/memory.md" ]; then echo "THE FRONT PAGE OF YOUR MEMORY, memory.md:"; echo; cat "$WORK/memory.md"
-    else echo "You have no memory yet: this is the start of the conversation, or nothing has been kept. Start memory.md this turn."; fi
+    else echo "You have no memory yet: this is the start of the conversation, or nothing has been kept. Keep what matters with \`remember\` this turn."; fi
     echo; echo "---"; echo
   fi
 }
@@ -554,7 +605,7 @@ elif [ -n "$FORK" ]; then
 elif [ "$ROUND" = chat ]; then
   {
     chat_memory
-    echo "THE CONVERSATION SO FAR. The owner's turns are under ## You. $SPEAK_AS"
+    echo "THE CONVERSATION SO FAR. The owner's turns are under ## You. $SPEAK_AS" | owned
     echo
     cat "$TASK"
   } > "$OUT/prompt.txt"
@@ -569,21 +620,29 @@ if [ "$ROUND" != chat ]; then
     if [ -n "$CONTINUE" ] && [ "$KIND" = scratch ]; then
       echo; echo "YOUR FOLDER ALREADY HOLDS WHAT AN EARLIER PART OF THIS ROUND MADE."
       echo "Carry on from where it got to; the discussion below says where."
+    elif [ -n "$KEEP" ] && [ "$KIND" = scratch ]; then
+      # What the earlier runs left, named here so that the agent knows it is there before it looks.
+      echo; echo "YOUR FOLDER HOLDS WHAT EARLIER RUNS OF THIS ERRAND LEFT IN IT:"
+      listed="$(cd "$WORK" && find . -mindepth 1 -maxdepth 2 -not -path './.git*' | sed 's|^\./||' | sort)"
+      if [ -z "$listed" ]; then echo "(nothing yet: this is its first run)"
+      else echo "$listed" | head -n 60; [ "$(echo "$listed" | wc -l)" -le 60 ] || echo "... and more"; fi
     elif [ -n "$CONTINUE" ]; then
       echo; echo "THIS BRANCH ALREADY HOLDS AN EARLIER ATTEMPT AT THE TASK."
       echo "Build on it. The discussion below says what it got right and what is missing."
     fi
     if [ -n "$NOTES" ]; then
-      echo; echo "EARLIER DISCUSSION WITH THE OWNER"; cat "$NOTES"
+      echo; echo "EARLIER DISCUSSION WITH THE OWNER" | owned; cat "$NOTES"
     fi
   } > "$OUT/task.txt"
   {
     echo
-    echo "# Your task"
-    echo "This is the owner's task for this round, whole and exactly as given. It stays here however long the round"
-    echo "runs: the conversation below it may be summarised as it grows, and anything you need from the task is here."
-    echo "When it is done, end the round as \"Finishing\" above says."
-    echo
+    {
+      echo "# Your task"
+      echo "This is the owner's task for this round, whole and exactly as given. It stays here however long the round"
+      echo "runs: the conversation below it may be summarised as it grows, and anything you need from the task is here."
+      echo "When it is done, end the round as \"Finishing\" above says."
+      echo
+    } | owned
     cat "$OUT/task.txt"
   } >> "$OUT/system-prompt.txt"
   # The first message points at it; a part carried on from an earlier one has its own (above).
@@ -1030,7 +1089,7 @@ elif [ "$SCRATCH" = yes ]; then
   # Nothing to keep: what the owner should have was shown, and the folder goes when the round ends. A prepared
   # folder is kept whole, with what the round changed in it.
   close_doors
-  if [ -n "$PREPARED" ]; then
+  if [ -n "$PREPARED" ] || [ -n "$KEEP" ]; then
     git -C "$WORK" add -A
     git -C "$WORK" diff --cached --stat HEAD > "$OUT/diffstat.txt"
     git -C "$WORK" diff --cached HEAD > "$OUT/changes.diff"
@@ -1174,7 +1233,7 @@ fi
   if [ "$ROUND" = chat ]; then
     echo "- turn: $(answered | wc -l) model calls$([ -n "$DRAW" ] && echo "   pictures: $(grep -c '^media-door: drawn' "$OUT/media-door.log")")"
   elif [ "$SCRATCH" = yes ]; then
-    echo "- folder: its own, $WORK; $([ -n "$PAUSED" ] && echo "kept for the next part" || echo "deleted as the round ended")"
+    echo "- folder: its own, $WORK; $([ -n "$PAUSED" ] && echo "kept for the next part" || { [ -n "$KEEP" ] && echo "kept for the next run, in $KEEP"; } || echo "deleted as the round ended")"
   else
     echo "- branch: $TARGET   workspace: $WORK"
     echo "- pushed: $PUSHED"
@@ -1295,6 +1354,12 @@ if [ "$SCRATCH" = yes ] && [ -z "$PAUSED" ]; then
   if [ -n "$PREPARED" ]; then
     # Kept for grading, without the git folder that held the baseline.
     cd / && rm -rf "$WORK/.git" && mv "$WORK" "$OUT/workspace"
+  elif [ -n "$KEEP" ]; then
+    # Back where the next run starts from, in place of what this one started from.
+    cd / && rm -rf "$WORK/.git" "$KEEP.old" && { [ ! -e "$KEEP" ] || mv "$KEEP" "$KEEP.old"; } \
+      && mkdir -p "$(dirname "$KEEP")" && mv "$WORK" "$KEEP" && rm -rf "$KEEP.old" \
+      || { [ -e "$KEEP" ] || [ ! -e "$KEEP.old" ] || mv "$KEEP.old" "$KEEP"
+           say "WARNING: could not put the folder back in $KEEP; this round's is in $WORK"; }
   else
     cd / && rm -rf "$WORK"
   fi

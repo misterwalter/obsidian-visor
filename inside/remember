@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+# Remember something for next time: a line on the front page of your memory, kept when the run ends.
+#
+#   remember "the game's controls are WASD; Q quits"
+#   remember --under "The game" "the save files are in saves/"
+#   remember --as Mara "the owner takes their tea black"      (a narrator: whose memory)
+#
+# The line goes under the heading named, made if there is none, else under "Lately". Use it the moment you
+# learn something worth keeping, not at the end. To change or take out a line, edit the file with your edit
+# tool; never rewrite the whole file. Up to 500 characters a line.
+import os
+import re
+import sys
+
+USAGE = 'remember [--under "HEADING"] [--as NAME] "what to remember"'
+LIMIT = 500
+
+
+def main(argv):
+    if argv[:1] == ["--help"]:
+        with open(__file__, encoding="utf-8") as f:
+            print("".join(line[2:] if line.startswith("# ") else "\n" for line in f.readlines()[1:10]).strip())
+        return 0
+    under, who, words = "Lately", "", []
+    while argv:
+        if argv[0] in ("--under", "--as") and len(argv) > 1:
+            if argv[0] == "--under":
+                under = argv[1]
+            else:
+                who = argv[1]
+            argv = argv[2:]
+        else:
+            words.append(argv.pop(0))
+    text = " ".join(words) if words else ("" if sys.stdin.isatty() else sys.stdin.read())
+    text = re.sub(r"\s+", " ", text).strip()
+    if not text:
+        print(f"remember: say what to remember: {USAGE}", file=sys.stderr)
+        return 2
+    if len(text) > LIMIT:
+        print(f"remember: that is over {LIMIT} characters; keep a line short, and put more on a page of its own "
+              "in your memory folder, named on the line in [[double brackets]]", file=sys.stderr)
+        return 2
+    if who:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._'-]{0,40}", who) or not os.path.isdir(who):
+            print(f"remember: no character called {who} here", file=sys.stderr)
+            return 2
+        path = os.path.join(who, "memory.md")
+    else:
+        path = next((p for p in ("/run/self/memory.md", "memory.md") if os.path.isfile(p)), None)
+        if path is None:
+            print("remember: this run has no memory to add to", file=sys.stderr)
+            return 2
+    under = re.sub(r"^#+\s*", "", re.sub(r"\s+", " ", under)).strip() or "Lately"
+    line = text if text.startswith(("- ", "* ")) else "- " + text
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        lines = ["# Memory"]
+    lines = [l for l in lines if l.strip() != "Nothing yet."]
+    at = next((i for i, l in enumerate(lines)
+               if re.match(r"^#{2,6}\s", l) and l.lstrip("#").strip().lower() == under.lower()), None)
+    if at is None:
+        while lines and not lines[-1].strip():
+            lines.pop()
+        lines += ["", f"## {under}", "", line]
+    else:
+        end = at + 1
+        while end < len(lines) and not re.match(r"^#{1,6}\s", lines[end]):
+            end += 1
+        while end > at + 1 and not lines[end - 1].strip():
+            end -= 1
+        if end == at + 1:
+            lines[end:end] = ["", line]
+        else:
+            lines.insert(end, line)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    os.replace(path + ".tmp", path)
+    print(f"remembered, under {under}.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

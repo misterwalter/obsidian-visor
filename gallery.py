@@ -57,13 +57,20 @@ def _embed(root, path):
     return f"![](<{where}>)" if UNLINKABLE.search(where) else f"![[{where}]]"
 
 
-def build(root):
+def _apart(top, skip):
+    real = os.path.realpath(top)
+    return any(real == s or real.startswith(s + os.sep) for s in skip)
+
+
+def build(root, skip=()):
     """What every folder's gallery should hold, from root down: {folder: text}, "" for a folder with no media of its
     own, which has none. A gallery links the galleries of the folders inside it, then embeds every file it can
-    show. Hidden folders are left out."""
+    show. Hidden folders are left out, and those in skip (real paths), with all inside them."""
     wanted = {}
     for top, dirs, files in os.walk(root, topdown=False):
         if any(part.startswith(".") for part in os.path.relpath(top, root).split(os.sep) if part != "."):
+            continue
+        if _apart(top, skip):
             continue
         inside = sorted((d for d in dirs if not d.startswith(".") and wanted.get(os.path.join(top, d))), key=order)
         shown = sorted((f for f in files if _wanted(f)), key=order)
@@ -79,7 +86,7 @@ def ours(text):
     return all(OURS.match(line.strip()) for line in text.splitlines() if line.strip())
 
 
-def apply(root, write, on=True, known=None):
+def apply(root, write, on=True, known=None, skip=()):
     """Bring every folder's gallery in line with what it holds (on), or take visor's galleries away (off). write:
     how visor puts a note in place whole (dispatcher.notes.write_file). known:
     {path: text} of what each gallery was last found or written as, kept between calls so that a pass reads and
@@ -87,10 +94,10 @@ def apply(root, write, on=True, known=None):
     {"written": n, "removed": n, "left": [paths of the owner's own galleries]}."""
     known = {} if known is None else known
     done = {"written": 0, "removed": 0, "left": []}
-    wanted = build(root) if on else {}
+    wanted = build(root, skip) if on else {}
     if not on:
         for top, dirs, files in os.walk(root):
-            dirs[:] = [d for d in dirs if not d.startswith(".")]
+            dirs[:] = [d for d in dirs if not d.startswith(".") and not _apart(os.path.join(top, d), skip)]
             if NAME in files:
                 wanted[top] = ""
     for folder, text in wanted.items():

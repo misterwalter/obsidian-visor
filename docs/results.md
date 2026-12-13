@@ -16,11 +16,18 @@ conversation. A day after no note claims it (the note deleted, or a run started
 by hand), visor deletes its workspace and its evidence, between jobs. `VISOR.md`
 says how many runs are kept.
 
+Both are in the notes folder by default, `results/` beside `inbox/` and an
+errand's kept folder in `workspaces/`, so that what is on the server can be
+seen and its history is in the notes app's: `results` and `workspaces` in
+`visor.conf` put them elsewhere. Visor never takes a file there for a note, and
+makes no gallery there. The working copies of repositories, clones with their
+history, stay on the server in `work`.
+
 - `/srv/code/work/<run>/` the workspace: a full clone on branch `visor/<run>`,
   with the agent's changes committed.
 - The project's home (the source clone's `origin`): the same branch, pushed as
   soon as it is committed. Fetch it with `git fetch origin`.
-- `/srv/code/results/<run>/` the evidence:
+- `results/<run>/` the evidence:
   - `report.md` summary, with the error text on top if the agent failed
   - `final-message.md` the agent's closing message: its report, or its plan and questions
   - `changes.diff`, `diffstat.txt` what it changed

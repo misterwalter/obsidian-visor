@@ -382,7 +382,7 @@ class Subjobs:
             if os.path.isfile(os.path.join(folder, name)):
                 return os.path.join(folder, name)
         for top, dirs, files in os.walk(self.tasks):
-            dirs[:] = [d for d in dirs if not d.startswith(".")]
+            dirs[:] = [d for d in dirs if not d.startswith(".") and os.path.realpath(os.path.join(top, d)) not in self.apart()]
             if name in files:
                 return os.path.join(top, name)
         return None

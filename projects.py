@@ -41,10 +41,15 @@ NOTES = {
 REACH = network.LINES
 # What a note that names no project (an `Agent:` errand) stands at for each line it leaves out: every
 # setting's default, and no source, tests or model of its own.
-NONE = {"source": None, "folder": False, "tests": "", "model": None, retention.KEY: "", "tools": "",
+NONE = {"source": None, "folder": False, "tests": "", "model": None, retention.KEY: "", "tools": "", "private": "no",
         **{key: "" for key in REACH},
         **{key: choices[0] for key, choices in CHOICES.items()}}
 CHANGES = "## Changes"
+# The box on a project's own note that keeps what characters learn from it to runs on it (memory.py).
+PRIVATE = "Private"
+PRIVATE_SAID = ("ticked, what a character learns in a run on this project is tagged with it in their memory, and "
+                "shown to them only in runs on it, or that are given it to read; never on the board or anywhere else. "
+                "Unticked, what they learn here goes with them everywhere")
 # The box on a project's own note that deletes the project (dispatcher.config.delete_project), and what it says,
 # for a repository (False) and a folder project (True).
 DELETE = "Delete"
@@ -125,6 +130,8 @@ def load(path):
         project = {"source": source or folder, "folder": bool(folder), "tests": entry.get("tests", ""),
                    "model": (entry.get("model") or "").strip().lower() or None,
                    "tools": (entry.get("tools") or "").strip()}
+        if (entry.get("private") or "").strip().lower() in ("yes", "true", "on"):
+            project["private"] = "yes"
         if (entry.get(retention.KEY) or "").strip():
             if retention.problem(entry[retention.KEY]):
                 raise ValueError(f"{path}: [{section}] {retention.problem(entry[retention.KEY])}")
@@ -150,6 +157,8 @@ def save(path, projects):
         for key in ("tests", "model", "tools") + tuple(CHOICES) + tuple(REACH) + (retention.KEY,):
             if project.get(key):
                 lines.append(f"{key} = {project[key]}")
+        if project.get("private") == "yes":
+            lines.append("private = yes")
         lines.append("")
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -207,6 +216,7 @@ def panel(name, project, models, default_model, remote="", problems=(), changes=
               "live logs in `logs/`, and the record of each run on the server. Left empty, `VISOR.md`'s. A "
               "note's own line wins. Visor clears them nightly; a note, its answers and what it made are never "
               "deleted.", ""]
+    lines += [settings.toggle(PRIVATE, project.get("private") == "yes", PRIVATE_SAID), ""]
     lines += [settings.toggle(DELETE, False, DELETE_SAID[project["folder"]]), ""]
     lines += [CHANGES, ""] + (list(changes)[-KEPT_CHANGES:] or ["Nothing yet."]) + [""]
     return "\n".join(lines)
@@ -223,7 +233,7 @@ def read_panel(text, project, models):
     longer shows keeps its value."""
     top, _, listed = text.partition("\n" + CHANGES)
     choices = dict(CHOICES, model=(DEFAULT,) + tuple(models))
-    standing = dict(project, model=own_model(project, models))
+    standing = dict(project, model=own_model(project, models), private=project.get("private") or "no")
     wanted, problems = {}, []
     for entry in settings.scan(top, tuple(choices) + ("tests", "tools", retention.KEY) + tuple(REACH))[0]:
         # A link read as the name of what it points to, `Model: [[gemma]]` (settings.named).
@@ -264,12 +274,12 @@ def read_panel(text, project, models):
                             f"Kept: {standing[key]}.")
         else:
             wanted[key] = value.lower()
-    for key, on in settings.toggles(top, ("Web",)).items():
+    for key, on in settings.toggles(top, ("Web", PRIVATE)).items():
         # The box, unless the same setting is also typed as a line, `Web: yes`, and that is the change.
         if wanted.get(key, standing.get(key)) == standing.get(key):
             wanted[key] = "yes" if on else "no"
     # In the note's own order, whichever way each was read.
-    order = ["model"] + list(CHOICES) + list(REACH) + ["tools", "tests", retention.KEY]
+    order = ["model"] + list(CHOICES) + list(REACH) + ["tools", "tests", retention.KEY, "private"]
     changed = {key: wanted[key] for key in sorted(wanted, key=lambda k: order.index(k) if k in order else len(order))
                if wanted[key] != (standing.get(key) or "")}
     earlier = [line for line in listed.splitlines() if re.match(r"^- \d{4}-", line)]

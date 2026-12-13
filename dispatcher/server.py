@@ -399,7 +399,8 @@ class Server:
                 "direct": self.allow_direct, "own_ollama": self.own_ollama,
                 "safe_search": self.safe_search, "retain_logs": self.retain_logs,
                 "keep_latents": self.keep_latents, "fast_decoder": self.fast_decoder or "none",
-                "full_decoder": self.full_decoder or "none"}
+                "full_decoder": self.full_decoder or "none",
+                "owner_name": self.owner_name, "owner_pronouns": self.owner_pronouns}
         said.update({setting: self.wait(setting) for setting in server_note.DEFAULTS})
         return said
 
@@ -424,6 +425,8 @@ class Server:
         self.allow_direct = said.get("direct", self.allow_direct)
         self.own_ollama = said.get("own_ollama", self.own_ollama)
         self.safe_search = said.get("safe_search", self.safe_search)
+        self.owner_name = said.get("owner_name", self.owner_name)
+        self.owner_pronouns = said.get("owner_pronouns", self.owner_pronouns)
         if "live_log_every" in said:
             self.live_log_every = str(said["live_log_every"])
         if "retain_logs" in said:
@@ -594,9 +597,9 @@ class Server:
         for is anywhere in the notes folder."""
         if not os.path.isdir(self.folder("inbox")):
             return  # the notes folder is not there (not mounted, say): every run would seem unclaimed
-        notes = set()
+        notes, apart = set(), self.apart()
         for top, dirs, files in os.walk(self.tasks):
-            dirs[:] = [d for d in dirs if not d.startswith(".")]
+            dirs[:] = [d for d in dirs if not d.startswith(".") and os.path.realpath(os.path.join(top, d)) not in apart]
             notes.update(files)
         states = []
         for filename in os.listdir(self.tasks_state):

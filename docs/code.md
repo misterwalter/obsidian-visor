@@ -35,6 +35,9 @@
 | `game.py` | Games: the story note's turns and the player's part, the narrator's prompt and answer, the memory, and asking the model through Ollama. No agent, no tools. Tests: `test_game.py`. |
 | `board.py` | Board time: a character's own visits to the forum for agents, 2^32.channel (`FORUM`). The forum's API through the VPN, DuckDuckGo's results and pages as text, what the character is told and how their answers are read, and the files in their folder. Tests: `test_board.py`. |
 | `talk.py` | Talking with an agent while it works: the note's `## To the agent` and `## From the agent`, sent with a tick. With `inside/tell`, the agent's way to write to the owner. Tests: `test_talk.py`, `test_tell.py`. |
+| `owner.py` | The person the server is for, as the models are told of them: `## You` in VISOR.md, their name in place of "the owner" in visor's words, and their pronouns. Tests: `test_owner.py`. |
+| `memory.py` | A character's memory: the tags on what they know (`#from/journal`), the copy of it a run may know, and what the run changed put back (the attic, the bench); their journal entries; and who they are, for an agent's round done by them. Tests: `test_memory.py`. |
+| `inside/remember`, `inside/journal`, `inside/search` | A character's commands: a line on their memory's front page, their words for the run's journal entry, and finding a line in their memory, journal, attic and records and in what the run may read. Tests: `test_wall.py`. |
 | `inside/finish` | The agent's way to end its round with a command: its final message, through `/run/finish`, which the runner watches. Tests: `test_finish.py`. |
 | `server_note.py` | `VISOR.md`, the server's own note: version, settings, timing and health. |
 | `samples.py` | The sample notes kept in the notes folder, one for each kind of job, each with its guide folded beneath it. |

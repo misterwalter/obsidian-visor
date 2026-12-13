@@ -31,6 +31,7 @@ from dispatcher import games  # noqa: E402
 import projects  # noqa: E402
 import folders  # noqa: E402
 import kinds  # noqa: E402
+import memory  # noqa: E402
 import models_for_testing  # noqa: E402
 # Self-update reads where visor is in its own module: the tests stand in a checkout there.
 import dispatcher.server as visor_server  # noqa: E402
@@ -52,6 +53,7 @@ FAKE_RUNNER = textwrap.dedent('''\
     os.makedirs(os.path.join(os.environ["VISOR_WORK"], run), exist_ok=True)
     open(calls + ".folders", "w").write(os.environ.get("VISOR_FOLDERS", ""))
     open(calls + ".route", "w").write(os.environ.get("VISOR_NET_ROUTE", ""))
+    open(calls + ".owner", "w").write(os.environ.get("VISOR_OWNER_NAME", "") + "|" + os.environ.get("VISOR_OWNER_PRONOUNS", ""))
     if os.environ.get("FAKE_STOPS_EARLY"):
         # As the real one does when it stops before the agent: a log, and no report.
         open(os.path.join(out, "run.log"), "w").write(
@@ -132,6 +134,18 @@ FAKE_RUNNER = textwrap.dedent('''\
         open(os.path.join(out, "reading.json"), "w").write(json.dumps({"dir": given, "files": seen}))
         names = ", ".join(json.load(open(os.path.join(given, ".sources.json"))))
         report += [f"- browse: {names}, copied for the run and shown read-only"]
+    if "--character" in args:
+        # Who did the work, and what they were shown of themselves; and as an agent would, what they remembered.
+        given = os.path.join(args[args.index("--character") + 1], "self")
+        seen = sorted(os.path.relpath(os.path.join(top, f), given) for top, _, fs in os.walk(given) for f in fs)
+        you = open(os.path.join(given, "..", "you.md")).read()
+        open(os.path.join(out, "character.json"), "w").write(json.dumps({"files": seen, "you": you}))
+        if os.environ.get("FAKE_REMEMBER"):
+            with open(os.path.join(given, "memory.md"), "a") as f:
+                f.write("\\n## Lately\\n\\n- " + os.environ["FAKE_REMEMBER"] + "\\n")
+            os.makedirs(os.path.join(given, "bench"), exist_ok=True)
+            open(os.path.join(given, "bench", "play.py"), "w").write("print('play')\\n")
+            open(os.path.join(given, "entry.md"), "w").write("The controls beat me again.\\n")
     report += ["- base: abc123", ""]
     if build:
         report += ["## Checks", "", "- **numbers changed:** `x.gd:3`: 80 → 140", ""]
@@ -244,6 +258,7 @@ class DispatchTest(unittest.TestCase):
         os.environ.pop("FAKE_NOTE", None)
         os.environ.pop("FAKE_POSTS", None)
         os.environ.pop("FAKE_TOOLS_FOUND", None)
+        os.environ.pop("FAKE_REMEMBER", None)
         for given in ("FAKE_REPLIES", "FAKE_PICTURES", "FAKE_QUEUED", "FAKE_REMEMBERS", "FAKE_SHOWN", "FAKE_TESTS_AFTER"):
             os.environ.pop(given, None)
         self.state = os.path.join(root, "state")
@@ -322,7 +337,7 @@ class DispatchTest(unittest.TestCase):
         self.assertIn("--plan-only", call)
         self.assertNotIn("--notes", call, "a fresh task has nothing to add")
         note = self.read("output", "task.md")
-        self.assertTrue(note.startswith("Project: game\nModel:\n- [ ] [[models/official|official]]\n- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\nBranch:\nRetain Logs (days):\nRepeat: no\nOn repeat:\nMake the thing.\n"),
+        self.assertTrue(note.startswith("Project: game\nModel:\n- [ ] [[models/official|official]]\n- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nCharacter:\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\nBranch:\nRetain Logs (days):\nRepeat: no\nOn repeat:\nMake the thing.\n"),
                         "the owner's text is kept, with the lines a Plan reads added to its top")
         self.assertIn("## Plan, ", note)
         self.assertIn("official model", note)
@@ -334,7 +349,7 @@ class DispatchTest(unittest.TestCase):
         self.note("inbox", "task.md", "Project: game\nMake the thing.\n")
         self.d.once()
         with open(self.calls_made()[0][1]) as f:
-            self.assertEqual(f.read(), "Project: game\nModel:\n- [ ] [[models/official|official]]\n- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\nBranch:\nRetain Logs (days):\nRepeat: no\nOn repeat:\nMake the thing.\n")
+            self.assertEqual(f.read(), "Project: game\nModel:\n- [ ] [[models/official|official]]\n- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nCharacter:\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\nBranch:\nRetain Logs (days):\nRepeat: no\nOn repeat:\nMake the thing.\n")
 
     def test_an_analysis_question_gets_an_analysis_round(self):
         self.note("inbox", "q.md", "Project: textgame\nModel: official\nAnalysis: why is it slow?\n")
@@ -525,7 +540,8 @@ class DispatchTest(unittest.TestCase):
         self.assertNotIn("--narrator", call)
         self.assertNotIn("--draw", call)
         self.assertEqual(call[2], "official")
-        self.assertEqual(call[0], os.path.join(self.tasks, "characters", "Mara"), "her own folder is the project")
+        self.assertEqual(os.path.basename(call[0]), "evening-mara", "a copy of her folder, as this chat may know it")
+        self.assertFalse(os.path.exists(call[0]), "gone once what she remembered is back in her own")
         self.assertEqual(open(call[call.index("--persona") + 1]).read().strip(), "Dry, sixty, a lighthouse keeper.")
         conversation = open(call[1]).read()
         self.assertEqual(conversation, "## You\n\nWho was on the boat?\n", "the header is no part of the conversation")
@@ -630,7 +646,10 @@ class DispatchTest(unittest.TestCase):
         self.assertNotIn("Words the owner never said", note)
         self.assertNotIn("Nor this", note, "the script ends where the narrator speaks for the owner")
         # What each remembered is back in their own folder.
-        self.assertEqual(open(os.path.join(self.tasks, "characters", "Mara", "memory.md")).read(), "# Memory\n- The owner asked about Tom.\n")
+        self.assertEqual(open(os.path.join(self.tasks, "characters", "Mara", "memory.md")).read(), "# Memory\n\n- The owner asked about Tom.\n")
+        (attic,) = os.listdir(os.path.join(self.tasks, "characters", "Mara", "attic"))
+        self.assertIn("- The owner brings a flask.", open(os.path.join(self.tasks, "characters", "Mara", "attic", attic)).read(),
+                      "the line the narrator dropped is kept in her attic")
         self.assertEqual(open(os.path.join(self.tasks, "characters", "Tom", "memory", "the-boat.md")).read(), "It was late.\n")
 
     def test_separate_minds_each_run_as_themselves_and_the_note_grows_a_turn_at_a_time(self):
@@ -646,8 +665,8 @@ class DispatchTest(unittest.TestCase):
         self.note("inbox", "Lamp room.md", "Chat: Mara, Tom\n\nMinds\n- [x] one narrator\n- [x] separate\n\n## You\nHello, both.\n")
         said = self.d.once()
         first, second = self.calls_made()
-        self.assertEqual((first[0], first[2]), (os.path.join(self.tasks, "characters", "Tom"), "writer"))
-        self.assertEqual((second[0], second[2]), (os.path.join(self.tasks, "characters", "Mara"), "official"))
+        self.assertEqual((os.path.basename(first[0]), first[2]), ("lamp-room-tom", "writer"))
+        self.assertEqual((os.path.basename(second[0]), second[2]), ("lamp-room-mara", "official"))
         self.assertNotIn("--narrator", first)
         self.assertEqual(seen_in_note, [0, 1, 2], "each turn was in the note before the next was decided")
         note = self.read("output", "Lamp room.md")
@@ -754,7 +773,7 @@ class DispatchTest(unittest.TestCase):
         self.d.pick = lambda pool: pool[0]   # always a character: Mara, then Tom, then Mara
         self.note("inbox", "a.md", "Chat: Mara, Tom\nMinds: separate\nTurns: 3\n\n## You\nGo on.\n")
         self.d.once()
-        self.assertEqual([os.path.basename(call[0]) for call in self.calls_made()], ["Mara", "Tom", "Mara"])
+        self.assertEqual([os.path.basename(call[0]).rsplit("-", 1)[1] for call in self.calls_made()], ["mara", "tom", "mara"])
 
     def test_each_mind_carries_on_its_own_conversation_and_is_given_only_what_it_missed(self):
         os.environ["FAKE_SESSION"] = "1"
@@ -3436,8 +3455,8 @@ class DispatchTest(unittest.TestCase):
         note = self.read("output", "president.md")
         self.assertTrue(os.path.exists(os.path.join(self.tasks, "output", "agent", "president.md")))
         self.assertTrue(note.startswith("Agent: who was the 19th president?\nUNUSED Branch: x\nUNUSED Canon only: yes\n"
-                                        "Project:\nModel:\n- [ ] [[models/official|official]]\n- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\n"
-                                        "Retain Logs (days):\nRepeat: no\nOn repeat:\n"), note)
+                                        "Project:\nModel:\n- [ ] [[models/official|official]]\n- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nCharacter:\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\n"
+                                        "- [ ] Persistent Workspace\n\nRetain Logs (days):\nRepeat: no\nOn repeat:\n"), note)
         self.assertIn("## Answer, ", note)
         self.assertIn("Answer from official.", note)
         self.assertNotIn("pull request", note)
@@ -3496,6 +3515,23 @@ class DispatchTest(unittest.TestCase):
         first, second = self.calls_made()[1:]
         self.assertNotIn("--continue", first)
         self.assertEqual(second[second.index("--continue") + 1], "long-official-pi-run1")
+
+    def test_a_persistent_workspace_is_kept_for_the_errand_s_next_run_under_its_name(self):
+        self.note("inbox", "garden.md", "Agent: tend the garden log\n- [x] Persistent Workspace\n")
+        self.d.once()
+        (call,) = self.calls_made()
+        kept = call[call.index("--keep") + 1]
+        self.assertEqual(kept, os.path.join(self.tasks, "workspaces", "garden"), "in the notes, for the owner to see")
+        self.assertTrue(os.path.isdir(kept), "made for its first run")
+        self.assertIn("- [x] Persistent Workspace", self.read("output", "garden.md"))
+        self.note("inbox", "once.md", "Agent: tend it once\n")
+        self.d.once()
+        self.assertNotIn("--keep", self.calls_made()[-1])
+        self.assertIn("- [ ] Persistent Workspace", self.read("output", "once.md"), "offered, unticked")
+        self.note("inbox", "readme.md", "Project: textgame\nAgent: tidy the readme\n- [x] Persistent Workspace\n")
+        self.d.once()
+        self.assertNotIn("--keep", self.calls_made()[-1], "a project's errand works in the project")
+        self.assertIn("UNUSED Persistent Workspace: yes", self.read("output", "readme.md"))
 
     def test_a_round_other_than_an_errand_still_needs_a_project(self):
         self.note("inbox", "a.md", "Analysis: what is this?\n")
@@ -4259,6 +4295,85 @@ class DispatchTest(unittest.TestCase):
         self.clock = time.time() + 1000  # notes written after this have settled
         return folder
 
+    def character_of(self, call):
+        (run,) = [r for r in os.listdir(self.results) if r.endswith(f"-run{call}")]
+        with open(os.path.join(self.results, run, "character.json")) as f:
+            return json.load(f)
+
+    def test_a_character_works_as_themselves_and_keeps_what_they_learn_tagged_with_what_they_read(self):
+        self.journal()
+        self.character("Gordon", "A patient playtester who likes old text adventures.", model="writer")
+        home = os.path.join(self.tasks, "characters", "Gordon")
+        with open(os.path.join(home, "memory.md"), "w") as f:
+            f.write("# Memory\n\n- the game saves with F5\n")
+        os.environ.update(FAKE_REMEMBER="the controls are WASD")
+        self.note("inbox", "playtest.md", "Agent: play the first level and say what confused you\n"
+                                          "Character: [[Gordon]]\nBrowse: journal\n")
+        self.d.once()
+        (call,) = self.calls_made()
+        self.assertEqual(call[2], "writer", "no Model: line, so their own")
+        self.assertEqual(call[call.index("--chan-as") + 1] if "--chan-as" in call else None, None, "no board")
+        seen = self.character_of(0)
+        self.assertIn("You are Gordon.", seen["you"])
+        self.assertIn("A patient playtester", seen["you"])
+        self.assertIn("- the game saves with F5", seen["you"])
+        self.assertIn("This run may read journal.", seen["you"])
+        self.assertIn("memory.md", seen["files"])
+        front = open(os.path.join(home, "memory.md")).read()
+        self.assertIn("- the game saves with F5\n", front)
+        self.assertIn("- the controls are WASD #from/journal\n", front)
+        self.assertEqual(memory.bench_tags(home), {"play.py": {"journal"}})
+        (entry,) = os.listdir(os.path.join(home, "journal"))
+        text = open(os.path.join(home, "journal", entry)).read()
+        self.assertIn("agent round, for [[playtest]]", text)
+        self.assertIn("The controls beat me again.", text)
+        self.assertEqual(memory.page_tags(text), {"journal"})
+        note = self.read("output", "playtest.md")
+        self.assertIn("**Gordon's memory, from this run:**", note)
+        self.assertIn("- added: the controls are WASD", note)
+        self.assertIn("- new on the bench: `play.py`", note)
+        self.assertFalse(os.listdir(os.path.join(self.d.state_dir, "selves")), "the copy goes with the run")
+        # On the board, with no journal to read, none of that is theirs.
+        del os.environ["FAKE_REMEMBER"]
+        self.note("inbox", "board.md", "Agent: say hello on the board\nCharacter: gordon\nChan: read\n")
+        self.d.once()
+        call = self.calls_made()[-1]
+        self.assertEqual(call[call.index("--chan-as") + 1], "Gordon", "their name on the board")
+        seen = self.character_of(1)
+        self.assertIn("- the game saves with F5", seen["you"])
+        self.assertNotIn("WASD", seen["you"])
+        self.assertNotIn("bench/play.py", seen["files"])
+        self.assertEqual(seen["files"], ["memory.md"], "nor the journal entry written beside the owner's journal")
+
+    def test_a_character_reads_the_chats_and_games_they_were_in_but_not_a_private_world_s_elsewhere(self):
+        self.character("Gordon", "A playtester.", model="writer")
+        self.character("Mara", "Dry.")
+        self.note("output", "Lamp room.md", "Chat: Mara, [[Gordon]]\n\n## You\nHello.\n\n## Gordon\n\nHi.\n")
+        self.note("output", "Elsewhere.md", "Chat: Mara\n\n## You\nJust us.\n")
+        self.note("output", "Story night.md", "Chat: Gordon\nProject: story\n\n## You\nIn the world.\n")
+        games = os.path.join(self.tasks, "games", "Cave")
+        os.makedirs(games)
+        with open(os.path.join(games, "Cave.md"), "w") as f:
+            f.write("Game: a cave\nCharacters: Gordon, Mara\n\nIt is dark.\n")
+        self.d.projects["story"]["private"] = "yes"
+        self.note("inbox", "look.md", "Agent: look back\nCharacter: Gordon\n")
+        self.d.once()
+        seen = self.character_of(0)
+        self.assertIn("records/chats/Lamp room.md", seen["files"])
+        self.assertIn("records/games/Cave.md", seen["files"])
+        self.assertNotIn("records/chats/Elsewhere.md", seen["files"], "not his")
+        self.assertNotIn("records/chats/Story night.md", seen["files"], "set in a private world this run does not know")
+        self.assertIn("- /run/self/records/: 1 chat you are in; 1 file of the games you played", seen["you"])
+        self.note("inbox", "story.md", "Project: story\nAgent: look back on the world\nCharacter: Gordon\n")
+        self.d.once()
+        self.assertIn("records/chats/Story night.md", self.character_of(1)["files"], "on the story itself, it is his")
+
+    def test_a_character_visor_does_not_know_hands_the_note_back(self):
+        self.note("inbox", "who.md", "Agent: anything\nCharacter: Nobody\n")
+        self.d.once()
+        self.assertEqual(self.calls_made(), [])
+        self.assertIn("`Character: Nobody` is not one visor knows", self.read("output", "who.md"))
+
     def reading_of(self, call):
         (run,) = [r for r in os.listdir(self.results) if r.endswith(f"-run{call}")]
         with open(os.path.join(self.results, run, "reading.json")) as f:
@@ -4391,6 +4506,47 @@ class DispatchTest(unittest.TestCase):
         self.assertIn(old, text)
         path = self.note("", "VISOR.md", text.replace(old, new, 1))
         self.clock = dispatch._changed(path) + dispatch.server_note.DEFAULTS["settle_settings"]
+
+    def test_visor_md_says_what_the_models_call_you_and_every_run_is_told(self):
+        self.d.once()
+        self.assertIn("## You\n\nPreferred name:\nPronouns:\n", self.server_note())
+        self.edit_server_note("Preferred name:\nPronouns:\n", "Preferred name: Mark\nPronouns: he/him\n")
+        self.d.once()
+        self.assertIn("Preferred name: Mark\nPronouns: he/him\n", self.server_note())
+        self.assertEqual(self.fresh().owner_name, "Mark", "kept across a restart")
+        self.clock = time.time() + 1000   # notes written after this have settled
+        self.note("inbox", "sum.md", "Agent: add up the primes under 100\n")
+        self.d.once()
+        self.assertEqual(open(self.calls + ".owner").read(), "Mark|he/him")
+        told = []
+        self.d.narrate = lambda address, model, messages, **kw: told.append(messages) or "Fine."
+        self.d.narrate_into(None, "address", "m", [{"role": "system", "content": "Write for the owner."},
+                                                   {"role": "user", "content": "the owner's story"}])
+        system, user = told[0]
+        self.assertIn("Write for Mark.", system["content"])
+        self.assertIn("Mark's pronouns are he/him.", system["content"])
+        self.assertEqual(user["content"], "the owner's story", "what the notes hold is left as it is")
+
+    def test_a_character_s_pronouns_and_the_name_they_ask_for(self):
+        path = self.character("Gordon", "A playtester.", model="writer")
+        with open(path) as f:
+            text = f.read()
+        with open(path, "w") as f:
+            f.write(text.replace("Pronouns:\n", "Pronouns: he/him\n", 1))
+        self.clock += 1000
+        self.d.sync_character("Gordon")
+        os.environ.update(FAKE_REMEMBER="Preferred name: Gordie")
+        self.note("inbox", "play.md", "Agent: play\nCharacter: Gordon\n")
+        self.d.once()
+        self.assertIn("Your pronouns are he/him.", self.character_of(0)["you"])
+        self.assertIn("**Gordon would like to be called Gordie.**", self.read("output", "play.md"))
+        self.character("Mara", "Dry.", model="official")
+        self.note("inbox", "Evening.md", "Chat: Mara, Gordon\n\nMinds\n- [x] one narrator\n- [x] separate\n\n## You\nHi.\n")
+        order = iter(["Mara", "You"])
+        self.d.pick = lambda pool: next(order)
+        self.d.once()
+        call = self.calls_made()[-1]
+        self.assertIn("- Gordon (he/him)", open(call[call.index("--persona") + 1]).read())
 
     def test_visor_md_shows_the_version_settings_timing_and_health(self):
         self.d.once()
@@ -5599,7 +5755,7 @@ class DispatchTest(unittest.TestCase):
         note = self.read("output", "a.md")
         self.assertTrue(note.startswith("Project: story\nModel:\n- [x] [[models/official|official]]\n"
                                         "- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nWrite: five\nUNUSED Branch: tidy\n"
-                                        "UNUSED Voice: bf_emma\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\n"
+                                        "UNUSED Voice: bf_emma\nCharacter:\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\n"
                                         "- [x] Canon only\n\nRetain Logs (days):\nRepeat: no\nOn repeat:\n\nDarker.\n"), note)
         self.assertEqual(call[2], "official")
         self.assertNotIn("--thinking", call, "an empty line is the project's setting, which is none")

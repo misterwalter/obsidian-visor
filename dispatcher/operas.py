@@ -26,6 +26,7 @@ import characters
 import game
 import livelog
 import media
+import memory
 import models
 import opera
 
@@ -576,7 +577,8 @@ class Operas:
     def _opera_memory(self, who):
         try:
             with open(os.path.join(self.characters_folder, who, characters.MEMORY), encoding="utf-8") as f:
-                return game.first_words(f.read(), 600)
+                # What anyone may know of it: a game of Opera reads none of the owner's sources (memory.py).
+                return game.first_words(memory.visible_front(f.read(), ()), 600)
         except OSError:
             return ""
 

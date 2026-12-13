@@ -3,6 +3,12 @@
 Beside `STATUS.md`, visor keeps `VISOR.md`. `STATUS.md` says what is running;
 `VISOR.md` says how the server is, and lets you steer it from the notes:
 
+- **You:** `Preferred name:` and `Pronouns:`, what the models here call you
+  (`owner.py`). Every prompt visor writes speaks of "the owner"; with a name,
+  each is given to the model with the name in its place, and opens by saying
+  who you are, your pronouns, and to call you by name: agents' rounds, chats,
+  games, Opera and the board alike. Only visor's own words change, never what a
+  note says. Left empty, nothing changes.
 - **Version:** the three newest commits it runs, the new ones waiting upstream
   (it looks every `Update check every:` seconds, auto-update on or off) and how
   the last update went.
