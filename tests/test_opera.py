@@ -248,6 +248,9 @@ class PromptsTest(unittest.TestCase):
         self.assertIn("You must be aggressive to win.", said)
         self.assertIn("Support is cut when the supporting unit is attacked", said)
         self.assertIn("/run/opera/guides", said)
+        listed = opera.rules(state, "FRANCE", "Ines", guides=["Basics.md", "Openings/France.md"])
+        self.assertIn("\n- /run/opera/guides/Basics.md\n- /run/opera/guides/Openings/France.md\n", listed,
+                      "each guide by its path, those in folders too")
         self.assertNotIn("JSON", said)
         self.assertIn("talk (`message`)", said)
         self.assertNotIn("`message`", opera.rules(a_game(press="gunboat"), "FRANCE", "Ines"), "no talk, no word of it")

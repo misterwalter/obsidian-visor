@@ -170,6 +170,16 @@ class OperaGamesTest(unittest.TestCase):
         os.remove(os.path.join(guides, "Mine.md"))
         self.d.once()
         self.assertTrue(os.path.exists(default), "with no guides left, visor's is back")
+        os.remove(default)
+        os.makedirs(os.path.join(guides, "Openings", "Deep"))
+        with open(os.path.join(guides, "Openings", "Deep", "France.md"), "w") as f:
+            f.write("# France\n")
+        os.makedirs(os.path.join(guides, ".hidden"))
+        with open(os.path.join(guides, ".hidden", "Not.md"), "w") as f:
+            f.write("# Not a guide\n")
+        self.d.once()
+        self.assertFalse(os.path.exists(default), "a guide in a folder is a guide")
+        self.assertEqual(self.d._opera_guide_names(guides), [os.path.join("Openings", "Deep", "France.md")])
 
     def test_a_game_only_characters_play_runs_by_itself_to_its_end_and_they_remember_it(self):
         said, page = self.start("Opera: a quick one\nCharacters: " + ", ".join(CAST) + "\nCommunication: Silence\nEnds: 1901\n")

@@ -631,10 +631,11 @@ def position(state, places, to=None):
     return "\n".join(lines)
 
 
-def rules(state, power, who, looking_back=False):
+def rules(state, power, who, looking_back=False, guides=()):
     """The standing part of a character's instructions for a game: the game, how to play it well, and how a turn
     goes, with the commands it has: none of the game's in the last turn, looking back on it (looking_back). Who they
-    are and what they remember come before it (visor-run.sh --character)."""
+    are and what they remember come before it (visor-run.sh --character). guides: each guide's path in
+    /run/opera/guides, folders and all."""
     players = ", ".join(f"{country(p)}: {state['players'][p] or 'the owner'}" for p in POWERS if p != power)
     press = {
         "sealed": (f"Talk happens in Spring, in Fall and on New Years Eve, in {ROUNDS} rounds. In each round you may send at "
@@ -714,7 +715,8 @@ def rules(state, power, who, looking_back=False):
         "them, the ones you last checked stand; if you never checked any, your units hold.",
         "When a draw is proposed, answer it with `draw accept` or `draw refuse` before you end your turn.",
         "",
-        "Strategy guides, written by people for people, are in /run/opera/guides: read them if they help you. "
+        "Strategy guides, written by people for people, are in /run/opera/guides, some in folders of their own: "
+        "read them if they help you." + "".join(f"\n- /run/opera/guides/{g}" for g in guides),
         "/run/opera/map.md lists every place and where it leads.",
         "Your folder is yours for this whole game: keep notes there as you like, in any files. Nobody else at the "
         "table can read it, and it is there on every turn you have.",

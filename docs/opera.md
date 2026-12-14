@@ -80,9 +80,10 @@ each goes in a list below them, so that its writing the page back never changes 
 line they may be changing too (two edits to one line, merged by sync, double it).
 
 A turn shows them, read-only at `/run/opera`: `guides/`, the guides in
-`opera/guides/`, written by people for people, for every game (while that folder
-has none, visor writes its own short one there, `Opera basics.md`, and writes it
-again whenever the folder is empty); `map.md`, every place and where it leads;
+`opera/guides/` and folders in it at any depth, written by people for people,
+for every game, each listed by its path in the turn's instructions (while that
+folder has none, visor writes its own short one there, `Opera basics.md`, on its
+next pass, and writes it again whenever no guide is left in it); `map.md`, every place and where it leads;
 and `game/`, the history and the conversations they were in. Each character has
 a folder for the whole game (`--keep`), for notes in any files they like.
 

@@ -597,10 +597,19 @@ class Operas:
         owner. While there are none, visor's own short one is there (opera.DEFAULT_GUIDE)."""
         folder = os.path.join(self.opera_folder, GUIDES)
         os.makedirs(folder, exist_ok=True)
-        if not any(notefiles.is_note(n) for n in os.listdir(folder) if not n.startswith(".")):
+        if not self._opera_guide_names(folder):
             write_file(os.path.join(folder, opera.DEFAULT_GUIDE_NAME), opera.DEFAULT_GUIDE)
             self.log(f"wrote {GUIDES}/{opera.DEFAULT_GUIDE_NAME} for the Opera players: there were no guides")
         return folder
+
+    @staticmethod
+    def _opera_guide_names(folder):
+        """Each guide in folder, a note, by its path there, in folders of any depth: hidden ones left out."""
+        found = []
+        for top, dirs, files in os.walk(folder):
+            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            found += [os.path.relpath(os.path.join(top, f), folder) for f in sorted(files) if notefiles.is_note(f)]
+        return found
 
     def _opera_secret(self, state):
         """Whether the game hides its players' own from the owner now: one they play, and not over."""
@@ -698,7 +707,9 @@ class Operas:
             title = "Everyone" if a == opera.EVERYONE else f"{opera.country(a)} and {opera.country(b)}"
             write_file(os.path.join(folder, "game", TALK, title + ".md"), opera.talk_note(a, b, messages, state["start"]))
         who = state["players"][power]
-        write_file(os.path.join(folder, "rules.md"), opera.rules(state, power, who, looking_back=kind == "recap"))
+        write_file(os.path.join(folder, "rules.md"),
+                   opera.rules(state, power, who, looking_back=kind == "recap",
+                               guides=self._opera_guide_names(os.path.join(folder, "guides"))))
         if kind != "recap":
             with open(os.path.join(folder, "turn.json"), "w", encoding="utf-8") as f:
                 json.dump(opera.turn_for(state, power, kind, places), f, indent=1)
