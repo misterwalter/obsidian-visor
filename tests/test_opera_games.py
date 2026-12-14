@@ -157,6 +157,20 @@ class OperaGamesTest(unittest.TestCase):
     def state_of(self, name="Grand"):
         return self.d._opera_load(name)
 
+    def test_the_guides_folder_is_there_from_the_start_with_visors_guide_while_the_owner_has_none(self):
+        guides = os.path.join(self.tasks, "opera", "guides")
+        default = os.path.join(guides, opera.DEFAULT_GUIDE_NAME)
+        self.d.once()
+        self.assertTrue(os.path.exists(default), "there before any game is played")
+        os.remove(default)
+        with open(os.path.join(guides, "Mine.md"), "w") as f:
+            f.write("# My guide\n")
+        self.d.once()
+        self.assertFalse(os.path.exists(default), "the owner's own guide is there: visor's stays away")
+        os.remove(os.path.join(guides, "Mine.md"))
+        self.d.once()
+        self.assertTrue(os.path.exists(default), "with no guides left, visor's is back")
+
     def test_a_game_only_characters_play_runs_by_itself_to_its_end_and_they_remember_it(self):
         said, page = self.start("Opera: a quick one\nCharacters: " + ", ".join(CAST) + "\nCommunication: Silence\nEnds: 1901\n")
         self.assertIn("started the Opera game Grand", said)

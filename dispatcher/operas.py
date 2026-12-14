@@ -285,10 +285,11 @@ class Operas:
         self._put(os.path.join(folder, HISTORY), opera.history_note(state, places))
 
     def sync_operas(self):
-        """Each pass: games whose page is gone forgotten (tidy_operas); then what the owner wrote in each
+        """Each pass: the players' guides kept (_opera_guides); games whose page is gone forgotten (tidy_operas); then what the owner wrote in each
         game's page, once they leave it alone. Under Ending the game, in any game: End the game early,
         Continue the game, Delete this game. In a game they play: messages sent, orders read and written
         back with how each was read, Ready taken."""
+        self._opera_guides()
         self.tidy_operas()
         for name, page in self.operas():
             state = self._opera_load(name)
@@ -598,6 +599,7 @@ class Operas:
         os.makedirs(folder, exist_ok=True)
         if not any(notefiles.is_note(n) for n in os.listdir(folder) if not n.startswith(".")):
             write_file(os.path.join(folder, opera.DEFAULT_GUIDE_NAME), opera.DEFAULT_GUIDE)
+            self.log(f"wrote {GUIDES}/{opera.DEFAULT_GUIDE_NAME} for the Opera players: there were no guides")
         return folder
 
     def _opera_secret(self, state):
