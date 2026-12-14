@@ -33,14 +33,16 @@ import notefiles
 import opera
 import runs
 
-from dispatcher.notes import (copy_in, HARNESS, HERE, IDLE, move, slug, split_note, THINKING, unflagged,
+from dispatcher.notes import (_stamp, copy_in, HARNESS, HERE, IDLE, move, slug, split_note, THINKING, unflagged,
                               write_file)
 
 ENGINE = os.path.join(HERE, "opera_engine.py")
 MAPS, TALK, NOTEBOOKS, HISTORY = "maps", "talk", "memory", "history.md"
 WORKSPACES, LOGS = "workspaces", "logs"   # each player's folder for the game, and (hidden) the logs of their turns
 GUIDES = "guides"   # opera/guides/: for every game's players to read
-SESSIONS = "sessions"   # each player's conversation, in the game's record
+SESSIONS = "sessions"
+# What a character's turn of each kind is, as the queue and STATUS.md say it.
+DOING = {"talk": "takes a turn", "orders": "settles their orders", "recap": "looks back on the game"}   # each player's conversation, in the game's record
 RECORD = ".visor"  # the game itself, in its folder: hidden from the notes app and from Obsidian Sync
 RETRY = 1800  # a step that failed is tried again after this long, or when the page changes
 # What a page's name in the notes may not hold.
@@ -466,8 +468,7 @@ class Operas:
                 continue
             title = f"[[{name}]]"
             if step[0] in ("talk", "orders", "recap"):
-                doing = {"talk": "takes a turn", "orders": "settles their orders",
-                         "recap": "looks back on the game"}[step[0]]
+                doing = DOING[step[0]]
                 since = state["due"]["since"] if state.get("due") else state.get("last", "")
                 for power in self._opera_in_turn(state, step[1]):
                     found.append((IDLE, name, page, f"{title}, {state['players'][power]} ({opera.country(power)}) "
@@ -752,10 +753,19 @@ class Operas:
         env = {"VISOR_OPERA_PYTHON": self.opera_python, "VISOR_OPERA_GAME": os.path.join(self._opera_dir(name), "game.json"),
                "VISOR_OPERA_SANDBOX": "yes" if self.media.sandbox else "no"}
         self.log(f"opera {name}: {who}'s turn on {model}: {' '.join(cmd)}")
+        # Said under STATUS.md's `## Running` while it goes, as every run of visor's is (opera/NAME.md: no note's).
+        marker = self.load_state(f"opera/{name}.md")
+        marker["running"] = {"model": model, "round": "opera", "started": _stamp(), "said": f"[[{name}]]",
+                             "doing": f"{who} ({opera.country(power)}) {DOING[kind]}, on the {model} model",
+                             "log": None if secret else turn_log}
+        self.save_state(marker)
+        self.write_status()
         try:
             run_name, exit_code = self._opera_run(cmd, env)
         finally:
             self._opera_unself(dest, who, None)
+            marker["running"] = None
+            self.save_state(marker)
         result = self._read_result(run_name)
         turn = None
         try:

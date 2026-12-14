@@ -440,7 +440,10 @@ class Status:
         queued = [f"{n}. {work['said']} · {work['class']}" + (f" · waits {work['why']}" if not work["ready"] else "")
                   for n, work in enumerate(queue, 1)]
         if not running and self.other_run_active():
-            running = ["A run started outside visor, by hand. Visor waits for it to finish."]
+            going = self.runs_going()
+            running = ([f"A run visor did not start (by hand, or left from before visor last restarted): `{c[:400]}`. "
+                        "Visor waits for it to finish." for c in going] or
+                       ["A run started outside visor, by hand. Visor waits for it to finish."])
         elif not running and self.lock_holder():
             holder = self.lock_holder()
             job = visor_job(holder)

@@ -117,6 +117,8 @@ class Dispatcher(Config, ModelNotes, OwnOllama, ToolNotes, Benchmarks, Galleries
         self.log = log or self._log_to_file
         self._journal_at, self.logs_said, self.tool_logs = None, [], TOOL_LOGS
         self.other_run_active = other_run_active or _a_run_is_going
+        # The runs going, by their commands, for STATUS.md to say what one visor is not keeping track of is.
+        self.runs_going = _runs_going if other_run_active is None else (lambda: [])
         self.holding_lock = False  # true while this dispatcher's own job has the run lock
         self.repeat_run = False     # true while a repeating note runs: it starts from the owner's text alone
         self.idle_run = False       # true while an idle note runs: anything new in inbox/ stops it
@@ -381,10 +383,15 @@ def _is_runner(command_line):
     return bool(RUNNER_RE.match(command_line))
 
 
-def _a_run_is_going():
+def _runs_going():
+    """The runs going on this server, under visor's account: each one's command."""
     listed = subprocess.run(["pgrep", "-u", str(os.getuid()), "-a", "-f", "visor-run.sh"],
                             capture_output=True, text=True).stdout
-    return any(_is_runner(line.split(" ", 1)[1]) for line in listed.splitlines() if " " in line)
+    return [line.split(" ", 1)[1] for line in listed.splitlines() if " " in line and _is_runner(line.split(" ", 1)[1])]
+
+
+def _a_run_is_going():
+    return bool(_runs_going())
 
 
 def main(argv):

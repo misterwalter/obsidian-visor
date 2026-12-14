@@ -383,6 +383,14 @@ class DispatchTest(unittest.TestCase):
         self.assertIn("waiting", self.d.once())
         self.assertEqual(self.calls_made(), [])
 
+    def test_a_run_visor_did_not_start_is_said_by_its_command(self):
+        self.other_run = True
+        self.d.runs_going = lambda: ["bash /srv/visor/visor-run.sh - /tmp/try.md qwen pi --agent"]
+        self.d.write_status()
+        status = open(os.path.join(self.tasks, "STATUS.md")).read()
+        self.assertIn("A run visor did not start (by hand, or left from before visor last restarted): "
+                      "`bash /srv/visor/visor-run.sh - /tmp/try.md qwen pi --agent`. Visor waits for it to finish.", status)
+
     def test_a_job_started_by_hand_is_waited_for_and_named_in_status(self):
         lock = os.path.join(self.state, "run.lock")
         job = subprocess.Popen(["flock", lock, "sleep", "60"], start_new_session=True)

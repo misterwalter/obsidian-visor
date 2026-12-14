@@ -213,6 +213,28 @@ class OperaGamesTest(unittest.TestCase):
                       "times in a row): their orders as they last checked them stand.", log)
         self.assertEqual(sum(1 for who, _, _, _ in self.asked if who == "Mara"), 1, "not taken again")
 
+    def test_status_says_whose_turn_is_running_while_it_runs(self):
+        plain, seen = self.play, []
+        def play(who, turn):
+            if not seen:
+                self.d.other_run_active = lambda: True   # the turn's own run, going
+                self.d.write_status()
+                self.d.other_run_active = lambda: False
+                with open(os.path.join(self.tasks, "STATUS.md")) as f:
+                    seen.append((who, turn, f.read()))
+            return plain(who, turn)
+        self.play = play
+        self.start("Opera:\nCharacters: " + ", ".join(CAST) + "\nCommunication: Silence\n")
+        self.run_until(lambda: seen)
+        who, turn, status = seen[0]
+        self.assertIn(f"- [[Grand]]: {who} ({opera.country(turn['power'])}) settles their orders, on the official "
+                      "model, since", status)
+        self.assertIn("· live log: [[", status)
+        self.assertNotIn("by hand", status)
+        self.d.once()
+        with open(os.path.join(self.tasks, "STATUS.md")) as f:
+            self.assertNotIn("settles their orders, on the", f.read(), "over once the run is")
+
     def test_a_run_that_dies_before_they_have_played_is_taken_again(self):
         plain, died = self.play, []
         def play(who, turn):
