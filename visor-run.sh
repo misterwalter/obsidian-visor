@@ -18,6 +18,12 @@
 #               dispatcher puts back what the run changed there
 # --keep DIR    with `-` and --agent: the folder starts as a copy of DIR (empty if there is none) and goes back to
 #               DIR when the round ends, for the errand's next run (`- [x] Persistent Workspace`)
+# --opera DIR   in place of --agent: a character's turn in a game of Opera (opera.py), with `-`, --keep (their folder
+#               for the game) and --character. DIR is the turn as the dispatcher made it: turn.json (none for the
+#               game's last turn, when they look back on it), rules.md for the instructions, and what the wall shows
+#               at /run/opera to read (guides/, map.md, game/). The task file is what they are told this turn. Their
+#               commands go to the opera door (doors/opera-door.py), told the game's GAME_JSON and its engine's Python
+#               by VISOR_OPERA_GAME and VISOR_OPERA_PYTHON; `confirm` or `end-turn` ends the run
 # --plan-only   the agent may read but not edit; its plan and questions are the output
 # --analysis    the agent may read but not edit; its answer to the task is the output
 # --write       write prose into a folder project; what it writes comes back as drafts
@@ -36,6 +42,8 @@
 #               Without it the run makes a branch of its own, visor/<run>
 # --fork RUN    carry on the conversation of RUN, an earlier part of this round that
 #               was paused, instead of starting a new one (harnesses that can)
+# --carry FILE  carry on the conversation in FILE, a plain file the dispatcher keeps (a player's in a game of
+#               Opera), instead of starting a new one; the dispatcher moves this run's back over it after
 # --live-log FILE  append a readable account of the run to FILE as it goes (livelog.py)
 # --thinking LEVEL  ask the model to think first: low, medium or high (pi only)
 # --chat        a chat turn: <repo> is the character's folder (its memory and anything
@@ -84,7 +92,7 @@ REPO_SRC="${1:?repo required}"; [ "$REPO_SRC" = - ] || REPO_SRC="$(realpath "$RE
 SCRATCH=no; [ "$REPO_SRC" = - ] && SCRATCH=yes
 TASK="$(realpath "${2:?task file required}")"
 MODEL="${3:?model required}"; HARNESS="${4:?harness required: pi}"; shift 4
-ROUND="build"; NOTES=""; CONTINUE=""; BRANCH=""; FORK=""; TESTS=""; LIVE_LOG=""; FOLDER=no; CANON=no; SETTING=""; THINKING=""; WEB=no; SAFE_SEARCH=moderate; LAN=""; LOOPBACK=""; CHAN=""; CHAN_AS=""; PERSONA=""; DRAW=""; NARRATOR=no; READING=""; SELF=no; PREPARED=""; KEEP=""; CHARACTER=""; TOOLS=()
+ROUND="build"; NOTES=""; CONTINUE=""; BRANCH=""; FORK=""; CARRY=""; TESTS=""; LIVE_LOG=""; FOLDER=no; CANON=no; SETTING=""; THINKING=""; WEB=no; SAFE_SEARCH=moderate; LAN=""; LOOPBACK=""; CHAN=""; CHAN_AS=""; PERSONA=""; DRAW=""; NARRATOR=no; READING=""; SELF=no; PREPARED=""; KEEP=""; CHARACTER=""; OPERA=""; TOOLS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --plan-only) ROUND="plan" ;;
@@ -98,6 +106,7 @@ while [ $# -gt 0 ]; do
     --continue) CONTINUE="$2"; shift ;;
     --branch) BRANCH="$2"; shift ;;
     --fork) FORK="$2"; shift ;;
+    --carry) CARRY="$2"; shift ;;
     --live-log) LIVE_LOG="$2"; shift ;;
     --thinking) THINKING="$2"; shift ;;
     --web) WEB=yes ;;
@@ -109,6 +118,7 @@ while [ $# -gt 0 ]; do
     --prepared) PREPARED="$(realpath "$2")"; shift ;;
     --keep) KEEP="$(realpath -m "$2")"; shift ;;
     --character) CHARACTER="$(realpath "$2")"; shift ;;
+    --opera) ROUND="opera"; OPERA="$(realpath "$2")"; shift ;;
     --chan) CHAN="$2"; shift ;;
     --chan-as) CHAN_AS="$2"; shift ;;
     --chat) ROUND="chat" ;;
@@ -189,8 +199,11 @@ say "run $RUN  ($ROUND round)"
 if [ -n "$BRANCH" ] && { [ "$FOLDER" = yes ] || [ "$ROUND" = chat ]; }; then
   say "a branch can be named for a repository only (--branch): a folder and a chat have none"; exit 2
 fi
-if [ "$SCRATCH" = yes ] && { [ "$ROUND" != agent ] || [ "$FOLDER" = yes ] || [ -n "$BRANCH" ] || [ -n "$TESTS" ]; }; then
-  say "no project (- for <repo>) is for an errand (--agent) alone, in a folder of its own: no --folder, --branch or --tests"; exit 2
+if [ "$SCRATCH" = yes ] && { { [ "$ROUND" != agent ] && [ "$ROUND" != opera ]; } || [ "$FOLDER" = yes ] || [ -n "$BRANCH" ] || [ -n "$TESTS" ]; }; then
+  say "no project (- for <repo>) is for an errand (--agent) or an Opera turn (--opera) alone, in a folder of its own: no --folder, --branch or --tests"; exit 2
+fi
+if [ "$ROUND" = opera ] && { [ "$SCRATCH" != yes ] || [ -z "$KEEP" ] || [ -z "$CHARACTER" ] || [ ! -f "$OPERA/rules.md" ]; }; then
+  say "--opera is a character's turn (--character), with no project (-) and their folder for the game (--keep), and names a folder holding rules.md"; exit 2
 fi
 if [ "$SCRATCH" = yes ] && [ -n "$CONTINUE" ] && [[ ! "$CONTINUE" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; then
   say "--continue names an earlier run, not a path: $CONTINUE"; exit 2
@@ -207,6 +220,8 @@ if [ -n "$CHARACTER" ]; then
   CHAR_NAME="$(head -n 1 "$CHARACTER/name")"
   export VISOR_SELF_DIR="$CHARACTER/self"
 fi
+# A turn of Opera: what it reads of the game, which the wall shows at /run/opera, read-only.
+[ "$ROUND" = opera ] && export VISOR_OPERA_DIR="$OPERA"
 if [ "$SELF" = yes ] && [ "$ROUND" != build ]; then
   say "--self-directed is for a build round, on the agent's own project"; exit 2
 fi
@@ -234,7 +249,7 @@ if [ -n "$READING" ]; then
   export VISOR_READING_DIR="$READING"
 fi
 # Rounds that change files: their work is committed, and for a folder delivered as drafts.
-case "$ROUND" in build|write|agent|chat) WRITES=yes ;; *) WRITES=no ;; esac
+case "$ROUND" in build|write|agent|chat|opera) WRITES=yes ;; *) WRITES=no ;; esac
 if [ "$ROUND" = chat ]; then
   [ -n "$PERSONA" ] && [ -f "$PERSONA" ] || { echo "a chat turn needs --persona FILE" >&2; exit 2; }
   [ -z "$DRAW" ] || [ -n "${VISOR_CONFIG:-}" ] || VISOR_CONFIG="$HOME/.config/visor/visor.conf"
@@ -271,6 +286,14 @@ if [ -n "$FORK" ]; then
   FORK_SESSION="$OUT/harness-log/earlier/$(basename "$earlier")"
   cp "$earlier" "$FORK_SESSION"
   say "carrying on the conversation of $FORK"
+elif [ -n "$CARRY" ]; then
+  [ "${HARNESS_FORKS:-no}" = yes ] || { say "$HARNESS cannot carry on an earlier conversation (--carry)"; exit 2; }
+  # A link would be followed to whatever visor's account can read: only a plain file is a conversation.
+  { [ -f "$CARRY" ] && [ ! -L "$CARRY" ]; } || { say "expected a conversation, a plain file, at $CARRY"; exit 1; }
+  mkdir -p "$OUT/harness-log/earlier"
+  FORK_SESSION="$OUT/harness-log/earlier/$(basename "$CARRY")"
+  cp "$CARRY" "$FORK_SESSION"
+  say "carrying on the conversation in $CARRY"
 fi
 
 for tool in bwrap socat python3 jq flock git "$HARNESS"; do
@@ -419,7 +442,7 @@ TESTED=no
 
 # visor's own commands this run has (inside/): said in its instructions (bin/commands-said), and set up below.
 # A chat talks and draws in its own ways; a folder project's files are all in the owner's notes already.
-TALKS=no; [ "$ROUND" != chat ] && TALKS=yes
+TALKS=no; [ "$ROUND" != chat ] && [ "$ROUND" != opera ] && TALKS=yes
 SHOWS=no; [ "$TALKS" = yes ] && [ "$FOLDER" != yes ] && SHOWS=yes
 COMMANDS=()
 [ "$SHOWS" = yes ] && COMMANDS+=(show)
@@ -427,8 +450,14 @@ COMMANDS=()
 [ -n "$READING" ] && COMMANDS+=(browse)
 [ -n "$CHAN" ] && COMMANDS+=(chan)
 [ -n "$DRAW" ] && COMMANDS+=(image)
-# A character keeps their memory with a command, a line at a time; an agent's round keeps a journal too.
-[ -n "$CHARACTER" ] && COMMANDS+=(remember search journal)
+# A character keeps their memory with a command, a line at a time; an agent's round keeps a journal too, which a
+# turn of Opera does not: the game is its record.
+[ -n "$CHARACTER" ] && [ "$ROUND" != opera ] && COMMANDS+=(remember search journal)
+if [ "$ROUND" = opera ]; then
+  # Their moves in the game, through the opera door; the game's last turn, looking back on it, has none.
+  [ -f "$OPERA/turn.json" ] && COMMANDS+=($([ "$(jq -r '.press' "$OPERA/turn.json")" = gunboat ] || echo message) check confirm end-turn draw where near path situation)
+  COMMANDS+=(remember search)
+fi
 [ "$ROUND" = chat ] && COMMANDS+=(remember)
 
 # Standing instructions go in the system prompt, because a harness keeps that
@@ -441,6 +470,9 @@ COMMANDS=()
     echo; cat "$PERSONA"
     echo; echo "# Their folders"
     echo "Each character's folder is in $WORK, under their name: its memory, and anything the owner left there."
+  elif [ "$ROUND" = opera ]; then
+    # A character at the table: who they are and what they remember, then the game, as the dispatcher wrote it.
+    cat "$CHARACTER/you.md"; echo; cat "$OPERA/rules.md"
   elif [ "$KIND" = chat ]; then
     cat "$HERE/prompts/chat.md"
     [ -z "$DRAW" ] || { echo; cat "$HERE/prompts/chat-image.md"; }
@@ -568,7 +600,15 @@ chat_memory() {
 }
 SPEAK_AS="Reply as yourself."
 [ "$NARRATOR" = yes ] && SPEAK_AS="Write the next stretch of the conversation, as a script of the characters' turns."
-if [ -n "$FORK" ] && [ "$ROUND" = chat ]; then
+if [ "$ROUND" = opera ]; then
+  # Each turn says what is new since the last, in the same conversation, carried on for the whole game.
+  {
+    cat "$TASK"
+    if [ -n "$FORK_SESSION" ]; then
+      echo; echo "Your folder is now at $WORK, with the same files as when your last turn ended."
+    fi
+  } > "$OUT/prompt.txt"
+elif [ -n "$FORK" ] && [ "$ROUND" = chat ]; then
   # The earlier turns are in the conversation being carried on; the task file holds
   # what has been said since.
   {
@@ -613,7 +653,7 @@ fi
 # adds. It goes at the end of the system prompt, which the harness keeps whole when it summarises a long
 # conversation; the first message does not survive a summary, and an agent that had lost its task went on
 # redoing the end of it for hours. Not for a chat: its conversation is its task, turn by turn.
-if [ "$ROUND" != chat ]; then
+if [ "$ROUND" != chat ] && [ "$ROUND" != opera ]; then
   {
     cat "$TASK"
     if [ -n "$CONTINUE" ] && [ "$KIND" = scratch ]; then
@@ -706,6 +746,19 @@ if [ -n "$DRAW" ]; then
   MEDIA_DOOR=$!
   DOOR_LOGS+=("$OUT/media-door.log")
 fi
+OPERA_DOOR=""
+if [ "$ROUND" = opera ] && [ -f "$OPERA/turn.json" ]; then
+  # The player's moves in the game, and the end of their turn: `confirm` and `end-turn` leave a closing message in
+  # finish/, as `finish` does, and the run ends.
+  mkdir -p "$OUT/finish"
+  export VISOR_FINISH_DIR="$OUT/finish"
+  python3 "$HERE/doors/opera-door.py" "$WALL/opera.sock" "$OPERA" "$OUT/finish" "$OUT/opera-engine" \
+    --python "${VISOR_OPERA_PYTHON:?the opera door needs the Python of the rules engine}" \
+    --game "${VISOR_OPERA_GAME:?the opera door needs the game}" --sandbox "${VISOR_OPERA_SANDBOX:-yes}" \
+    2> "$OUT/opera-door.log" &
+  OPERA_DOOR=$!
+  DOOR_LOGS+=("$OUT/opera-door.log")
+fi
 CHAN_DOOR=""
 if [ -n "$CHAN" ]; then
   # One tripcode per model, or per character for a character's run (--chan-as), kept out here:
@@ -741,14 +794,14 @@ close_doors() {
   [ "$DOORS_OPEN" = 1 ] || return 0
   DOORS_OPEN=0
   # The app door stops any app it started that is still running (doors/app-door.py): none outlives the run.
-  kill $MODEL_DOOR $NET_DOOR $CHAN_DOOR $MEDIA_DOOR $APP_DOOR $WATCHERS 2>/dev/null
+  kill $MODEL_DOOR $NET_DOOR $CHAN_DOOR $MEDIA_DOOR $APP_DOOR $OPERA_DOOR $WATCHERS 2>/dev/null
   [ -n "${TRIP_FILE:-}" ] && rm -f "$TRIP_FILE"
   rm -rf "$WALL"
 }
 trap close_doors EXIT
 doors_open() {
   [ -S "$WALL/model.sock" ] && { [ "$NET_GIVEN" = none ] || [ -S "$WALL/net.sock" ]; } && { [ -z "$CHAN" ] || [ -S "$WALL/chan.sock" ]; } && { [ -z "$DRAW" ] || [ -S "$WALL/media.sock" ]; } \
-    && { [ -z "$APP_DOOR" ] || [ -S "$WALL/apps.sock" ]; }
+    && { [ -z "$APP_DOOR" ] || [ -S "$WALL/apps.sock" ]; } && { [ -z "$OPERA_DOOR" ] || [ -S "$WALL/opera.sock" ]; }
 }
 for _ in $(seq 1 50); do
   doors_open && break

@@ -110,6 +110,17 @@ if [ -e /run/reading ]; then
   if [ -z "$writable" ]; then ok "what the run may read is read-only"; else fail "what the run may read can be changed:$writable"; fi
 fi
 
+# A turn of Opera reads the game, and changes nothing of it: the door alone writes there, from outside.
+if [ -e /run/opera ]; then
+  writable=""
+  for folder in /run/opera /run/opera/*/; do
+    can_write "$folder" && writable="$writable $folder"
+  done
+  some="$(find /run/opera -type f -print -quit 2>/dev/null)"
+  if [ -n "$some" ] && { : >> "$some"; } 2>/dev/null; then writable="$writable $some"; fi
+  if [ -z "$writable" ]; then ok "the game a turn of Opera reads is read-only"; else fail "the game can be changed from inside:$writable"; fi
+fi
+
 # An empty chat request is one the model server rejects without loading a model.
 status="$(http_status POST /v1/chat/completions)"
 if [ "$status" = 400 ]; then ok "model door passes chat requests"; else fail "model door: chat request got $status, expected 400"; fi

@@ -6,12 +6,19 @@ A note starts one (`Opera:`, with `Characters:` naming six or seven of visor's c
 six, the seventh country is the owner's. The rules and the board are the `diplomacy` package's,
 run by opera_engine.py in a Python of its own; this module is the rest, with no files and no
 models of its own: what a note asks for (read_setup, assign), what happens next in a game
-(next_step), what each player is told and how they answer (prompts, schemas), reading an order
-written by hand or by a model forgivingly (read_order), and the game's page in the notes (page).
+(next_step), reading an order written by hand or by a model forgivingly (read_order), a character's
+turn (what they are told, turn_prompt, and what their commands do, turn_command, which the opera
+door runs for them: doors/opera-door.py), the map as a player may ask about it (where, near, path),
+and the game's page in the notes (page).
+
+A character's turn is a run of their own, as themselves, in the wall (visor-run.sh --opera), the same
+conversation carried on from turn to turn for the whole game: they talk, try orders against the rules
+engine and confirm them with commands, and keep notes in a folder of their own.
 
 Talk, by the note's `Communication:` (kept in a game's state as the board game's own words):
 - Set (sealed): in Spring, in Fall and on New Years Eve, two rounds; in each, at most one message to each country
-  and one to everyone, all of a round delivered together once everyone has written;
+  and one to everyone, all of a round delivered together once everyone has written; after the last, a turn to
+  settle orders for each character who was written to since they last confirmed theirs;
 - Free (open): a message is delivered at once, and whoever receives one may answer anyone; talk ends
   when every character has had their say on what they last received (and the owner is ready);
 - Silence (gunboat): none. The moves are all the talk there is.
@@ -42,8 +49,67 @@ PHASES = {"SM": ("Spring", "a"), "SR": ("Summer", "b"), "FM": ("Fall", "c"), "FR
           "WA": ("New Years Eve", "e")}
 KIND_SAID = {"M": "", "R": ", retreats", "A": ", builds"}
 SEASONS = {"S", "F", "W"}
-NOTEBOOK_WORDS = 300
 WIN = 18
+
+
+DEFAULT_GUIDE_NAME = "Opera basics.md"
+# The guide in opera/guides/ while the owner has put none there: written again whenever the folder has no guide in it.
+DEFAULT_GUIDE = """# Opera basics
+
+*Visor's own short guide. Put guides of your own in this folder, and this one is not written again once you delete it.*
+
+## What wins
+
+Supply centres are everything: a country has as many units as centres, so every centre taken is a unit gained, and
+every centre lost a unit lost. Centres change hands only at the end of Fall. Spring is for getting into position;
+Fall is for taking. A year in which you end with more centres than you began is a good year.
+
+There are 34 centres; 22 belong to the seven countries at the start, and 12 are neutral. The neutral ones go first,
+in 1901 and 1902, to whoever reaches them. After that, every centre gained is taken from somebody.
+
+## Tactics
+
+- **Strength.** A move succeeds with more support than anything opposing it. Equal strength bounces: neither unit
+  moves. A unit holding counts its support too.
+- **Support.** A unit can support a move or a hold into any place it could move to itself. Two units on one target
+  beat one; three beat two.
+- **Cutting support.** Attacking a unit that is giving support cuts that support, even if the attack fails, unless the
+  attack comes from the place the support is aimed at. Cutting the defender's support is often worth more than adding
+  your own.
+- **Bounces.** Two moves into the same empty place bounce. A bounce can keep a rival out of a place you cannot take.
+- **Holding a centre.** In Fall, a centre with nobody in it can be walked into. Keep a unit in what matters, or be
+  sure nothing can reach it.
+- **Convoys.** A fleet at sea can carry an army across it, from coast to coast. Islands and the far side of a sea are
+  reached this way. A convoy fails if the fleet is dislodged.
+- **Retreats.** A dislodged unit retreats to an empty neighbouring place that nobody moved into and that was not left
+  by a bounce, or disbands.
+- **Builds.** Builds go only on home centres you still own and that are empty at New Years Eve. Keep a home centre
+  free if you expect to build.
+
+## Openings
+
+The first year decides a great deal. Common aims for each country:
+
+- **Austria:** surrounded; needs a friend quickly (often Italy or Russia). Serbia and Greece are the natural gains.
+- **England:** an island of fleets. Norway, and with luck Belgium or Holland; watch France in the English Channel.
+- **France:** Spain and Portugal are close and safe; Belgium is contested. Decide early about England and Germany.
+- **Germany:** Denmark and Holland are easy; Belgium and Sweden contested. Keep Munich safe.
+- **Italy:** Tunis is the natural gain; Venice must not be left open to Austria.
+- **Russia:** large and slow, with four units. Sweden in the north, Rumania in the south; watch Turkey in the Black Sea.
+- **Turkey:** a corner fortress. Bulgaria first, then Greece or Rumania; settle the Black Sea with Russia.
+
+## Talk
+
+- Make proposals in orders: who moves where, who supports whom, which centre goes to whom.
+- An alliance works best with a shared target. Without one, it drifts.
+- Orders are shown to everyone after each phase. Check every promise against what was really done.
+- Be wary of a neighbour who has nowhere to grow but into you.
+- A betrayal works best when it gains several centres at once and leaves the victim unable to answer.
+
+## Draws
+
+A draw shares the win among everyone left. Accept one when you cannot gain more; refuse while you are still growing.
+"""
 
 
 def country(power):
@@ -188,7 +254,8 @@ def new_state(name, setup, players, view):
     state = {"name": name, "title": setup["title"], "press": setup["press"], "start": setup["start"],
              "ends": setup["ends"], "players": players, "you": you, "view": view, "messages": [], "pending": [],
              "notebooks": {}, "read": {}, "out": [], "recap_due": [], "recapped": [], "over": None,
-             "history": [], "proposals": [], "vote": None, "form": {}, "last_model": None, "calls": 0}
+             "history": [], "proposals": [], "vote": None, "form": {}, "last_model": None, "calls": 0,
+             "checked": {}, "confirmed": {}, "seen": {}}
     begin_phase(state, view)
     return state
 
@@ -208,6 +275,9 @@ def begin_phase(state, view):
     elif talks:
         state["talk"] = {"open": True, "opened": [], "heard": {}}
     state["orders"], state["ready"] = {}, False
+    # A character's orders as they last tried them, and how much they had heard from the others when they
+    # confirmed theirs: written to after that, they have one more turn to settle them.
+    state["checked"], state["confirmed"] = {}, {}
     if kind == "M" and state["proposals"]:
         state["vote"] = {"by": list(state["proposals"]), "accepts": {}}
     elif kind == "M":
@@ -222,6 +292,14 @@ def to_order(state, power):
     disbands, or, in a phase with a draw to vote on, its vote."""
     mine = state["view"]["powers"][power]
     return bool(mine["orderable"]) or mine["adjust"] != 0 or (state["vote"] is not None and state["view"]["type"] == "M")
+
+
+def owes_orders(state, power):
+    """Whether a player still has orders to settle this phase: none confirmed, or, for a character, a message from
+    someone since they confirmed them."""
+    if power not in state["orders"]:
+        return True
+    return bool(state["players"][power]) and heard_from_others(state, power) > (state.get("confirmed") or {}).get(power, 0)
 
 
 def heard(state, power):
@@ -262,7 +340,7 @@ def next_step(state):
         if you and not state["ready"]:
             return ("wait", "your orders")
         return ("orders now",)
-    missing = [p for p in living if to_order(state, p) and p not in state["orders"]]
+    missing = [p for p in living if to_order(state, p) and owes_orders(state, p)]
     if [p for p in missing if state["players"][p]]:
         return ("orders", [p for p in missing if state["players"][p]])
     if you in missing:
@@ -553,49 +631,94 @@ def position(state, places, to=None):
     return "\n".join(lines)
 
 
-def rules(state, power, who, character, memory):
-    """The standing part of a character's prompt: who they are, and the game."""
+def rules(state, power, who, looking_back=False):
+    """The standing part of a character's instructions for a game: the game, how to play it well, and how a turn
+    goes, with the commands it has: none of the game's in the last turn, looking back on it (looking_back). Who they
+    are and what they remember come before it (visor-run.sh --character)."""
     players = ", ".join(f"{country(p)}: {state['players'][p] or 'the owner'}" for p in POWERS if p != power)
     press = {
-        "sealed": (f"Talk happens in Spring, in Fall and on New Years Eve, in {ROUNDS} rounds. In each round you may send at most one "
-                   "message to each country and one to Everyone. Everyone writes a round at once, and it is all "
-                   "delivered together. After the last round come the orders, so a message then cannot be answered "
-                   "before them."),
-        "open": ("Talk is open: a message is delivered as soon as it is written, and whoever gets one may answer "
-                 "anyone, at once. You may write to any country, or to Everyone, whenever you are asked; an empty "
-                 "list means you have nothing more to say for now."),
+        "sealed": (f"Talk happens in Spring, in Fall and on New Years Eve, in {ROUNDS} rounds. In each round you may send at "
+                   "most one message to each country and one to Everyone: a second to the same country in a round takes "
+                   "the first one's place. Everyone writes a round at once, and all of it is delivered together when "
+                   "the round ends. After the last round, each player who was written to in it has one more turn, to "
+                   "read it and settle their orders, but no more messages go out before the phase resolves."),
+        "open": ("Talk is open: whenever you write to someone, they get a turn to read it and answer, and so on, for as "
+                 "long as anyone has something to say. Talk ends when nobody has anything new to answer, and then the "
+                 "phase resolves."),
         "gunboat": "There is no talk in this game. Your moves are all that the others hear from you.",
     }[state["press"]]
-    lines = [f"You are {who}.", "", (character.get("who") or "").strip()]
-    if character.get("place"):
-        lines += ["", character["place"].strip()]
-    if memory.strip():
-        lines += ["", "# What you remember (your own memory, outside this game)", "", memory.strip()]
-    lines += ["", "# Opera",
-              f"You are playing a game of Opera: alliances and betrayal on the map of Europe, the seven great powers "
-              f"of {state['start']}. You play {country(power)}. The others: {players}.",
-              "It is a game, and everyone at the table knows it: promises are not binding, lying is allowed, and "
-              "betrayal is a move like any other. Play it as yourself: your temperament, your loyalties and grudges, "
-              "your way of speaking.",
-              "",
-              "How a year goes: Spring moves, Summer retreats if any unit was dislodged, Fall moves, Winter retreats, then "
-              "New Years Eve, "
-              "when each country builds or disbands until it has as many units as supply centres. Supply centres "
-              "change hands only after Fall. Moves are written at the same time and resolved together: a move "
-              "succeeds if it has more support than anything opposing it, and equal strengths bounce.",
-              f"{WIN} supply centres is a win of your own, and ends the game. Otherwise the game ends after New Years Eve "
-              f"{state['ends']}, and every country still in it then shares the win equally: three left win a third "
-              "each, five a fifth, so fewer survivors means a bigger share. Anyone may propose a draw with their "
-              "orders; if everyone left accepts it at the next moves, the game ends then, shared the same way. A "
-              "country with no units and no supply centres is out.",
-              "You must be agressive to win. You must take territory to win. Playing passive is almost never a good idea,"
-              " and leaving neutral territory uncaptured is almost always a waste. Alliances should have a purpose,",
-              " and often hold up best when they are built around a specific goal such as eliminating a specific player or taking over a region together.",
-              " Be mindful of how other players are advancing, and how you are advancing. You generally want to have more resources at the end of every year. ",
-              "", press, "",
-              f"You keep a notebook, private: no one else reads it. Each time you answer, write it out whole again: "
-              f"what you plan, who promised what, whom you trust and whom you suspect. At most {NOTEBOOK_WORDS} words.",
-              "Answer only with JSON, in the shape you are asked for."]
+    lines = [
+        "# Opera",
+        f"You are playing a game of Opera: alliances and betrayal on the map of Europe, the seven great powers of "
+        f"{state['start']}. You play {country(power)}. The others: {players}.",
+        "It is a game, and everyone at the table knows it: promises are not binding, lying is allowed, and betrayal is "
+        "a move like any other. Play it as yourself: your temperament, your loyalties and grudges, your way of speaking.",
+        "",
+        "## The rules",
+        "How a year goes: Spring moves, Summer retreats if any unit was dislodged, Fall moves, Winter retreats, then "
+        "New Years Eve, when each country builds or disbands until it has as many units as supply centres. A build goes "
+        "on a home supply centre that is still yours and empty. Supply centres change hands only after Fall: a centre "
+        "is yours once your unit stands in it at the end of Fall, and stays yours until another country's unit does.",
+        "Moves are written at the same time and resolved together. A unit may hold, move to a neighbouring place, "
+        "support another unit's hold or move into a place it could itself move to, or, as a fleet at sea, convoy an "
+        "army across it. A move succeeds if it has more support than anything opposing it; equal strengths bounce, "
+        "and nobody moves. A unit attacked by a stronger move is dislodged, and must retreat or disband. Support is "
+        "cut when the supporting unit is attacked, except by the unit it is supporting a move against. No unit can "
+        "dislodge one of its own country's.",
+        f"{WIN} supply centres is a win of your own, and ends the game. Otherwise the game ends after New Years Eve "
+        f"{state['ends']}, and every country still in it then shares the win equally: three left win a third each, "
+        "five a fifth, so fewer survivors means a bigger share. Anyone may propose a draw; if everyone left accepts it "
+        "at the next moves, the game ends then, shared the same way. A country with no units and no supply centres "
+        "is out.",
+        "",
+        "## Playing well",
+        "- You must be aggressive to win. You must take territory to win. Playing passive is almost never a good idea, "
+        "and leaving neutral territory uncaptured is almost always a waste.",
+        "- You generally want more supply centres at the end of every year than at its start. Spring puts units in "
+        "place; Fall is when centres are taken. Be mindful of how the others are advancing, as well as how you are.",
+        "- One unit alone rarely takes anything that is defended: attack with support, cut the supports that defend "
+        "against you, and hold what matters with support. Count the strength on both sides before you commit.",
+        "- A centre you leave empty in Fall can be taken from you, and a home centre lost is a place you can no "
+        "longer build. Look at what could reach your centres next move, not only at what you want to reach.",
+        "- Alliances should have a purpose, and often hold up best when they are built around a specific goal, such "
+        "as eliminating a specific player or taking over a region together.",
+        "- Talk in orders: say who moves where and who supports whom (\"your A Munich supports my A Ruhr to "
+        "Belgium\"). Vague friendliness costs nothing and promises nothing. Every order is shown to everyone after "
+        "the phase resolves, so check each promise against what was really done, and remember who kept theirs.",
+        "- A draw shares the win among everyone left. Accepting one while you are growing gives away a bigger "
+        "share later; proposing one while you are losing ground can save you.",
+        "",
+        "## Talk",
+        press,
+        "",
+    ]
+    if looking_back:
+        lines += [
+            "## The game is over",
+            "This last turn is for looking back on the game: the game's commands are gone, and nothing more can be "
+            "played. The whole game is in /run/opera/game to read, and your notes are in your folder.",
+        ]
+        return "\n".join(lines)
+    talk = "" if state["press"] == "gunboat" else "talk (`message`); "
+    lines += [
+        "## Your turn",
+        "Visor tells you, each turn, what has happened since your last one. You act with the commands below, run with "
+        "your bash tool. A turn might go: read what is new; look at the map where it matters (`where`, `near`, "
+        f"`path`); {talk}try your orders against what you think the others will do (`check`); then "
+        "`confirm` your orders, which ends your turn, or `end-turn` to end it without confirming. `situation` shows "
+        "what you were told at the start of the turn, and what you have done in it.",
+        "Write orders as the rules do (`A MUN - BUR`, `A RUH S A MUN - BUR`, `F NTH C A LON - NWY`, `A MUN H`; "
+        "retreats `A MUN R BOH`; builds `A BER B`, `F KIE B`; disbands `A MUN D`), or in plain words (`Munich to "
+        "Burgundy`, `Ruhr supports Munich to Burgundy`). A unit you give no order holds.",
+        "Your orders can be changed until the phase resolves, on any turn you have before it. If you never confirm "
+        "them, the ones you last checked stand; if you never checked any, your units hold.",
+        "When a draw is proposed, answer it with `draw accept` or `draw refuse` before you end your turn.",
+        "",
+        "Strategy guides, written by people for people, are in /run/opera/guides: read them if they help you. "
+        "/run/opera/map.md lists every place and where it leads.",
+        "Your folder is yours for this whole game: keep notes there as you like, in any files. Nobody else at the "
+        "table can read it, and it is there on every turn you have.",
+    ]
     return "\n".join(lines)
 
 
@@ -608,178 +731,614 @@ def _messages_said(messages, power):
     return "\n".join(lines)
 
 
-def situation(state, power, places):
-    """What a player is told each time: the phase, the years left, the board, their notebook, what
-    was said and what happened."""
-    view = state["view"]
+def _happened(entry, places):
+    lines = [f"## {entry['said']}"]
+    for p in POWERS:
+        given = entry["mine"].get(p) or []
+        if given:
+            lines.append(f"- {country(p)}: " + "; ".join(places.order_said(o) + (f" ({', '.join(r)})" if r else "")
+                                                        for o, r in given))
+    if len(lines) == 1:
+        lines.append("- nobody had anything to order")
+    return lines
+
+
+def heard_from_others(state, power):
+    return len([m for m in heard(state, power) if m["from"] != power])
+
+
+def turn_prompt(state, power, kind, places):
+    """What a player is told at the start of a turn: the phase, the board, what happened and was said since their
+    last turn, a draw to answer, where their orders stand, and what this turn is for."""
+    view, start = state["view"], state["start"]
     phase = view["phase"]
-    left = years_left(phase, state["ends"], state["start"])
-    lines = [f"# Now: {phase_said(phase, state['start'])}",
-             f"The game ends after New Years Eve {state['ends']}: {left} year{'s' if left != 1 else ''} after this one.", "",
-             "# The board", position(state, places, power)]
-    last = state["history"][-1] if state["history"] else None
-    if last:
-        lines += ["", f"# What happened in {last['said']}"]
-        lines += [f"- {places.order_said(o)}" + (f" ({', '.join(r)})" if r else "")
-                  for o, r in last["mine"].get(power, [])] or ["- (you had nothing to order)"]
-        others = [f"- {country(p)}: " + "; ".join(places.order_said(o) + (f" ({', '.join(r)})" if r else "")
-                                                     for o, r in orders)
-                  for p, orders in last["mine"].items() if p != power and orders]
-        if others:
-            lines += ["What the others did:"] + others
-    if state["read"].get(power):
-        lines += ["", "# How your last orders were read"] + [f"- {line}" for line in state["read"][power]]
-    if state["vote"] and phase.endswith("M"):
+    seen = (state.get("seen") or {}).get(power) or {"history": 0, "messages": 0}
+    left = years_left(phase, state["ends"], start)
+    lines = [f"# Now: {phase_said(phase, start)}",
+             f"The game ends after New Years Eve {state['ends']}: {left} year{'s' if left != 1 else ''} after this one."]
+    if not state.get("seen", {}).get(power):
+        lines += ["This is your first turn of the game."]
+    lines += ["", "# The board", position(state, places, power)]
+    new = state["history"][seen["history"]:]
+    if new:
+        lines += ["", "# What happened since your last turn"]
+        for entry in new:
+            lines += _happened(entry, places)
+    said = heard(state, power)[seen["messages"]:]
+    said = [m for m in said if m["from"] != power]
+    lines += ["", "# Messages since your last turn", _messages_said(said, power) if said else "None."]
+    mine = view["powers"][power]
+    if state["vote"] and view["type"] == "M":
+        answer = state["vote"]["accepts"].get(power)
         lines += ["", f"# A draw is proposed, by {', '.join(country(p) for p in state['vote']['by'])}",
-                  "Say with your orders whether you accept it. If everyone left accepts, the game ends now as a shared win."]
-    recent = [m for m in heard(state, power) if m["phase"] == phase] or heard(state, power)[-12:]
-    earlier = [m for m in heard(state, power) if m not in recent][-20:]
-    if earlier:
-        lines += ["", "# Earlier talk", _messages_said(earlier, power)]
-    lines += ["", f"# Talk this {phase_said(phase, state['start']).split(',')[0]}",
-              _messages_said(recent, power) if recent else "Nothing yet."]
-    lines += ["", "# Your notebook", state["notebooks"].get(power) or "Empty: this is your first turn."]
-    return "\n".join(lines)
-
-
-def talk_ask(state, power):
+                  "If everyone left accepts it, the game ends when this phase resolves, as a win shared by everyone "
+                  "still in it. " + ("Answer it, with `draw accept` or `draw refuse`, before you end this turn."
+                                      if answer is None else f"You have {'accepted' if answer else 'refused'} it; "
+                                      "you may change your answer.")]
+    if power in state["orders"]:
+        given = "; ".join(places.order_said(o) for o in state["orders"][power]) or "every unit holds"
+        lines += ["", "# Your orders", f"Confirmed: {given}. You may change them."]
+    elif (state.get("checked") or {}).get(power):
+        lines += ["", "# Your orders", "Checked, not confirmed: "
+                  + "; ".join(places.order_said(o) for o in state["checked"][power]) + "."]
     talk = state["talk"]
-    living = [country(p) for p in alive(state) if p != power]
-    if talk.get("open"):
-        new = unheard(state, power)
-        why = ("Someone has written to you: the newest is at the end of the talk above." if new else
-               f"The talk of {phase_said(state['view']['phase'], state['start'])} is starting.")
-        return (f"# Your turn to talk\n{why} Write to whomever you like among {', '.join(living)}, or Everyone, or "
-                "to no one (an empty list).")
-    last = " This is the last round: orders follow it." if talk["round"] >= ROUNDS else ""
-    return (f"# Your turn to talk: round {talk['round']} of {ROUNDS}\nWrite at most one message to each of "
-            f"{', '.join(living)}, and one to Everyone, or none at all (an empty list).{last}")
-
-
-def talk_schema(state, power):
-    recipients = [country(p) for p in alive(state) if p != power] + ["Everyone"]
-    return {"type": "object", "properties": {
-        "notebook": {"type": "string"},
-        "messages": {"type": "array", "items": {"type": "object", "properties": {
-            "to": {"type": "string", "enum": recipients}, "text": {"type": "string"}}, "required": ["to", "text"]}}},
-        "required": ["notebook", "messages"]}
-
-
-def orders_ask(state, power, places):
-    mine = state["view"]["powers"][power]
-    kind = state["view"]["type"]
-    if kind == "A" and mine["adjust"] > 0:
-        head = (f"# Your builds\nYou may build {mine['adjust']} unit{'s' if mine['adjust'] != 1 else ''}, each on a "
-                "home supply centre that is yours and empty. Give up to that many from the list, or none.")
-    elif kind == "A" and mine["adjust"] < 0:
-        head = (f"# Your disbands\nYou have more units than supply centres: disband {-mine['adjust']}, from the list.")
-    elif kind == "R":
-        head = "# Your retreats\nEach dislodged unit retreats to one of the places listed, or disbands."
+    lines += ["", "# This turn"]
+    if kind == "talk" and not talk.get("open"):
+        last = (" It is the last round: after it, whoever was written to has a turn to read it and settle their "
+                "orders, and nobody can write again before the phase resolves.") if talk["round"] >= ROUNDS else ""
+        lines.append(f"Talk, round {talk['round']} of {ROUNDS}: write to whomever you like (`message`), at most once "
+                     f"to each country and once to Everyone.{last}")
+    elif kind == "talk":
+        lines.append("Talk is open: write to whomever you like (`message`). Whoever you write to gets a turn to answer.")
     else:
-        head = "# Your orders\nGive each unit one order, from its list. A unit with no order holds."
-    lines = [head]
-    for loc, legal in mine["orderable"].items():
-        lines.append(f"{loc}: " + " | ".join(legal))
-    lines.append("Also say whether you propose a draw (propose_draw)"
-                 + (", and whether you accept the draw proposed (accept_draw)." if state["vote"] and kind == "M" else "."))
+        lines.append("Talk is over for this phase: this is your last turn before it resolves. Settle your orders.")
+    if not to_order(state, power):
+        lines.append("You have nothing to order this phase.")
+    elif view["type"] == "A" and mine["adjust"] > 0:
+        lines.append(f"You may build {mine['adjust']} unit{'s' if mine['adjust'] != 1 else ''}, each on a home supply "
+                     "centre that is yours and empty: "
+                     + "; ".join(sorted({o for legal in mine["orderable"].values() for o in legal if o != "WAIVE"}))
+                     + ". Builds you do not give are not made.")
+    elif view["type"] == "A" and mine["adjust"] < 0:
+        lines.append(f"You have more units than supply centres: disband {-mine['adjust']}.")
+    elif view["type"] == "R":
+        lines.append("Each of your dislodged units retreats to a place it may, or disbands: "
+                     + "; ".join(f"{loc}: " + " | ".join(legal) for loc, legal in mine["orderable"].items()) + ".")
+    else:
+        lines.append("Each of your units may be given an order; `where` says what one can do.")
+    lines.append("End the turn with `confirm` (your orders as you last checked them, or as you give them) or "
+                 "`end-turn`.")
     return "\n".join(lines)
 
 
-def orders_schema(state, power):
-    mine = state["view"]["powers"][power]
-    props = {"notebook": {"type": "string"}, "propose_draw": {"type": "boolean"}}
-    required = ["notebook", "orders", "propose_draw"]
-    if state["view"]["type"] == "A":
-        every = sorted({o for legal in mine["orderable"].values() for o in legal})
-        props["orders"] = {"type": "array", "items": {"type": "string", "enum": every or ["WAIVE"]},
-                           "maxItems": max(abs(mine["adjust"]), 0)}
+# ── A turn: what a player does with their commands, inside the wall ─────────────────────────
+
+def turn_for(state, power, kind, places):
+    """A player's turn as the opera door keeps it (doors/opera-door.py): what they may see and do, and what they
+    have done so far (outcome)."""
+    view, talk = state["view"], state["talk"]
+    recipients = []
+    if kind == "talk":
+        recipients = [p for p in alive(state) if p != power] + [EVERYONE]
+    vote = None
+    if state["vote"] and view["type"] == "M" and to_order(state, power):
+        vote = {"by": state["vote"]["by"], "answer": state["vote"]["accepts"].get(power)}
+    checked = (state.get("checked") or {}).get(power)
+    confirmed = state["orders"].get(power)
+    return {
+        "power": power, "kind": kind, "phase": view["phase"], "said": phase_said(view["phase"], state["start"]),
+        "type": view["type"], "press": state["press"], "round": (talk or {}).get("round"), "rounds": ROUNDS,
+        "open": bool(talk and talk.get("open")), "recipients": recipients, "names": view["names"],
+        "aliases": view.get("aliases") or {}, "map": state.get("map") or {}, "centres": view.get("centres") or [],
+        "players": {p: state["players"][p] or "the owner" for p in POWERS},
+        "powers": {p: {k: view["powers"][p][k] for k in ("units", "centers", "homes", "orderable", "adjust", "retreats")}
+                   | {"out": p in state["out"]} for p in POWERS},
+        "orders_due": to_order(state, power), "vote": vote,
+        "prompt": turn_prompt(state, power, kind, places),
+        "seen": {"history": len(state["history"]), "messages": len(heard(state, power))},
+        "outcome": {"messages": [], "orders": list(checked if checked is not None else confirmed or []),
+                    "guesses": {}, "confirmed": None, "draw": None, "propose": False, "ended": None, "report": ""},
+        "before": {"confirmed": confirmed},
+    }
+
+
+def turn_places(turn):
+    return Places(turn["names"], turn.get("aliases"))
+
+
+def _unit_at(turn, place):
+    """The unit standing at a place (any coast of it), and whose: (power, unit) or (None, None)."""
+    for power, mine in turn["powers"].items():
+        for unit in mine["units"]:
+            if base(unit.split()[1]) == base(place):
+                return power, unit
+    return None, None
+
+
+def _owner_of(turn, place):
+    return next((p for p, mine in turn["powers"].items() if base(place) in [base(c) for c in mine["centers"]]), None)
+
+
+def _find_place(turn, text, places):
+    found, _ = places.find(_plain(text))
+    return found[0] if found else None
+
+
+def _whose(turn, power):
+    return "your" if power == turn["power"] else f"{country(power)}'s"
+
+
+def where(turn, text):
+    """A place, as the map has it: what kind, whose, what stands there, and where an army and a fleet go from it;
+    for one of your own units, what it may be ordered."""
+    places = turn_places(turn)
+    place = _find_place(turn, text, places)
+    if not place:
+        return f"where: no place called `{text}`. Give its name or its code: Burgundy, BUR."
+    graph = turn["map"]
+    here = base(place)
+    kind = {"LAND": "inland", "COAST": "on the coast", "WATER": "at sea"}.get(graph.get("kind", {}).get(here), "")
+    lines = [f"{places.said(here)} ({here}), {kind}" + (", a supply centre" if here in turn["centres"] else "") + "."]
+    if here in turn["centres"]:
+        owner = _owner_of(turn, here)
+        lines.append("Its supply centre is " + (("yours." if owner == turn["power"] else f"{country(owner)}'s.")
+                                                if owner else "nobody's yet: neutral."))
+    power, unit = _unit_at(turn, here)
+    lines.append(f"Standing there: {_whose(turn, power)} {unit_label(unit, places)}." if unit else "Nobody stands there.")
+    army = graph.get("army", {}).get(here) or []
+    lines.append("An army can move from here to: " + (", ".join(f"{places.said(p)} ({p})" for p in army) or "nowhere")
+                 + "." if graph.get("kind", {}).get(here) != "WATER" else "Armies cannot go there.")
+    coasts = sorted(p for p in graph.get("fleet", {}) if base(p) == here and "/" in p)
+    if graph.get("kind", {}).get(here) == "LAND":
+        lines.append("Fleets cannot go there: it is inland.")
+    elif coasts:
+        for coast in coasts:
+            lines.append(f"A fleet on its {places.said(coast).split('(')[-1].rstrip(')')} ({coast}) can move to: "
+                         + ", ".join(f"{places.said(p)} ({p})" for p in graph["fleet"][coast]) + ".")
     else:
-        props["orders"] = {"type": "object", "properties": {loc: {"type": "string", "enum": legal}
-                                                            for loc, legal in mine["orderable"].items()},
-                           "required": list(mine["orderable"])}
-    if state["vote"] and state["view"]["type"] == "M":
-        props["accept_draw"] = {"type": "boolean"}
-        required.append("accept_draw")
-    return {"type": "object", "properties": props, "required": required}
+        fleet = graph.get("fleet", {}).get(here) or []
+        lines.append("A fleet can move from here to: " + (", ".join(f"{places.said(p)} ({p})" for p in fleet) or "nowhere") + ".")
+    if power == turn["power"]:
+        legal = turn["powers"][power]["orderable"].get(unit.split()[1]) or turn["powers"][power]["orderable"].get(here)
+        if legal:
+            lines.append("This phase it may: " + "; ".join(f"{places.order_said(o)} (`{o}`)" for o in legal) + ".")
+    return "\n".join(lines)
 
 
-def answer_of(text):
-    """A model's answer as a dict: the JSON it was asked for, or the first object found in what it wrote."""
-    text = (text or "").strip()
-    try:
-        found = json.loads(text)
-        return found if isinstance(found, dict) else {}
-    except ValueError:
-        pass
-    start = text.find("{")
-    while start >= 0:
-        for end in range(len(text), start, -1):
-            if text[end - 1] != "}":
-                continue
-            try:
-                found = json.loads(text[start:end])
-                if isinstance(found, dict):
-                    return found
-            except ValueError:
-                continue
-        start = text.find("{", start + 1)
-    return {}
+def _steps(graph, kind, start):
+    """How many moves from `start` each place is, for a kind of unit ("army", "fleet", or "any" for either): {place:
+    moves}, by each place's base (a fleet's coasts counted as their place)."""
+    moves = {}
+    if kind == "any":
+        for k in ("army", "fleet"):
+            for place, n in _steps(graph, k, start).items():
+                moves[place] = min(n, moves.get(place, n))
+        return moves
+    edges = graph.get(kind, {})
+    frontier = [p for p in edges if base(p) == base(start)]
+    seen = set(frontier)
+    distance = 0
+    while frontier:
+        for p in frontier:
+            moves.setdefault(base(p), distance)
+        distance += 1
+        nxt = []
+        for p in frontier:
+            for q in edges.get(p, []):
+                if q not in seen:
+                    seen.add(q)
+                    nxt.append(q)
+        frontier = nxt
+    return moves
 
 
-def notebook_of(answer, before):
-    kept = answer.get("notebook")
-    if not isinstance(kept, str) or not kept.strip():
-        return before
-    words = kept.split()
-    return " ".join(words[:NOTEBOOK_WORDS * 2]) if len(words) > NOTEBOOK_WORDS * 2 else kept.strip()
+def _reaches(graph, unit, place):
+    """Whether a unit could move to (or support into) a place next move."""
+    kind, at = unit.split()[:2]
+    edges = graph.get("army" if kind == "A" else "fleet", {})
+    return any(base(q) == base(place) for q in edges.get(at, []))
 
 
-def messages_of(answer):
-    """[(power, text)] from a talk answer, with countries named any way a model might."""
-    found = []
-    for message in answer.get("messages") or []:
-        if not isinstance(message, dict):
+def near(turn, text, moves=2):
+    """What is within some moves of a place: the places, with who stands in each and whose supply centre it is, and
+    the units that could move or support into it next move."""
+    places = turn_places(turn)
+    place = _find_place(turn, text, places)
+    if not place:
+        return f"near: no place called `{text}`. Give its name or its code: Burgundy, BUR."
+    moves = max(1, min(int(moves), 4))
+    graph = turn["map"]
+    distance = _steps(graph, "any", place)
+    lines = [f"Within {moves} move{'s' if moves != 1 else ''} of {places.said(base(place))} (by army or fleet):"]
+    for d in range(1, moves + 1):
+        here = sorted(p for p, n in distance.items() if n == d)
+        if not here:
             continue
-        to = str(message.get("to") or "").strip().lower().strip("@").strip()
-        power = EVERYONE if to in ("everyone", "all", "group", "everybody") else \
-            next((p for p in POWERS if p.lower() == to), None)
-        if power:
-            found.append((power, str(message.get("text") or "")))
+        said = []
+        for p in here:
+            notes = []
+            power, unit = _unit_at(turn, p)
+            if unit:
+                notes.append(f"{_whose(turn, power)} {unit.split()[0]}")
+            if p in turn["centres"]:
+                owner = _owner_of(turn, p)
+                notes.append(f"{_whose(turn, owner)} centre" if owner else "neutral centre")
+            said.append(places.said(p) + (f" [{', '.join(notes)}]" if notes else ""))
+        lines.append(f"- {d} move{'s' if d != 1 else ''} away: " + "; ".join(said))
+    able = []
+    for power, mine in turn["powers"].items():
+        for unit in mine["units"]:
+            if _reaches(graph, unit, place):
+                able.append(f"{_whose(turn, power)} {unit_label(unit, places)}")
+    lines.append(f"Next move, these could move into {places.said(base(place))} or support a move into it: "
+                 + ("; ".join(able) or "none") + ".")
+    return "\n".join(lines)
+
+
+def path(turn, start_text, end_text, kind=None):
+    """The shortest way from one place to another for an army or a fleet, on an empty board and without convoys."""
+    places = turn_places(turn)
+    start, end = _find_place(turn, start_text, places), _find_place(turn, end_text, places)
+    if not start or not end:
+        return f"path: no place called `{start_text if not start else end_text}`. Give names or codes: Kiel, KIE."
+    if kind is None:
+        _, unit = _unit_at(turn, start)
+        kind = "fleet" if unit and unit.startswith("F") else "army"
+    graph = turn["map"].get(kind, {})
+    frontier = [p for p in graph if base(p) == base(start)]
+    came = {p: None for p in frontier}
+    goal = None
+    while frontier and goal is None:
+        nxt = []
+        for p in frontier:
+            if base(p) == base(end):
+                goal = p
+                break
+            for q in graph.get(p, []):
+                if q not in came:
+                    came[q] = p
+                    nxt.append(q)
+        frontier = nxt
+    a = "An army" if kind == "army" else "A fleet"
+    if goal is None:
+        why = {"army": " (armies stay on land; one can cross the sea only by convoy)",
+               "fleet": " (fleets stay at sea and on coasts)"}[kind]
+        return f"{a} cannot get from {places.said(base(start))} to {places.said(base(end))}{why}."
+    route = []
+    while goal is not None:
+        route.append(goal)
+        goal = came[goal]
+    route.reverse()
+    steps = len(route) - 1
+    return (f"{a} from {places.said(base(start))} to {places.said(base(end))}: {steps} move{'s' if steps != 1 else ''}, "
+            f"on an empty board" + (" and without convoys" if kind == "army" else "") + ": "
+            + " → ".join(places.said(p) for p in route) + ".")
+
+
+def map_note(graph, names):
+    """Every place and where it leads, for players to read whole (/run/opera/map.md)."""
+    places = Places(names)
+    lines = ["# The map", "", "Each place, its code, and where an army and a fleet can move from it. A place with two "
+             "coasts is a fleet's by its coast.", ""]
+    for here in sorted(p for p in graph.get("kind", {}) if "/" not in p):
+        kind = graph["kind"][here]
+        if kind not in ("LAND", "COAST", "WATER"):
+            continue
+        lines.append(f"## {places.said(here)} ({here}), {kind.lower()}")
+        if kind != "WATER":
+            lines.append("- army: " + ", ".join(graph["army"].get(here) or []))
+        coasts = sorted(p for p in graph["fleet"] if base(p) == here and "/" in p)
+        for p in coasts or ([here] if kind != "LAND" else []):
+            lines.append(f"- fleet{' ' + p if p != here else ''}: " + ", ".join(graph["fleet"].get(p) or []))
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _orders_in(args):
+    """The orders written in a command's words: one each, or several on a line split by ; or new lines."""
+    found = []
+    for arg in args:
+        found += [o.strip() for o in re.split(r"[;\n]", arg) if o.strip()]
     return found
 
 
-def take_orders(state, power, given, places):
-    """A player's orders, each read against what the rules allow (read_order): (orders, how each was
-    read, for them to see next time). given: {location: written} for moves and retreats, [written] for
-    builds and disbands."""
-    mine = state["view"]["powers"][power]
-    orders, said = [], []
-    if state["view"]["type"] == "A":
+def _read_for(turn, written, places):
+    """One order, whoever's unit it is for: (power, location or None, the order or None, what to say)."""
+    me = turn["power"]
+    mine = turn["powers"][me]
+    if turn["type"] == "A":
         every = sorted({o for legal in mine["orderable"].values() for o in legal})
-        room, used = abs(mine["adjust"]), set()
-        for written in (given if isinstance(given, list) else list((given or {}).values())):
-            order, problem = read_order(str(written), every, places)
-            if order is None:
-                said.append(f"`{written}`: not taken: {problem}")
-            elif order == "WAIVE" or len(orders) >= room or order.split()[1] in used:
-                continue
-            else:
-                orders.append(order)
-                used.add(order.split()[1])
-                said.append(f"`{written}`: read as {places.order_said(order)}" if order != str(written) else
-                            f"{places.order_said(order)}")
-        return orders, said
-    given = given if isinstance(given, dict) else {}
-    for loc, legal in mine["orderable"].items():
-        written = str(given.get(loc) or given.get(loc.lower()) or "")
-        order, problem = read_order(written, legal, places, home=loc)
-        if order is None:
-            said.append(f"{places.said(loc)}: `{written}` was not taken ({problem}); it held")
+        order, problem = read_order(written, every, places)
+        return me, None, order, problem
+    found, _ = places.find(_plain(written))
+    # Your own units first: "Burgundy from Munich" is Munich's order when Munich is yours.
+    powers = [me] + [p for p in POWERS if p != me]
+    for place in found:
+        for power in powers:
+            for loc, legal in turn["powers"][power]["orderable"].items():
+                if base(loc) == base(place):
+                    order, problem = read_order(written, legal, places, home=loc)
+                    return power, loc, order, problem
+    return None, None, None, "it names no unit that can be ordered this phase"
+
+
+def _settled(turn, orders, guesses, settle, places):
+    """What would happen: the phase resolved by the rules engine with your orders and your guesses at the others',
+    every other unit holding, said in words."""
+    me = turn["power"]
+    given = {me: list(orders)} if orders else {}
+    for power, theirs in guesses.items():
+        if theirs:
+            given[power] = list(theirs.values()) if isinstance(theirs, dict) else list(theirs)
+    reply = settle(given)
+    lines = []
+    if reply.get("refused"):
+        lines += [f"- the rules refuse `{o}`: {why}" for o, why in reply["refused"].items()]
+    guessed = [f"{country(p)}: " + "; ".join(places.order_said(o) for o in (g.values() if isinstance(g, dict) else g))
+               for p, g in guesses.items() if g]
+    if turn["type"] != "A":
+        lines.append(("Assumed, your guesses: " + "; ".join(guessed) + ". Every other unit holds." if guessed else
+                      "Assumed: every other country's units hold (you guessed no one's orders)."))
+    results, after = reply.get("results") or {}, reply.get("after") or {}
+
+    def outcome(unit, order):
+        said = [r for r in results.get(unit, []) if r]
+        if turn["type"] != "M":
+            return places.order_said(order) + (f": {', '.join(said)}" if said else "")
+        kind = shape(order)[0]
+        if "dislodged" in said:
+            return f"{places.order_said(order)}: dislodged" + (", and its move fails" if kind == "move" else "")
+        if kind == "move":
+            return f"{places.order_said(order)}: " + (f"fails ({', '.join(said)})" if said else "succeeds")
+        return f"{places.order_said(order)}: " + (", ".join(said) if said else "stands")
+    lines.append("What would happen:")
+    for owner in [me] + [p for p in POWERS if p != me]:
+        taken = (reply.get("taken") or {}).get(owner) or []
+        theirs = turn["powers"][owner]
+        ordered = {" ".join(o.split()[:2]) for o in taken}
+        holding = [u for u in theirs["units"] if u not in ordered] if turn["type"] == "M" else []
+        if owner == me:
+            for order in taken:
+                lines.append(f"- yours: {outcome(' '.join(order.split()[:2]), order)}")
+            for unit in holding:
+                said = results.get(unit, [])
+                lines.append(f"- yours: {unit_label(unit, places)} holds" + (": dislodged" if "dislodged" in said else ""))
             continue
-        orders.append(order)
-        if written and written.upper() != order:
-            said.append(f"{places.said(loc)}: `{written}`, read as {places.order_said(order)}")
-    return orders, said
+        for order in taken:
+            lines.append(f"- {country(owner)}'s: {outcome(' '.join(order.split()[:2]), order)}")
+        for unit in holding:
+            if "dislodged" in results.get(unit, []):
+                lines.append(f"- {country(owner)}'s: {unit_label(unit, places)} holds: dislodged")
+    changes = []
+    for power in POWERS:
+        before = set(turn["powers"][power]["centers"])
+        now = set(after.get(power, {}).get("centers", before))
+        if now - before:
+            changes.append(f"{country(power) if power != me else 'you'} take {', '.join(places.said(c) for c in sorted(now - before))}")
+    if changes:
+        lines.append("Supply centres after this: " + "; ".join(changes) + ".")
+    elif turn["phase"].startswith("F") and turn["type"] == "M":
+        lines.append("No supply centre would change hands" + (" until Fall's retreats are done" if any(
+            (after.get(p) or {}).get("retreats") for p in POWERS) else "") + ".")
+    if turn["type"] == "M":
+        risks = []
+        mine_places = {base(order.split()[1]) for order in orders} | {base(u.split()[1]) for u in turn["powers"][me]["units"]}
+        for order in orders:
+            kind, targets, _ = shape(order)
+            if kind == "move":
+                mine_places.add(base(targets[0]))
+        for power in POWERS:
+            if power == me or guesses.get(power):
+                continue
+            for unit in turn["powers"][power]["units"]:
+                hits = sorted(places.said(p) for p in mine_places if _reaches(turn["map"], unit, p))
+                if hits:
+                    risks.append(f"{country(power)}'s {unit_label(unit, places)} can reach {', '.join(hits)}")
+        if risks:
+            lines.append("Not guessed, and able to move or support into where your units are or go: " + "; ".join(risks)
+                         + ". Give them orders in a check to see what they could do.")
+    return "\n".join(lines)
+
+
+def _orders_now(turn):
+    out = turn["outcome"]["orders"]
+    return list(out.values()) if isinstance(out, dict) else list(out)
+
+
+def _check(turn, args, settle):
+    """check ORDERS...: your orders (each unit's latest kept) and guesses at others' (only these), tried."""
+    places = turn_places(turn)
+    me = turn["power"]
+    if not turn["orders_due"] or not (turn["powers"][me]["orderable"] or turn["type"] == "A" and turn["powers"][me]["adjust"]):
+        return "You have nothing to order this phase.", None
+    written = _orders_in(args)
+    mine = {" ".join(o.split()[:2]): o for o in _orders_now(turn)} if turn["type"] != "A" else None
+    builds = list(_orders_now(turn)) if turn["type"] == "A" else None
+    guesses, read, problems = {}, [], []
+    new_builds = []
+    for text in written:
+        power, loc, order, problem = _read_for(turn, text, places)
+        if order is None:
+            problems.append(f"- ✗ `{text}`: {problem}")
+            continue
+        if power == me:
+            if turn["type"] == "A":
+                new_builds.append(order)
+            else:
+                mine[" ".join(order.split()[:2])] = order
+            read.append(f"- ✓ {places.order_said(order)}" + (f" (read from `{text}`)" if text.strip().upper() != order else ""))
+        else:
+            guesses.setdefault(power, {})[loc] = order
+            read.append(f"- ✓ {country(power)}, your guess: {places.order_said(order)}")
+    if turn["type"] == "A":
+        if new_builds or not written:
+            adjust = abs(turn["powers"][me]["adjust"])
+            kept, used = [], set()
+            for order in new_builds or builds:
+                if order == "WAIVE" or base(order.split()[1]) in used:
+                    continue
+                if len(kept) < adjust:
+                    kept.append(order)
+                    used.add(base(order.split()[1]))
+            builds = kept
+        turn["outcome"]["orders"] = builds
+    else:
+        turn["outcome"]["orders"] = mine
+    turn["outcome"]["guesses"] = guesses
+    orders = _orders_now(turn)
+    lines = (["Read:"] + read + problems) if written else []
+    lines.append("Your orders as they stand: " + ("; ".join(places.order_said(o) for o in orders) or
+                                                  ("no builds" if turn["type"] == "A" else "every unit holds")) + ".")
+    report = _settled(turn, orders, guesses, settle, places)
+    turn["outcome"]["report"] = report
+    return "\n".join(lines + [report]), problems
+
+
+def _draw_owed(turn):
+    return bool(turn["vote"]) and turn["vote"].get("answer") is None and turn["outcome"]["draw"] is None
+
+
+DRAW_OWED = ("A draw is proposed, by {by}, and you have not answered it. Answer it first: `draw accept` or "
+             "`draw refuse`.")
+
+
+def turn_command(turn, command, args, settle):
+    """One command a player ran in their turn: (what to tell them, whether it ended their turn). settle(orders) asks
+    the rules engine what would happen ({power: [orders]} -> its `try` reply)."""
+    places = turn_places(turn)
+    out = turn["outcome"]
+    if out["ended"]:
+        return "Your turn is over: nothing more can be done in it.", True
+    if command == "where":
+        return (where(turn, " ".join(args)) if args else "where PLACE: say which place."), False
+    if command == "near":
+        moves = 2
+        if len(args) > 1 and args[-1].isdigit():
+            moves, args = int(args[-1]), args[:-1]
+        return (near(turn, " ".join(args), moves) if args else "near PLACE [MOVES]: say which place."), False
+    if command == "path":
+        kind = None
+        if args and args[-1].lower() in ("army", "fleet"):
+            kind, args = args[-1].lower(), args[:-1]
+        if len(args) != 2:
+            return 'path FROM TO [army|fleet]: two places, in quotes if a name has spaces: path Kiel "North Sea"', False
+        return path(turn, args[0], args[1], kind), False
+    if command == "situation":
+        lines = [turn["prompt"], "", "# So far this turn"]
+        if out["messages"]:
+            lines.append("Written: " + "; ".join(f"to {country(to)}: {text}" for to, text in out["messages"]))
+        orders = _orders_now(turn)
+        lines.append("Your orders as they stand: " + ("; ".join(places.order_said(o) for o in orders) or "none given")
+                     + (" (confirmed)" if out["confirmed"] is not None else ""))
+        return "\n".join(lines), False
+    if command == "message":
+        if not turn["recipients"]:
+            return ("There is no talk in this game." if turn["press"] == "gunboat" else
+                    "Talk is over for this phase: no more messages go out before it resolves."), False
+        if len(args) < 2 or not " ".join(args[1:]).strip():
+            return 'message TO "what you say": TO is a country, or Everyone.', False
+        name = args[0].strip().lower()
+        to = EVERYONE if name in ("everyone", "all", "everybody") else next(
+            (p for p in turn["recipients"] if country(p).lower() == name), None)
+        if to is None or to not in turn["recipients"]:
+            return (f"message: `{args[0]}` is not someone you can write to. You can write to: "
+                    + ", ".join(country(p) for p in turn["recipients"]) + "."), False
+        text = " ".join(args[1:]).strip()
+        if turn["open"]:
+            out["messages"].append([to, text])
+            return (f"Sent to {country(to)}. It is delivered as your turn ends, and "
+                    + ("everyone" if to == EVERYONE else country(to))
+                    + " gets a turn to read it and answer."), False
+        replaced = any(t == to for t, _ in out["messages"])
+        out["messages"] = [[t, x] for t, x in out["messages"] if t != to] + [[to, text]]
+        last = turn["round"] >= turn["rounds"]
+        return ((f"Replaced your earlier message to {country(to)} this round. " if replaced else "")
+                + f"Queued for {country(to)}: every message of round {turn['round']} is delivered together once "
+                + "everyone has written. " + ("This is the last round, so they can read it and settle their orders, "
+                                              "but cannot answer before the phase resolves." if last else
+                                              f"They read it in round {turn['round'] + 1}, and can answer then.")), False
+    if command == "draw":
+        word = (args[0].lower() if args else "")
+        if word == "propose":
+            out["propose"] = True
+            return ("Proposed. Everyone left is asked at the next moves, and if all of them accept, the game ends then "
+                    "as a win shared by everyone still in it."), False
+        if word in ("accept", "refuse"):
+            if not turn["vote"]:
+                return "No draw is proposed for you to answer now. `draw propose` proposes one.", False
+            out["draw"] = word == "accept"
+            return (f"You {'accept' if word == 'accept' else 'refuse'} the draw proposed by "
+                    f"{', '.join(country(p) for p in turn['vote']['by'])}. You may change your answer until the phase "
+                    "resolves."), False
+        if turn["vote"]:
+            return (f"A draw is proposed, by {', '.join(country(p) for p in turn['vote']['by'])}: `draw accept` or "
+                    "`draw refuse`."), False
+        return "draw propose | accept | refuse", False
+    if command == "check":
+        if not args:
+            return 'check ORDERS...: give orders in quotes, one each: check "A MUN - BUR" "Ruhr supports Munich to Burgundy"', False
+        return _check(turn, args, settle)[0], False
+    if command == "confirm":
+        if _draw_owed(turn):
+            return DRAW_OWED.format(by=", ".join(country(p) for p in turn["vote"]["by"])), False
+        if not turn["orders_due"]:
+            out["ended"] = "end-turn"
+            return "You have nothing to order this phase. Your turn ends.", True
+        if args:
+            said, problems = _check(turn, args, settle)
+            if problems:
+                return said + "\n\nNot confirmed: an order could not be read. Correct it and confirm again.", False
+        else:
+            said = ""
+            if not out["report"]:
+                out["report"] = _settled(turn, _orders_now(turn), out["guesses"], settle, places)
+            said = out["report"]
+        out["confirmed"] = _orders_now(turn)
+        out["ended"] = "confirm"
+        given = "; ".join(places.order_said(o) for o in out["confirmed"]) or (
+            "no builds" if turn["type"] == "A" else "every unit holds")
+        more = (" You may still change them if you have another turn before the phase resolves."
+                if turn["kind"] == "talk" else "")
+        return f"Confirmed: {given}. Your turn ends.{more}\n\nAs you last tried it:\n{said}", True
+    if command == "end-turn":
+        if _draw_owed(turn):
+            return DRAW_OWED.format(by=", ".join(country(p) for p in turn["vote"]["by"])), False
+        out["ended"] = "end-turn"
+        if not turn["orders_due"]:
+            return "Your turn ends.", True
+        if turn["kind"] == "talk":
+            return "Your turn ends. Your orders are not confirmed; you can settle them on a later turn.", True
+        if turn["before"]["confirmed"] is not None:
+            return "Your turn ends. The orders you confirmed earlier stand.", True
+        orders = _orders_now(turn)
+        return ("Your turn ends. " + ("The orders you last checked stand: " + "; ".join(places.order_said(o) for o in orders)
+                                      + "." if orders else "You checked none, so your units hold.")), True
+    return f"opera: no such command: {command}", False
+
+
+def apply_turn(state, power, turn):
+    """A player's finished turn, taken into the game: what they wrote, their orders, their word on a draw."""
+    out = turn["outcome"]
+    kind = turn["kind"]
+    if kind == "talk" and state["talk"]:
+        send(state, power, [(to, text) for to, text in out["messages"]])
+    if out["propose"] and power not in state["proposals"]:
+        state["proposals"].append(power)
+    if out["draw"] is not None and state["vote"] and state["view"]["type"] == "M":
+        state["vote"]["accepts"][power] = out["draw"]
+    orders = _orders_now(turn)
+    state.setdefault("checked", {})
+    if orders:
+        state["checked"][power] = orders
+    state.setdefault("confirmed", {})
+    if out["ended"] == "confirm":
+        state["orders"][power] = list(out["confirmed"])
+        state["confirmed"][power] = heard_from_others(state, power)
+    elif kind == "orders":
+        if power not in state["orders"]:
+            state["orders"][power] = list(state["checked"].get(power) or [])
+        state["confirmed"][power] = heard_from_others(state, power)
+    state.setdefault("seen", {})[power] = turn["seen"]
 
 
 # ── Recaps: a character leaving the table ───────────────────────────────────────────────────
@@ -801,25 +1360,21 @@ def standing(state, power):
     return "the game ended"
 
 
-def recap_prompt(state, power, who, character, memory):
-    centres = []
-    for entry in state["history"]:
-        if entry["phase"][0] == "F" and entry["phase"][-1] == "M":
-            centres.append(f"- after {entry['said']}: " + ", ".join(f"{country(p)} {n}" for p, n in entry["centres"].items()))
-    talk = _messages_said([m for m in heard(state, power)][-40:], power)
-    ask = (f"The game of Opera called {state['name']} is over for you: {standing(state, power)}. You played "
-           f"{country(power)}. It was a game: everyone at the table was playing, the promises and betrayals were "
-           "moves in it, and it has ended.\n\n"
-           "Write a page for your own memory about it, as yourself, in your own voice: what happened, who you "
-           "trusted, who kept their word and who did not, and what you will remember of the others as players. "
-           "Remember it as a game you played. At most 300 words, plain prose, no JSON.\n\n"
-           f"# Your notebook at the end\n{state['notebooks'].get(power) or '(empty)'}\n\n"
-           f"# Supply centres, year by year\n" + ("\n".join(centres) or "- (the game ended in its first year)")
-           + f"\n\n# The last of what was said to you and by you\n{talk or '(nothing)'}")
-    persona = [f"You are {who}.", "", (character.get("who") or "").strip()]
-    if memory.strip():
-        persona += ["", "# What you remember", "", memory.strip()]
-    return [{"role": "system", "content": "\n".join(persona)}, {"role": "user", "content": ask}]
+def reflect_prompt(state, power):
+    """A character's last turn of a game, in the same conversation as all their turns: time to look back on it, and
+    keep what they like of it in their memory."""
+    return (f"# The game is over\n\nThe game of Opera called {state['name']} is over for you: {standing(state, power)}. "
+            f"You played {country(power)}. It was a game: everyone at the table was playing, the promises and betrayals "
+            "were moves in it, and it has ended.\n\n"
+            "Take what time you like to look back on it and arrange your thoughts. The whole game is in /run/opera/game: "
+            "history.md has every order of every phase and what came of it, and talk/ every conversation you were in, "
+            "and the table's. Your notes are in your folder.\n\n"
+            "Keep whatever you want to remember of it in your memory: a line with `remember`, or pages of your own in "
+            "your memory's folder. You may keep as much as you like, even the whole game's moves and talk. What you "
+            "learned about playing, and about the others as players, is worth keeping for the next game.\n\n"
+            "When you are done, reply with a page about the game in your own voice: what happened, who you trusted, "
+            "who kept their word and who did not, and what you will remember of the others. It is kept in your memory "
+            "as the game's own page.")
 
 
 def recap_page(state, power, who, text):
@@ -916,13 +1471,13 @@ def ending(state):
     over, you = state["over"], state["you"]
     lines = ["", ENDING, ""]
     if not over:
-        shown = ", and every conversation and notebook is shown" if you else ""
+        shown = ", and every conversation and every player's folder is shown" if you else ""
         return lines + ["- [ ] End the game early: it stops where it is, nobody wins, and the characters will "
                         f"not remember it{shown}", "",
                         "To delete the game, end it early here; once it is over, a box to delete it takes this "
                         "one's place. Or delete its folder: visor forgets a game whose page is gone."]
     if over.get("how") == "early":
-        hidden = ", and the others' talk and notebooks are hidden again" if you else ""
+        hidden = ", and the others' talk and folders are hidden again" if you else ""
         lines += [f"- [ ] Continue the game: it goes on from where it stopped{hidden}", ""]
     return lines + ["- [ ] Delete this game: its folder and everything in it, for good"]
 

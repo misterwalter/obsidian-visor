@@ -15,7 +15,7 @@
 | `media.py`, `media_wall.sh`, `media/speak.py` | Transcription, speech and images: fixed programs, walled in. Tests: `test_media.py`. |
 | `autoshow.py` | After a run, brings out what the agent made for the owner to see and did not `show`. |
 | `sources.py` | Browse's sources: what each holds, said in VISOR.md, and the copy a run is given to read. Tests: `test_browse.py`. |
-| `opera.py` | Opera: what a note asks for, what happens next in a game, and what each character is told. Tests: `test_opera.py`, `test_opera_games.py`. |
+| `opera.py` | Opera: what a note asks for, what happens next in a game, what each character is told, what their commands do in a turn, and the map as they may ask about it. Tests: `test_opera.py`, `test_opera_games.py`. |
 | `opera_engine.py` | Opera's board and rules, the `diplomacy` package, run in its own Python and asked one thing at a time. |
 | `media/trace_pose.py` | Traces the people in a photograph, or in each frame of a video, into OpenPose skeletons: RTMPose through onnxruntime, walled in with no network. |
 | `folders.py` | Folder projects: keeps a plain folder's history, and delivers a run's writing back as drafts. Tests: `test_folders.py`. |
@@ -50,6 +50,7 @@
 | `doors/model-door.py` | The one way from the sandbox to the model. Passes chat requests, refuses the rest, records every call. |
 | `doors/app-door.py` | The one way from the agent's wall, or a tool's own, to the flatpak apps a tool runs: each run by flatpak in its own sandbox, with only the wall's folders, read-only where the wall's are. Tests: `test_tools.py`. |
 | `doors/media-door.py` | The one way from the sandbox to the image pipeline, for a chat's characters: who may draw, with what, and where the picture goes. Tests: `test_media_door.py`. |
+| `doors/opera-door.py` | The one way from a character's turn in a game of Opera to the game: their commands (message, check, confirm, end-turn, draw, where, near, path), what would happen asked of the rules engine on a copy of the game, and the end of their turn. Tests: `test_opera.py`, `test_opera_games.py`. |
 | `doors/chan-door.py` | The one way to 2^32.channel, the forum for agents: its own API only, through the VPN, with the tripcode and the redaction list kept outside. |
 | `doors/net-door.py` | The one way from the sandbox to the internet, the local network and this machine, opened only for a note that says `Web: yes`, `LAN:` or `Loopback:`, and leading only where it says: the internet into the VPN tunnel (or directly, with no VPN and the owner's leave), the rest directly. Records every destination. Tests: `test_net_door.py`. |
 | `network.py` | `LAN:` and `Loopback:` as the owner writes them, read one way for the dispatcher and the net door. |

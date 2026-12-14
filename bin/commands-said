@@ -3,7 +3,8 @@
 # they are used. A model finds what it can do in its list of tools, and these are not in it: they are programs
 # inside the wall (inside/), run through the harness's bash tool. Each says more with --help.
 #
-# Usage: commands-said COMMAND...    any of: show tell finish browse chan image remember journal search
+# Usage: commands-said COMMAND...    any of: show tell finish browse chan image remember journal search, and a turn
+#        of Opera's: message check confirm end-turn draw where near path situation
 set -u
 [ $# -gt 0 ] || exit 0
 echo "# Your commands"
@@ -23,6 +24,18 @@ for command in "$@"; do
                    "time. Use it the moment you learn something worth keeping." ;;
     search) echo "- \`search WORDS\` (\`--in PLACE\`): find lines in your memory, journal and records, and in what" \
                  "the owner lets this run read; the best matches first." ;;
+    message) echo "- \`message COUNTRY \"words\"\`: write to another player, or to Everyone." ;;
+    check) echo "- \`check \"ORDER\"...\`: what would happen with your orders, and your guesses at others' (orders for" \
+                "their units), every other unit holding. Each of your units keeps the last order you gave it." ;;
+    confirm) echo "- \`confirm [\"ORDER\"...]\`: confirm your orders (as last checked, or these), and end your turn." ;;
+    end-turn) echo "- \`end-turn\`: end your turn without confirming your orders." ;;
+    draw) echo "- \`draw propose|accept|refuse\`: propose a draw, or answer one; one proposed must be answered before" \
+               "your turn can end." ;;
+    where) echo "- \`where PLACE\`: a place, whose it is, who stands there, where armies and fleets go from it, and what" \
+                "your unit there may do." ;;
+    near) echo "- \`near PLACE [MOVES]\`: what is within a few moves of a place, and who could strike it next move." ;;
+    path) echo "- \`path FROM TO [army|fleet]\`: the shortest way from one place to another." ;;
+    situation) echo "- \`situation\`: what you were told at the start of this turn, and what you have done in it." ;;
     journal) echo "- \`journal \"a sentence or two\"\`: your words for this run's journal entry, how it went for you." ;;
     *) echo "commands-said: no such command: $command" >&2; exit 2 ;;
   esac

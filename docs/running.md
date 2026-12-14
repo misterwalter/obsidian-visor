@@ -115,6 +115,10 @@ Options for `visor-run.sh`:
   round that was paused, instead of starting a new one. The agent is told only
   to carry on; the task is already in the conversation. pi only. For a build,
   give `--continue RUN` as well.
+- `--carry FILE` carry on the conversation in `FILE`, a plain file the caller
+  keeps, instead of starting a new one; the caller moves the run's conversation
+  (`harness-log/*.jsonl`) back over it afterwards. Each player in a game of Opera
+  has one, in the game's `.visor/sessions/`. pi only.
 - `--live-log FILE` append a readable account of the run to `FILE` as it goes.
 - `--thinking LEVEL` ask the model to think before it answers: `low`, `medium`
   or `high`. pi only, and only for a model whose note in `models/` says

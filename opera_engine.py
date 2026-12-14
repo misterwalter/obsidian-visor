@@ -15,6 +15,11 @@ game.json in the same folder is the game, in the package's own saved form. Comma
     draw      the map as it stands: {"out": file, "said": text, "orders": {power: [orders]}}, with the
               orders given drawn on it, if any (the owner's, before the phase resolves); not saved
     end       the game declared over, as a draw among those left
+    map       where each place leads: {"army": {place: [places]}, "fleet": {...}, "kind": {place: "LAND",
+              "COAST" or "WATER"}}, for a player's questions about the map (opera.py)
+    try       what would happen if the phase resolved with these orders: {"orders": {power: [orders]}},
+              any unit not given one holding. Nothing is saved: {"refused": {order: why}, "results": {unit:
+              [results]}, "after": {power: {"units", "centers", "retreats"}}, "phase": the next phase}
 """
 
 import json
@@ -91,6 +96,46 @@ def draw(game, out, said, orders=False):
         f.write(svg)
 
 
+def _why(error):
+    """The rules' reason for refusing an order, in plain words: "UNIT CANNOT MOVE VIA CONVOY INTO DESTINATION: A MUN -
+    BEL" is "unit cannot move via convoy into destination"."""
+    return str(error).rsplit(": ", 1)[0].strip().lower()
+
+
+def graph(game):
+    """Where an army and a fleet can go from each place, and what kind of place each is. A place with two coasts
+    (St Petersburg, Spain, Bulgaria) is a fleet's by its coast: STP/NC."""
+    places = sorted({loc.upper() for loc in game.map.locs})
+    army, fleet, kind = {}, {}, {}
+    for here in places:
+        kind[here] = game.map.area_type(here)
+        army[here] = [there for there in places if there != here and game.map.abuts("A", here, "-", there)]
+        fleet[here] = [there for there in places if there != here and game.map.abuts("F", here, "-", there)]
+    return {"army": army, "fleet": fleet, "kind": kind}
+
+
+def trial(game, orders):
+    """The phase resolved on a copy of the game, never saved, with these orders: {power: [orders]}. Each order is
+    given alone, so the rules' reason for refusing one is its own."""
+    refused = {}
+    for power, given in orders.items():
+        for order in given:
+            game.error = []
+            game.set_orders(power, [order], replace=False)
+            if game.error:
+                refused[order] = "; ".join(_why(e) for e in game.error)
+    game.process()
+    history = game.get_phase_history()
+    done = history[-1] if history else None
+    after = {name: {"units": list(power.units), "centers": list(power.centers),
+                    "retreats": {unit: list(places) for unit, places in (power.retreats or {}).items()}}
+             for name, power in game.powers.items()}
+    return {"refused": refused,
+            "results": {unit: [str(r) for r in results] for unit, results in (done.results if done else {}).items()},
+            "taken": {p: list(o) for p, o in (done.orders if done else {}).items()},
+            "after": after, "phase": game.get_current_phase()}
+
+
 def main(command):
     with open("request.json", encoding="utf-8") as f:
         asked = json.load(f)
@@ -107,7 +152,7 @@ def main(command):
             game = load()
             game.set_orders(asked["power"], [order], replace=False)
             if game.error:
-                refused[order] = "; ".join(str(e).split(":", 1)[-1].strip() for e in game.error)
+                refused[order] = "; ".join(_why(e) for e in game.error)
         reply = {"refused": refused}
     elif command == "process":
         game = load()
@@ -137,6 +182,10 @@ def main(command):
         game.draw()
         save(game)
         reply = view(game)
+    elif command == "map":
+        reply = graph(load())
+    elif command == "try":
+        reply = trial(load(), asked.get("orders") or {})
     else:
         raise SystemExit(f"opera_engine: unknown command {command}")
     with open("reply.json", "w", encoding="utf-8") as f:

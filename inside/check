@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Try orders: what would happen if the phase resolved now, with your orders and your guesses at the
+# others'. Each of your units keeps the order you last gave it; one you never gave an order holds. An order for
+# another country's unit is a guess, for this check only: their real orders are their own. Every unit not
+# guessed holds.
+#
+#   check "A MUN - BUR" "A RUH S A MUN - BUR"
+#   check "Munich to Burgundy" "France: Paris to Burgundy" "A MAR S A PAR - BUR"
+#   check "A BER B" "F KIE B"            (builds)
+#
+# Orders as the rules write them, or in plain words. Your orders are not lodged until you confirm them.
+[ "${1:-}" = --help ] && { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0; }  # its header, above, says how
+exec python3 "$(dirname "$0")/opera-ask" check "$@"

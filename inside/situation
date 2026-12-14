@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# What you were told at the start of this turn, again, and what you have done in it so far.
+#
+#   situation
+[ "${1:-}" = --help ] && { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0; }  # its header, above, says how
+exec python3 "$(dirname "$0")/opera-ask" situation "$@"

@@ -181,24 +181,6 @@ class OrdersTest(unittest.TestCase):
         self.assertEqual(self.read("fleet Trieste", builds, None)[0], "F TRI B")
         self.assertEqual(self.read("nothing", builds, None)[0], "WAIVE")
 
-    def test_a_model_s_orders_get_the_same_grace(self):
-        state = a_game()
-        orders, said = opera.take_orders(state, "AUSTRIA", {"VIE": "A VIE - GAL", "BUD": "a bud s a vie-gal",
-                                                            "TRI": "F TRI - ROME"}, PLACES)
-        self.assertEqual(orders, ["A VIE - GAL", "A BUD S A VIE - GAL"])
-        self.assertEqual(len(said), 2)
-        self.assertIn("read as A Budapest supports A Vienna to Galicia", said[0])
-        self.assertIn("Trieste: `F TRI - ROME` was not taken", said[1])
-
-    def test_answers_are_found_even_wrapped_in_words(self):
-        self.assertEqual(opera.answer_of('Sure! {"notebook": "x", "messages": []} Hope that helps.'),
-                         {"notebook": "x", "messages": []})
-        self.assertEqual(opera.answer_of("no json here"), {})
-        self.assertEqual(opera.messages_of({"messages": [{"to": "england", "text": "hi"}, {"to": "All", "text": "yo"},
-                                                         {"to": "Narnia", "text": "no"}]}),
-                         [("ENGLAND", "hi"), (opera.EVERYONE, "yo")])
-
-
 class TurnsTest(unittest.TestCase):
     def test_a_sealed_round_waits_for_everyone_then_is_delivered_together(self):
         state = a_game()
@@ -248,32 +230,220 @@ class TurnsTest(unittest.TestCase):
         state["proposals"] = ["FRANCE"]
         opera.begin_phase(state, a_view("F1901M"))
         self.assertEqual(state["vote"], {"by": ["FRANCE"], "accepts": {}})
-        self.assertIn("accept_draw", opera.orders_schema(state, "ENGLAND")["required"])
-        self.assertIn("A draw is proposed, by France", opera.situation(state, "ENGLAND", PLACES))
+        self.assertIn("# A draw is proposed, by France", opera.turn_prompt(state, "ENGLAND", "orders", PLACES))
+        self.assertIn("Answer it, with `draw accept` or `draw refuse`, before you end this turn.",
+                      opera.turn_prompt(state, "ENGLAND", "orders", PLACES))
         opera.begin_phase(state, a_view("S1902M"))
         self.assertIsNone(state["vote"], "one vote a proposal")
 
 
 class PromptsTest(unittest.TestCase):
-    def test_every_player_is_told_the_end_year_and_how_a_win_is_shared(self):
+    def test_every_player_is_told_the_end_year_how_a_win_is_shared_and_how_to_play(self):
         state = a_game()
-        said = opera.rules(state, "FRANCE", "Ines", {"who": "A schemer."}, "I once lost a bet.")
+        said = opera.rules(state, "FRANCE", "Ines")
         self.assertIn("You play France", said)
         self.assertIn("Austria: the owner", said)
         self.assertIn("ends after New Years Eve 1910", said)
         self.assertIn("three left win a third each", said)
-        self.assertIn("I once lost a bet.", said)
-        now = opera.situation(state, "FRANCE", PLACES)
+        self.assertIn("You must be aggressive to win.", said)
+        self.assertIn("Support is cut when the supporting unit is attacked", said)
+        self.assertIn("/run/opera/guides", said)
+        self.assertNotIn("JSON", said)
+        self.assertIn("talk (`message`)", said)
+        self.assertNotIn("`message`", opera.rules(a_game(press="gunboat"), "FRANCE", "Ines"), "no talk, no word of it")
+        last = opera.rules(state, "FRANCE", "Ines", looking_back=True)
+        self.assertIn("You play France", last)
+        self.assertIn("the game's commands are gone", last)
+        self.assertNotIn("`check`", last)
+        now = opera.turn_prompt(state, "FRANCE", "talk", PLACES)
         self.assertIn("The game ends after New Years Eve 1910: 9 years after this one.", now)
+        self.assertIn("This is your first turn of the game.", now)
+        self.assertIn("Talk, round 1 of 2", now)
 
-    def test_a_model_is_held_to_legal_orders_and_real_recipients(self):
-        state = a_game()
-        state["out"].append("ITALY")
-        schema = opera.talk_schema(state, "FRANCE")
-        self.assertNotIn("Italy", schema["properties"]["messages"]["items"]["properties"]["to"]["enum"])
-        self.assertNotIn("France", schema["properties"]["messages"]["items"]["properties"]["to"]["enum"])
-        orders = opera.orders_schema(state, "AUSTRIA")["properties"]["orders"]
-        self.assertEqual(orders["properties"]["VIE"]["enum"], VIENNA)
+    def test_a_turn_says_only_what_is_new_since_the_last(self):
+        state = a_game(you=None)
+        state["messages"] = [{"phase": "S1901M", "round": 1, "from": "ENGLAND", "to": "FRANCE", "text": "Old news"}]
+        state["seen"]["FRANCE"] = {"history": 0, "messages": 1}
+        state["messages"].append({"phase": "S1901M", "round": 2, "from": "GERMANY", "to": "EVERYONE", "text": "Fresh"})
+        now = opera.turn_prompt(state, "FRANCE", "talk", PLACES)
+        self.assertIn("- Germany, to Everyone: Fresh", now)
+        self.assertNotIn("Old news", now)
+        self.assertNotIn("first turn", now)
+
+    def test_looking_back_on_a_game_points_at_all_of_it(self):
+        state = a_game(you=None)
+        state["over"] = {"how": "end", "winners": list(opera.POWERS), "phase": "W1910A"}
+        said = opera.reflect_prompt(state, "FRANCE")
+        self.assertIn("shared the win 7 ways", said)
+        self.assertIn("/run/opera/game", said)
+        self.assertIn("even the whole game's moves and talk", said)
+
+
+# A corner of the board, as the engine's `map` gives it.
+MAP = {"army": {"VIE": ["BUD", "GAL", "TRI", "BOH", "TYR"], "BUD": ["VIE", "GAL", "TRI", "SER", "RUM"],
+                "TRI": ["VIE", "BUD", "ALB", "VEN", "SER", "TYR"], "GAL": ["VIE", "BUD", "RUM", "WAR", "BOH"],
+                "SER": ["BUD", "TRI", "ALB", "RUM"], "ALB": ["TRI", "SER"], "VEN": ["TRI", "TYR"],
+                "TYR": ["VIE", "TRI", "VEN", "BOH"], "BOH": ["VIE", "GAL", "TYR"], "RUM": ["BUD", "GAL", "SER"],
+                "WAR": ["GAL"], "ADR": [], "ION": [], "STP": ["FIN"], "STP/NC": [], "STP/SC": [], "FIN": ["STP"]},
+       "fleet": {"TRI": ["ALB", "VEN", "ADR"], "ALB": ["TRI", "ADR", "ION"], "VEN": ["TRI", "ADR"],
+                 "ADR": ["TRI", "ALB", "VEN", "ION"], "ION": ["ALB", "ADR", "TUN", "NAP"], "TUN": ["ION"],
+                 "NAP": ["ION"], "STP/SC": ["BOT", "FIN"], "STP/NC": [], "BOT": ["STP/SC", "FIN"],
+                 "FIN": ["STP/SC", "BOT"], "VIE": [], "BUD": []},
+       "kind": {"VIE": "LAND", "BUD": "LAND", "TRI": "COAST", "GAL": "LAND", "SER": "LAND", "ALB": "COAST",
+                "VEN": "COAST", "TYR": "LAND", "BOH": "LAND", "RUM": "LAND", "WAR": "LAND", "ADR": "WATER",
+                "ION": "WATER", "TUN": "COAST", "NAP": "COAST", "STP": "COAST", "BOT": "WATER", "FIN": "COAST"}}
+
+
+def a_turn(state, power="AUSTRIA", kind="talk"):
+    state["map"] = MAP
+    return opera.turn_for(state, power, kind, PLACES)
+
+
+class Settle:
+    """Stands in for the rules engine's `try`: what it was asked, and a reply as if every move bounced."""
+
+    def __init__(self, reply=None):
+        self.asked, self.reply = [], reply
+
+    def __call__(self, orders):
+        self.asked.append(orders)
+        if self.reply is not None:
+            return self.reply
+        results = {" ".join(o.split()[:2]): (["bounce"] if " - " in o else []) for g in orders.values() for o in g}
+        return {"refused": {}, "results": results, "taken": orders, "after": {}, "phase": "F1901M"}
+
+
+class MapTest(unittest.TestCase):
+    def test_where_says_what_a_place_is_who_is_there_and_what_your_unit_may_do(self):
+        turn = a_turn(a_game())
+        said = opera.where(turn, "vienna")
+        self.assertIn("Vienna (VIE), inland.", said)
+        self.assertIn("Standing there: your A Vienna.", said)
+        self.assertIn("An army can move from here to: Budapest (BUD), Galicia (GAL)", said)
+        self.assertIn("Fleets cannot go there: it is inland.", said)
+        self.assertIn("A Vienna to Galicia (`A VIE - GAL`)", said)
+        self.assertIn("Armies cannot go there.", opera.where(turn, "ADR"))
+        coasts = opera.where(turn, "St Petersburg")
+        self.assertIn("A fleet on its south coast (STP/SC) can move to: Gulf Of Bothnia (BOT), Finland (FIN).", coasts)
+        self.assertIn("no place called `Narnia`", opera.where(turn, "Narnia"))
+
+    def test_near_counts_moves_and_names_who_could_strike_next(self):
+        turn = a_turn(a_game())
+        said = opera.near(turn, "Galicia", 1)
+        self.assertIn("- 1 move away: Bohemia; Budapest [your A]; Rumania; Vienna [your A]; Warsaw", said)
+        self.assertNotIn("2 moves away", said)
+        self.assertIn("these could move into Galicia or support a move into it: your A Vienna; your A Budapest.", said)
+        self.assertIn("2 moves away", opera.near(turn, "Galicia"))
+
+    def test_a_path_is_the_shortest_way_for_an_army_or_a_fleet(self):
+        turn = a_turn(a_game())
+        self.assertIn("An army from Vienna to Albania: 2 moves, on an empty board and without convoys: "
+                      "Vienna → Trieste → Albania.", opera.path(turn, "Vienna", "Albania"))
+        self.assertIn("A fleet from Trieste to Tunis: 3 moves", opera.path(turn, "Trieste", "Tunis"))
+        self.assertIn("An army cannot get from Vienna to Tunis", opera.path(turn, "Vienna", "Tunis", "army"))
+
+    def test_the_whole_map_reads_as_a_note(self):
+        note = opera.map_note(MAP, NAMES)
+        self.assertIn("## Trieste (TRI), coast", note)
+        self.assertIn("- army: VIE, BUD, ALB, VEN, SER, TYR", note)
+        self.assertIn("- fleet STP/SC: BOT, FIN", note)
+
+
+class CommandsTest(unittest.TestCase):
+    def test_sealed_talk_takes_one_message_a_country_a_round_the_last_replacing(self):
+        state = a_game(you=None)
+        turn = a_turn(state, "FRANCE")
+        said, ended = opera.turn_command(turn, "message", ["england", "Channel stays empty."], Settle())
+        self.assertIn("They read it in round 2, and can answer then.", said)
+        said, _ = opera.turn_command(turn, "message", ["England", "Changed my mind."], Settle())
+        self.assertIn("Replaced your earlier message to England this round.", said)
+        self.assertIn("not someone you can write to", opera.turn_command(turn, "message", ["France", "me"], Settle())[0])
+        opera.turn_command(turn, "message", ["Everyone", "Peace."], Settle())
+        opera.turn_command(turn, "end-turn", [], Settle())
+        opera.apply_turn(state, "FRANCE", turn)
+        self.assertEqual([(m["to"], m["text"]) for m in state["pending"]],
+                         [("ENGLAND", "Changed my mind."), ("EVERYONE", "Peace.")])
+        self.assertIn("FRANCE", state["talk"]["written"])
+
+    def test_open_talk_delivers_as_the_turn_ends_and_gunboat_has_none(self):
+        state = a_game(press="open", you=None)
+        turn = a_turn(state, "FRANCE")
+        said = opera.turn_command(turn, "message", ["England", "Hi"], Settle())[0]
+        self.assertIn("England gets a turn to read it and answer", said)
+        opera.turn_command(turn, "end-turn", [], Settle())
+        opera.apply_turn(state, "FRANCE", turn)
+        self.assertEqual(state["messages"][-1]["text"], "Hi")
+        self.assertIn("ENGLAND", opera.next_step(state)[1])
+        quiet = a_turn(a_game(press="gunboat", you=None), "FRANCE", "orders")
+        self.assertEqual(opera.turn_command(quiet, "message", ["England", "Hi"], Settle())[0],
+                         "There is no talk in this game.")
+
+    def test_check_reads_your_orders_keeps_each_unit_s_latest_and_takes_others_as_guesses(self):
+        state = a_game(you="FRANCE")
+        state["view"]["powers"]["RUSSIA"] = power(["A WAR"], ["WAR"], {"WAR": ["A WAR H", "A WAR - GAL"]})
+        turn = a_turn(state)
+        settle = Settle()
+        said, _ = opera.turn_command(turn, "check", ["A VIE - GAL", "budapest supports vienna to galicia",
+                                                     "F TRI - ROME"], settle)
+        self.assertIn("- ✓ A Vienna to Galicia", said)
+        self.assertIn("- ✓ A Budapest supports A Vienna to Galicia (read from `budapest supports vienna to galicia`)", said)
+        self.assertIn("- ✗ `F TRI - ROME`", said)
+        self.assertEqual(settle.asked[-1], {"AUSTRIA": ["A VIE - GAL", "A BUD S A VIE - GAL"]})
+        self.assertIn("- yours: A Vienna to Galicia: fails (bounce)", said)
+        self.assertIn("- yours: F Trieste holds", said)
+        said, _ = opera.turn_command(turn, "check", ["Vienna to Bohemia", "A WAR H"], settle)
+        self.assertEqual(settle.asked[-1], {"AUSTRIA": ["A VIE - BOH", "A BUD S A VIE - GAL"], "RUSSIA": ["A WAR H"]})
+        self.assertIn("- ✓ Russia, your guess: A Warsaw holds", said)
+        self.assertIn("Assumed, your guesses: Russia: A Warsaw holds. Every other unit holds.", said)
+
+    def test_a_draw_must_be_answered_before_the_turn_can_end(self):
+        state = a_game(press="gunboat", you=None)
+        state["proposals"] = ["FRANCE"]
+        opera.begin_phase(state, a_view("F1901M"))
+        turn = a_turn(state, "AUSTRIA", "orders")
+        for command in ("confirm", "end-turn"):
+            said, ended = opera.turn_command(turn, command, [], Settle())
+            self.assertFalse(ended)
+            self.assertIn("A draw is proposed, by France, and you have not answered it.", said)
+        opera.turn_command(turn, "draw", ["refuse"], Settle())
+        said, ended = opera.turn_command(turn, "confirm", ["A VIE H"], Settle())
+        self.assertTrue(ended)
+        self.assertIn("Confirmed: A Vienna holds. Your turn ends.", said)
+        self.assertEqual(opera.turn_command(turn, "check", ["A VIE H"], Settle())[0],
+                         "Your turn is over: nothing more can be done in it.")
+        opera.apply_turn(state, "AUSTRIA", turn)
+        self.assertEqual(state["vote"]["accepts"], {"AUSTRIA": False})
+        self.assertEqual(state["orders"]["AUSTRIA"], ["A VIE H"])
+
+    def test_orders_never_confirmed_stand_as_last_checked_and_a_message_after_confirming_brings_another_turn(self):
+        state = a_game(you=None)
+        for p in opera.POWERS:
+            opera.send(state, p, [])
+        opera.deliver(state)
+        turn = a_turn(state, "AUSTRIA")
+        opera.turn_command(turn, "confirm", ["A VIE - GAL"], Settle())
+        opera.apply_turn(state, "AUSTRIA", turn)
+        for p in opera.POWERS[1:]:
+            opera.send(state, p, [("AUSTRIA", "Galicia?")] if p == "RUSSIA" else [])
+        opera.deliver(state)
+        self.assertIn("AUSTRIA", opera.next_step(state)[1], "written to after confirming: one more turn")
+        state["view"]["powers"]["ENGLAND"] = power(["F NAP"], ["NAP"], {"NAP": ["F NAP H", "F NAP - ION"]})
+        turn = a_turn(state, "ENGLAND", "orders")
+        opera.turn_command(turn, "check", ["Naples to the Ionian Sea"], Settle())
+        said, _ = opera.turn_command(turn, "end-turn", [], Settle())
+        self.assertIn("The orders you last checked stand: F Naples to Ionian Sea.", said)
+        opera.apply_turn(state, "ENGLAND", turn)
+        self.assertEqual(state["orders"]["ENGLAND"], ["F NAP - ION"])
+        self.assertNotIn("ENGLAND", opera.next_step(state)[1])
+        turn = a_turn(state, "AUSTRIA", "orders")
+        self.assertIn("The orders you confirmed earlier stand.", opera.turn_command(turn, "end-turn", [], Settle())[0])
+        opera.apply_turn(state, "AUSTRIA", turn)
+        self.assertEqual(state["orders"]["AUSTRIA"], ["A VIE - GAL"])
+        self.assertNotIn("AUSTRIA", opera.next_step(state)[1])
+
+    def test_a_default_guide_is_there_to_read(self):
+        self.assertTrue(opera.DEFAULT_GUIDE.startswith("# Opera basics"))
+        self.assertIn("## Openings", opera.DEFAULT_GUIDE)
 
 
 class PageTest(unittest.TestCase):

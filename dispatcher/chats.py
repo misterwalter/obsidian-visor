@@ -566,7 +566,9 @@ class Chats:
         for name, page in self.operas():
             state = self._opera_load(name) or {}
             if low in {str(p).lower() for p in (state.get("players") or {}).values() if p}:
-                found.append((page, os.path.join("operas", name + ".md"), []))
+                # The page of a game the owner plays shows what is said to them: not for the others until it is over.
+                if not (state.get("you") and not state.get("over")):
+                    found.append((page, os.path.join("operas", name + ".md"), []))
                 history = os.path.join(self.opera_folder, name, "history.md")
                 if os.path.isfile(history):
                     found.append((history, os.path.join("operas", name + " - history.md"), []))

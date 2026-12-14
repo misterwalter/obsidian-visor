@@ -20,23 +20,57 @@ anything, `Start` or `Press` included. `sample-opera.md` has every line.
 runs in that Python, walled like the media tools, one command at a time, on the
 game's hidden record, `.visor/` in the game's folder in the notes (`game.json`,
 the package's saved game; `state.json`, everything else, every secret message
-and notebook included).
+included).
 
 **A game moves a step at a time** (`dispatcher/operas.py`, `opera.next_step`):
-a character's talk or orders, a sealed round delivered, the phase resolved, or a
-character's page of what they remember. A character's step is idle work and
-gives way to anything new in `inbox/`; what the owner's Ready lets happen is
-theirs. Every character whose answer is due is in the queue at once, each in
-the place the round took when it became due, so a round's answers run one after
-another instead of waiting a turn of the line each; characters on one model go
-together, so it loads once. What needs no model (a round delivered, the phase
-resolved) is done straight after the answer that made it possible. Each character is asked with their persona, the front page of their own
-memory (as it is then), the game's rules, the end year and how a win is shared,
-the board, what was said to them, what happened last phase and how their orders
-were read, and their private notebook, which they write out whole each time. They
-answer in a fixed shape (Ollama's `format`): messages only to countries still in
-it, orders only from the engine's list for each unit. Anything else, a model's
-or the owner's, is read forgivingly (`opera.read_order`): codes, names or the
+a character's turn, a sealed round delivered, the phase resolved, or a
+character looking back on the game. A character's turn is idle work and gives
+way to anything new in `inbox/` (taken again later, from where their last turn
+ended); what the owner's Ready lets happen is theirs. Every character whose turn
+is due is in the queue at once, each in the place the round took when it became
+due; in a sealed game characters on one model go together, so it loads once, and
+in open talk the order is shuffled each phase, so nobody always speaks first.
+What needs no model (a round delivered, the phase resolved) is done straight
+after the turn that made it possible.
+
+**A character's turn** is a run of their own, as themselves, in the wall
+(`visor-run.sh --opera`), with their memory as in any agent's round, and the same
+conversation carried on from their first turn to their last: it is kept in the
+game's `.visor/sessions/`, copied into each turn's run (`--carry`) and moved back
+when the turn ends, so there is one copy of it, and it goes with the game. Its
+instructions are who they are, the game's rules, how to play it well (the basics:
+supply centres, support and cutting it, holding centres in Fall, talking in
+orders, draws), how talk goes in this game, and how a turn goes. Each turn's
+first message says what is new since their last: the board, every order of each
+phase resolved since, the messages that came, a draw to answer, where their
+orders stand, and what this turn is for. They act with commands, through the
+opera door (`doors/opera-door.py`, `opera.turn_command`), which keeps the turn
+(`turn.json`) and changes nothing of the game; the dispatcher takes the finished
+turn in (`opera.apply_turn`):
+
+- `message COUNTRY "words"` (not in a game with no talk): sealed, one a country
+  and one to Everyone a round, a second taking the first's place, delivered when
+  the round ends; open, delivered as the turn ends, and whoever is written to gets
+  a turn to answer, for as long as anyone has something to answer;
+- `check ORDERS...`: their orders, each unit keeping the last it was given, and
+  guesses at the others' (an order for another country's unit), tried by the
+  rules engine on a copy of the game that is never saved (`opera_engine.py try`),
+  every unit not guessed holding: what each order does, the centres that would
+  change hands, and the units not guessed that could reach where theirs are;
+- `confirm [ORDERS...]`: the orders as last checked, or these, confirmed; the
+  turn ends;
+- `end-turn`: the turn ends unconfirmed;
+- `draw propose|accept|refuse`: a draw proposed must be answered before the turn
+  can end; a turn that ends without an answer refuses it;
+- `where PLACE`, `near PLACE [MOVES]`, `path FROM TO [army|fleet]`: the map,
+  from the engine's own (`opera_engine.py map`, kept in the game's state);
+- `situation`: the turn's first message again, and what they have done in it.
+
+A sealed phase has its rounds of talk, a turn each, and then one more turn for
+each character written to since they last confirmed their orders (or who never
+did); open talk goes on while anyone has something to answer, and the same
+holds after it. Orders never confirmed stand as last checked, else every unit
+holds. Orders are read forgivingly (`opera.read_order`): codes, names or the
 everyday names the rules know each place by (`ionian`, `lyons`, `mid`: the
 engine's own aliases), any case, near misspellings, the unit's own place said or
 not and anywhere in the line (`to ion from adr`), `f`/`a` for the kind of unit
@@ -45,27 +79,19 @@ what is possible. The owner's order lines are never written to: how visor reads
 each goes in a list below them, so that its writing the page back never changes a
 line they may be changing too (two edits to one line, merged by sync, double it).
 
-**The folder in the notes**, `opera/<game>/`: the note, now the game's page,
-with the map of the phase before, everyone's orders drawn on it, above the
-board now, which shows the owner's orders as visor reads them, redrawn whenever
-that changes (never anyone else's before the phase resolves); who holds what,
-what is new, and **Your move** (the owner's messages, orders and Ready, Propose a
-draw, Accept the draw); `maps/`, one map a phase, redrawn with its orders once
-resolved, each province labelled with the
-code its orders use (`PAR`, `BUR`); `talk/`, a note a conversation;
-`memory/`, the notebooks; `history.md`; and `.visor/`, the game itself, which
-the notes app does not show (its name starts with a dot) and Obsidian Sync never
-copies to the owner's devices. In a game the owner plays, `talk/` holds only
-their own conversations and the table's, and `memory/` nothing, until the game
-ends; the live log says what happened and never what was said, nor what the
-players thought.
+A turn shows them, read-only at `/run/opera`: `guides/`, the guides in
+`opera/guides/`, written by people for people, for every game (while that folder
+has none, visor writes its own short one there, `Opera basics.md`, and writes it
+again whenever the folder is empty); `map.md`, every place and where it leads;
+and `game/`, the history and the conversations they were in. Each character has
+a folder for the whole game (`--keep`), for notes in any files they like.
 
 **Ending a game.** The page's last section, `## Ending the game`, is kept apart
 from the boxes of a turn. While a game runs it has **End the game early**: the
 game stops where it is, nobody wins, nobody writes what they remember of it, and
-in a game the owner plays every conversation and notebook is shown. A game ended
-early has **Continue the game**, which carries it on from there and hides the
-others' talk and notebooks again. Any game that is over (a win, a draw, the end
+in a game the owner plays every conversation, every player's folder and the logs
+of their turns are shown. A game ended early has **Continue the game**, which
+carries it on from there and hides the others' talk and folders again. Any game that is over (a win, a draw, the end
 year, or ended early) has **Delete this game**, which deletes its folder and
 everything in it. A game whose page is gone is forgotten: its `.visor/` is taken
 away, and the folder with it once nothing else is in it. So deleting the folder
@@ -75,8 +101,12 @@ the game first. A step running when the page goes is thrown away, not written
 back.
 
 **Leaving the table.** A country with no units and no centres is out. Its
-character, and every character when the game ends, writes a page of what they
-remember of it in their own memory, `memory/Opera - <game>.md`, framed as a game,
-with a line under `## Games` on their memory's front page. The game writes
-nothing else into a character's memory, and nothing at all for a game ended
-early.
+character, and every character when the game ends, has one last turn, in the
+same conversation: time to look back on the game, with all of it to read (every
+order, and every conversation they were in), and to keep in their memory
+whatever they like of it, with `remember` or pages of their own, the whole game
+if they want. Their closing message is the game's page in their memory,
+`memory/Opera - <game>.md`, framed as a game, with a line under `## Games` on
+their memory's front page. Nothing is remembered of a game ended early. While a
+game the owner plays is on, its page is not among a character's records: it
+shows what is said to the owner.

@@ -17,9 +17,11 @@ it, or moved it out of opera/ to keep what they can see of it.
 
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 
 import characters
@@ -27,13 +29,18 @@ import game
 import livelog
 import media
 import memory
-import models
+import notefiles
 import opera
+import runs
 
-from dispatcher.notes import copy_in, HERE, IDLE, move, split_note, unflagged, write_file
+from dispatcher.notes import (copy_in, HARNESS, HERE, IDLE, move, slug, split_note, THINKING, unflagged,
+                              write_file)
 
 ENGINE = os.path.join(HERE, "opera_engine.py")
 MAPS, TALK, NOTEBOOKS, HISTORY = "maps", "talk", "memory", "history.md"
+WORKSPACES, LOGS = "workspaces", "logs"   # each player's folder for the game, and (hidden) the logs of their turns
+GUIDES = "guides"   # opera/guides/: for every game's players to read
+SESSIONS = "sessions"   # each player's conversation, in the game's record
 RECORD = ".visor"  # the game itself, in its folder: hidden from the notes app and from Obsidian Sync
 RETRY = 1800  # a step that failed is tried again after this long, or when the page changes
 # What a page's name in the notes may not hold.
@@ -221,6 +228,7 @@ class Operas:
         places = opera.places_of(state["view"])
         you = state["you"]
         secret = you is not None and not state["over"]
+        self._opera_show_hidden(name, state)
         try:
             with open(page, encoding="utf-8") as f:
                 current = f.read()
@@ -457,7 +465,8 @@ class Operas:
                 continue
             title = f"[[{name}]]"
             if step[0] in ("talk", "orders", "recap"):
-                doing = {"talk": "talks", "orders": "gives orders", "recap": "writes what they remember of it"}[step[0]]
+                doing = {"talk": "takes a turn", "orders": "settles their orders",
+                         "recap": "looks back on the game"}[step[0]]
                 since = state["due"]["since"] if state.get("due") else state.get("last", "")
                 for power in self._opera_in_turn(state, step[1]):
                     found.append((IDLE, name, page, f"{title}, {state['players'][power]} ({opera.country(power)}) "
@@ -477,6 +486,12 @@ class Operas:
                 return (self.sync_character(state["players"][power], settled_only=False)[0].get("model") or "").lower()
             except OSError:
                 return ""
+        if state["press"] == "open":
+            # Open talk goes to whoever has something to answer, in an order of the phase's own, so that nobody
+            # always speaks first.
+            order = list(powers)
+            random.Random(f"{state['name']} {state['view']['phase']}").shuffle(order)
+            return order
         models_ = {p: model_of(p) for p in powers}
         return sorted(powers, key=lambda p: (models_[p] != state.get("last_model"), models_[p]))
 
@@ -574,63 +589,206 @@ class Operas:
         self._opera_forget(name)
         return f"opera {name}: its page went while a step ran, so the step was thrown away and the game forgotten"
 
-    def _opera_memory(self, who):
+    # A character's turn
+
+    def _opera_guides(self):
+        """The guides every game's players may read (opera/guides/): written by people for people, put there by the
+        owner. While there are none, visor's own short one is there (opera.DEFAULT_GUIDE)."""
+        folder = os.path.join(self.opera_folder, GUIDES)
+        os.makedirs(folder, exist_ok=True)
+        if not any(notefiles.is_note(n) for n in os.listdir(folder) if not n.startswith(".")):
+            write_file(os.path.join(folder, opera.DEFAULT_GUIDE_NAME), opera.DEFAULT_GUIDE)
+        return folder
+
+    def _opera_secret(self, state):
+        """Whether the game hides its players' own from the owner now: one they play, and not over."""
+        return state["you"] is not None and not state["over"]
+
+    def _opera_folder_of(self, name, state, who):
+        """A player's folder for the game, kept from turn to turn: in the game's folder for the owner to see, or
+        while the owner plays and the game is on, hidden in its record."""
+        where = self._opera_dir(name) if self._opera_secret(state) else os.path.join(self.opera_folder, name)
+        return os.path.join(where, WORKSPACES, who)
+
+    def _opera_log_of(self, name, state, who):
+        """Where a player's turns are told as they happen: their log beside the others' (logs/), or while the owner
+        plays and the game is on, hidden in the game's record until it ends."""
+        if self._opera_secret(state):
+            return os.path.join(self._opera_dir(name), LOGS, who + ".md")
+        return self.live_log(name + ".md", who)
+
+    def _opera_show_hidden(self, name, state):
+        """What was hidden while the owner played, shown once the game is over: each player's folder and the log of
+        their turns. A game ended early and carried on hides them again."""
+        shown = os.path.join(self.opera_folder, name, WORKSPACES)
+        hidden = os.path.join(self._opera_dir(name), WORKSPACES)
+        source, dest = (shown, hidden) if self._opera_secret(state) else (hidden, shown)
+        if os.path.isdir(source):
+            for who in sorted(os.listdir(source)):
+                if not os.path.exists(os.path.join(dest, who)):
+                    os.makedirs(dest, exist_ok=True)
+                    shutil.move(os.path.join(source, who), os.path.join(dest, who))
+            try:
+                os.rmdir(source)
+            except OSError:
+                pass
+        logs = os.path.join(self._opera_dir(name), LOGS)
+        if not self._opera_secret(state) and os.path.isdir(logs):
+            for kept in sorted(os.listdir(logs)):
+                target = self.live_log(name + ".md", os.path.splitext(kept)[0])
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with open(os.path.join(logs, kept), encoding="utf-8") as f:
+                    text = f.read()
+                livelog.append(target, text)
+                os.remove(os.path.join(logs, kept))
+            shutil.rmtree(logs, ignore_errors=True)
+
+    def _opera_session_of(self, name, who):
+        """A player's one conversation for the game, carried on turn after turn (visor-run.sh --carry): kept in the
+        game's record, and gone with it."""
+        return os.path.join(self._opera_dir(name), SESSIONS, slug(who) + ".jsonl")
+
+    def _opera_self(self, name, who, character):
+        """A character's own, for a turn (memory.py): their memory and bench, which they may change, their journal
+        and records to read, and who they are for its instructions. A game of Opera knows only what anyone may."""
+        folder = os.path.join(self.state_dir, "selves")
+        os.makedirs(folder, exist_ok=True)
+        dest = tempfile.mkdtemp(prefix=slug(name)[:20] + "-", dir=folder)
+        home, own = os.path.join(self.characters_folder, who), os.path.join(dest, "self")
+        shown = {"memory": memory.stage_memory(home, own, []), "bench": memory.stage_bench(home, own, [])}
+        memory.stage_journal(home, own, [])
+        records = self.stage_records(who, own, [])
+        memory.save_shown(os.path.join(dest, "shown.json"), shown)
+        write_file(os.path.join(dest, "name"), who + "\n")
+        write_file(os.path.join(dest, "you.md"),
+                   memory.you(who, (character or {}).get("who") or "", memory.front_for_prompt(own),
+                              shown["memory"]["tokens"], [], memory.shelf(own, records),
+                              pronouns=(character or {}).get("pronouns") or "", journal=False))
+        return dest
+
+    def _opera_unself(self, dest, who, run_name):
+        """What a turn changed of a character's memory and bench, put back into their folder."""
+        home, own = os.path.join(self.characters_folder, who), os.path.join(dest, "self")
         try:
-            with open(os.path.join(self.characters_folder, who, characters.MEMORY), encoding="utf-8") as f:
-                # What anyone may know of it: a game of Opera reads none of the owner's sources (memory.py).
-                return game.first_words(memory.visible_front(f.read(), ()), 600)
-        except OSError:
-            return ""
+            shown = memory.load_shown(os.path.join(dest, "shown.json"))
+            changed = memory.merge_memory(home, own, shown["memory"], [])
+            memory.merge_bench(home, own, shown["bench"], [])
+            if changed.get("preferred"):
+                self.log(f"{who} would like to be called {changed['preferred']}: their memory's front page says so")
+        except (OSError, ValueError, KeyError) as error:
+            self.log(f"{who}: could not keep what {run_name or 'their turn'} changed in their memory: {error}")
+        shutil.rmtree(dest, ignore_errors=True)
+
+    def _opera_turn_folder(self, name, state, power, kind, places):
+        """What a turn reads, shown in the wall at /run/opera: the guides, the map, the game so far (its history,
+        and the conversations this player was in and the table's), the instructions, and for a turn in the game,
+        turn.json for the opera door."""
+        folder = os.path.join(self.state_dir, "opera-turns", slug(name) + "-" + power.lower())
+        shutil.rmtree(folder, ignore_errors=True)
+        os.makedirs(os.path.join(folder, "game", TALK))
+        guides = self._opera_guides()
+        shutil.copytree(guides, os.path.join(folder, "guides"),
+                        ignore=lambda top, names: [n for n in names if n.startswith(".")
+                                                   or (os.path.isfile(os.path.join(top, n)) and not notefiles.is_note(n))])
+        write_file(os.path.join(folder, "map.md"), opera.map_note(state["map"], state["view"]["names"]))
+        write_file(os.path.join(folder, "game", HISTORY), opera.history_note(state, places))
+        for (a, b), messages in opera.conversations(opera.heard(state, power)).items():
+            title = "Everyone" if a == opera.EVERYONE else f"{opera.country(a)} and {opera.country(b)}"
+            write_file(os.path.join(folder, "game", TALK, title + ".md"), opera.talk_note(a, b, messages, state["start"]))
+        who = state["players"][power]
+        write_file(os.path.join(folder, "rules.md"), opera.rules(state, power, who, looking_back=kind == "recap"))
+        if kind != "recap":
+            with open(os.path.join(folder, "turn.json"), "w", encoding="utf-8") as f:
+                json.dump(opera.turn_for(state, power, kind, places), f, indent=1)
+        return folder
+
+    def _opera_run(self, cmd, env):
+        """A turn's run (visor-run.sh --opera): (its name, its exit). An idle game's turn gives way to the owner's
+        work."""
+        return self._run(cmd, give_way=self.idle_run, env=env)
 
     def _opera_answer(self, name, state, kind, power, places, log, secret):
-        """One character's turn: talk, orders, or the page they keep of the game as they leave the table."""
+        """One character's turn, as themselves, in the wall: talk and orders, with their commands (opera.turn_command),
+        in the same conversation as all their turns this game; or the last, looking back on the game as it ends."""
         who = state["players"][power]
         character = self.sync_character(who, settled_only=False)[0]
         model = (character.get("model") or "").lower()
         if model not in self.models:
             raise game.GameError(f"{who}'s model, `{model or 'none'}`, is not one visor knows")
-        ollama = self.models[model]
-        # Their thinking is kept in the log only when the game hides nothing from you: while you play, it would
-        # tell you what the others plan, as their talk and notebooks would.
-        spec = self.language.get(model) or {}
-        think = False if (spec.get("thinks") or "no").lower() in models.YES else None
-        stop = (lambda: self._inbox_waiting()) if self.idle_run else None
-        memory = self._opera_memory(who)
+        if not state.get("map"):
+            state["map"] = self._engine(name, "map")
         state["last_model"] = model
         state["calls"] = state.get("calls", 0) + 1
+        folder = self._opera_turn_folder(name, state, power, kind, places)
+        task = os.path.join(self.tasks_state, slug(name) + "-turn.md")
+        write_file(task, opera.reflect_prompt(state, power) if kind == "recap" else
+                   opera.turn_prompt(state, power, kind, places))
+        keep = self._opera_folder_of(name, state, who)
+        os.makedirs(os.path.dirname(keep), exist_ok=True)
+        turn_log = self._opera_log_of(name, state, who)
+        os.makedirs(os.path.dirname(turn_log), exist_ok=True)
+        dest = self._opera_self(name, who, character)
+        cmd = [self.runner, "-", task, self.models[model], HARNESS, "--opera", folder, "--keep", keep,
+               "--character", dest, "--live-log", turn_log]
+        thinking = THINKING.get((character.get("thinking") or "no").lower())
+        if thinking and self.can_think(model):
+            cmd += ["--thinking", thinking]
+        session = self._opera_session_of(name, who)
+        if os.path.isfile(session):
+            cmd += ["--carry", session]
+        env = {"VISOR_OPERA_PYTHON": self.opera_python, "VISOR_OPERA_GAME": os.path.join(self._opera_dir(name), "game.json"),
+               "VISOR_OPERA_SANDBOX": "yes" if self.media.sandbox else "no"}
+        self.log(f"opera {name}: {who}'s turn on {model}: {' '.join(cmd)}")
+        try:
+            run_name, exit_code = self._opera_run(cmd, env)
+        finally:
+            self._opera_unself(dest, who, None)
+        result = self._read_result(run_name)
+        turn = None
+        try:
+            with open(os.path.join(folder, "turn.json"), encoding="utf-8") as f:
+                turn = json.load(f)
+        except (OSError, ValueError):
+            pass
+        if os.path.exists(os.path.join(self.results, run_name or "", "stopped.txt")):
+            raise game.Stopped("gave way")   # taken again, from where their last turn ended
+        if turn is None and kind != "recap":
+            raise game.GameError(f"{who}'s turn left nothing behind: the opera door's turn.json is gone")
+        ended = bool(turn and turn["outcome"]["ended"])
+        if exit_code != 0 and not ended:
+            why = (result.get("log") or "").strip().splitlines()[-1:] or ["it did not start"]
+            raise game.GameError(f"{who}'s turn did not finish (exit {exit_code}): {why[0][:300]}")
+        # Their conversation so far, whole in this turn's run, goes back to the game for their next turn; the copy it
+        # carried on from would only grow the results folder by a whole game's talk each turn.
+        shutil.rmtree(os.path.join(self.results, run_name or "", "harness-log", "earlier"), ignore_errors=True)
+        now = runs.conversation(self.results, run_name or "")
+        if now:
+            os.makedirs(os.path.dirname(session), exist_ok=True)
+            shutil.move(now, session)
         if kind == "recap":
-            answer = self.narrate_into(None if secret else log, self.ollama, ollama,
-                                       opera.recap_prompt(state, power, who, character, memory),
-                                       {"num_predict": 900}, think, stop, keep=self._keep_loaded())
-            self._opera_remember(name, state, power, who, answer)
+            self._opera_remember(name, state, power, who, result.get("message") or "")
             state["recap_due"].remove(power)
             state["recapped"].append(power)
-            return f"{who} ({opera.country(power)}) left the table, and wrote what they remember of the game"
-        system = opera.rules(state, power, who, character, memory)
-        if kind == "talk":
-            asked, schema = opera.talk_ask(state, power), opera.talk_schema(state, power)
-        else:
-            asked, schema = opera.orders_ask(state, power, places), opera.orders_schema(state, power)
-        prompt = [{"role": "system", "content": system},
-                  {"role": "user", "content": opera.situation(state, power, places) + "\n\n" + asked}]
-        answer = opera.answer_of(self.narrate_into(None if secret else log, self.ollama, ollama, prompt,
-                                                   {"num_predict": 1500}, think, stop, keep=self._keep_loaded(),
-                                                   fmt=schema))
-        state["notebooks"][power] = opera.notebook_of(answer, state["notebooks"].get(power, ""))
-        if kind == "talk":
-            sent = opera.send(state, power, opera.messages_of(answer))
-            if not secret:
-                for m in sent:
-                    livelog.append(log, f"> **{opera.country(m['from'])} to {opera.country(m['to'])}:** {m['text']}\n\n")
-            return f"{who} ({opera.country(power)}) talked: {len(sent)} message{'s' if len(sent) != 1 else ''}"
-        orders, said = opera.take_orders(state, power, answer.get("orders"), places)
-        state["orders"][power] = orders
-        state["read"][power] = said
-        if answer.get("propose_draw") is True and power not in state["proposals"]:
-            state["proposals"].append(power)
-        if state["vote"] and state["view"]["type"] == "M":
-            state["vote"]["accepts"][power] = answer.get("accept_draw") is True
-        return f"{who} ({opera.country(power)}) gave orders" + (f"; {len(said)} read with grace or not taken" if said else "")
+            return f"{who} ({opera.country(power)}) left the table, and looked back on the game"
+        talking = kind == "talk" and state["talk"]
+        before = len(state["pending"]) + len(state["messages"])
+        opera.apply_turn(state, power, turn)
+        sent = (state["pending"] + state["messages"])[before:] if talking else []
+        if not secret:
+            for m in sent:
+                livelog.append(log, f"> **{opera.country(m['from'])} to {opera.country(m['to'])}:** {m['text']}\n\n")
+        done = []
+        if talking:
+            done.append(f"{len(sent)} message{'s' if len(sent) != 1 else ''}")
+        if turn["outcome"]["ended"] == "confirm":
+            done.append("orders confirmed")
+        elif kind == "orders":
+            done.append("orders left as they stood")
+        if turn["outcome"]["draw"] is not None:
+            done.append("accepted the draw" if turn["outcome"]["draw"] else "refused the draw")
+        if turn["outcome"]["propose"]:
+            done.append("proposed a draw")
+        return f"{who} ({opera.country(power)}) took a turn" + (": " + ", ".join(done) if done else "")
 
     def _opera_resolve(self, name, state, places):
         """The phase resolved by the engine: the map with the orders on it, the history, who is out, whether

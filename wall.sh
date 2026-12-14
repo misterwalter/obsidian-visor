@@ -21,6 +21,7 @@
 #   read-only   /run/reading when VISOR_READING_DIR names a folder: the copy of what the owner lets
 #               this run read (sources.py), never the owner's own folders; /opt/tools/<name>, each
 #               tool the run was given (VISOR_TOOL_BINDS), its commands on the PATH
+#   read-only   /run/opera when VISOR_OPERA_DIR names a folder: a turn of Opera's reading (opera.py)
 #   writable    /run/self when VISOR_SELF_DIR names a folder: a character's memory and bench as this run may
 #               know them, the bench last on the PATH; its journal/ and records/ read-only
 #   absent      everything else: the real home, other runs, the source clone, notes
@@ -125,6 +126,8 @@ shown=()
 [ -n "${VISOR_FINISH_DIR:-}" ] && [ -d "$VISOR_FINISH_DIR" ] && shown+=(--bind "$(realpath "$VISOR_FINISH_DIR")" /run/finish)
 # And what it may read besides the project: a copy, which it cannot change (inside/browse).
 [ -n "${VISOR_READING_DIR:-}" ] && [ -d "$VISOR_READING_DIR" ] && shown+=(--ro-bind "$(realpath "$VISOR_READING_DIR")" /run/reading)
+# And a turn of Opera's: the game as the player may read it (guides/, map.md, game/), which they cannot change.
+[ -n "${VISOR_OPERA_DIR:-}" ] && [ -d "$VISOR_OPERA_DIR" ] && shown+=(--ro-bind "$(realpath "$VISOR_OPERA_DIR")" /run/opera)
 # And a character's own: the copy of their memory and bench this run may know (memory.py), to change, and of
 # their journal, to read. What they change goes back when the run ends.
 if [ -n "$self_path" ]; then

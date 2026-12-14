@@ -155,6 +155,24 @@ class WallTest(unittest.TestCase):
         self.assertIn("ok    what the run may read is read-only", checked.stdout)
         self.assertEqual(after, before)
 
+    def test_a_turn_of_opera_reads_the_game_and_cannot_change_it(self):
+        game = os.path.join(self.tmp.name, "turn")
+        os.makedirs(os.path.join(game, "guides"))
+        with open(os.path.join(game, "guides", "Openings.md"), "w") as f:
+            f.write("Take Belgium.\n")
+        env = dict(os.environ, HOME=self.home, VISOR_OPERA_DIR=game)
+        done = subprocess.run([os.path.join(HERE, "wall.sh"), self.work, self.wall, self.logs, "rw", "bash", "-c",
+                               "cat /run/opera/guides/Openings.md; echo no > /run/opera/guides/Openings.md; "
+                               "touch /run/opera/turn.json"], capture_output=True, text=True, timeout=60, env=env)
+        self.assertIn("Take Belgium.", done.stdout)
+        self.assertIn("Read-only file system", done.stderr)
+        self.assertEqual(sorted(os.listdir(game)), ["guides"])
+        with open(os.path.join(game, "guides", "Openings.md")) as f:
+            self.assertEqual(f.read(), "Take Belgium.\n")
+        checked = subprocess.run([os.path.join(HERE, "wall.sh"), self.work, self.wall, self.logs, "rw",
+                                  "check-wall", "rw", "no", self.work], capture_output=True, text=True, timeout=120, env=env)
+        self.assertIn("ok    the game a turn of Opera reads is read-only", checked.stdout)
+
     def test_a_self_directed_build_is_told_it_is_its_own_project_and_keeps_the_practical_advice(self):
         prompt = subprocess.run(["bash", "-c", "sed '1,/^# Where you are/{/^# Where you are/!d}' prompts/repository.md"],
                                 cwd=HERE, capture_output=True, text=True).stdout

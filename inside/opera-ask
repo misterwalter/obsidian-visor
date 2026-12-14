@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+# What visor's opera commands (message, check, confirm, end-turn, draw, where, near, path, situation) share: one
+# request to the opera door (doors/opera-door.py), and its answer printed.
+#
+#   opera-ask COMMAND [ARGS...]
+import json
+import os
+import socket
+import sys
+
+DOOR = os.environ.get("OPERA_DOOR", "/run/visor/opera.sock")
+
+
+def main(argv):
+    if not argv:
+        print("opera-ask COMMAND [ARGS...]", file=sys.stderr)
+        return 2
+    command, args = argv[0], argv[1:]
+    name = os.path.basename(command)
+    if not os.path.exists(DOOR):
+        print(f"{name}: this run is not a turn in a game of Opera", file=sys.stderr)
+        return 2
+    # A message's words may come on standard input: message France < offer.md
+    if command == "message" and len(args) == 1 and not sys.stdin.isatty():
+        args.append(sys.stdin.read())
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as door:
+        door.connect(DOOR)
+        door.sendall((json.dumps({"command": command, "args": args}) + "\n").encode("utf-8"))
+        door.shutdown(socket.SHUT_WR)
+        answer = b""
+        while True:
+            part = door.recv(65536)
+            if not part:
+                break
+            answer += part
+    try:
+        reply = json.loads(answer.decode("utf-8"))
+    except ValueError:
+        print(f"{command}: the opera door did not answer", file=sys.stderr)
+        return 1
+    if reply.get("error"):
+        print(f"{command}: {reply['error']}", file=sys.stderr)
+        return 1
+    print(reply.get("said", ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

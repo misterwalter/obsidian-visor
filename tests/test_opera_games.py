@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for Opera games run by the dispatcher (dispatcher/operas.py), with the real rules engine and a
-stand-in for the models. The engine is the `diplomacy` package in a Python of its own: these tests
+stand-in for the characters' turns: it plays each turn with the real commands (opera.turn_command), as the opera
+door would, and leaves what a run leaves. The engine is the `diplomacy` package in a Python of its own: these tests
 use the one VISOR_OPERA_PYTHON names, or ~/opera-venv, and are skipped without it.
 
     VISOR_OPERA_PYTHON=~/opera-venv/bin/python python3 tests/test_opera_games.py
@@ -62,32 +63,72 @@ class OperaGamesTest(unittest.TestCase):
         self.d.keep_warm = lambda *a: None
         self.d.context_of = lambda address, model: (8192, None)
         self.d.vpn_up = lambda: True
-        self.d.narrate = self.narrate
-        self.asked, self.propose, self.accept = [], False, False
+        self.d._opera_run = self.run_turn
+        self.asked, self.propose, self.accept, self.runs = [], False, False, 0
+        self.play = self.plain_turn
         for name in CAST:
             self.d.sync_character(name)
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def narrate(self, address, model, prompt, options=None, think=None, stop=None, keep=None, fmt=None, thinking=None):
-        """A stand-in for every character: a word to the first two it may write to, and each unit's first order."""
-        who = re.match(r"You are (\w+)", prompt[0]["content"]).group(1)
-        self.asked.append((who, fmt, prompt))
-        if fmt is None:
-            return f"I am {who}, and I remember the game."
-        props = fmt["properties"]
-        if "messages" in props:
-            to = props["messages"]["items"]["properties"]["to"]["enum"]
-            return json.dumps({"notebook": f"{who}'s plans", "messages": [{"to": t, "text": f"{who} says hello"}
-                                                                          for t in to[:2]]})
-        answer = {"notebook": f"{who}'s plans after orders", "propose_draw": self.propose}
-        orders = props["orders"]
-        answer["orders"] = [] if orders["type"] == "array" else {loc: spec["enum"][0]
-                                                                for loc, spec in orders["properties"].items()}
-        if "accept_draw" in props:
-            answer["accept_draw"] = self.accept
-        return json.dumps(answer)
+    @staticmethod
+    def settle(orders):
+        """Stands in for the rules engine's `try` (doors/opera-door.py asks the real one)."""
+        return {"refused": {}, "results": {}, "taken": orders, "after": {}, "phase": ""}
+
+    def run_turn(self, cmd, env):
+        """A stand-in for a character's turn (visor-run.sh --opera): what the run is given, a turn played with the
+        real commands (self.play), notes left in their folder, and what a run leaves for the next to carry on."""
+        flag = lambda name: cmd[cmd.index(name) + 1] if name in cmd else None
+        folder, keep, own = flag("--opera"), flag("--keep"), flag("--character")
+        with open(os.path.join(own, "name")) as f:
+            who = f.read().strip()
+        with open(cmd[2]) as f:
+            told = f.read()
+        self.runs += 1
+        run = f"run-{self.runs}"
+        out = os.path.join(self.d.results, run)
+        os.makedirs(os.path.join(out, "harness-log"))
+        carried = ""
+        if flag("--carry"):
+            with open(flag("--carry")) as f:
+                carried = f.read()
+        with open(os.path.join(out, "harness-log", "session.jsonl"), "w") as f:
+            f.write(carried + f"{run}\n")
+        os.makedirs(keep, exist_ok=True)
+        with open(os.path.join(keep, "notes.md"), "a") as f:
+            f.write(f"{who}'s plans\n")
+        turn_file = os.path.join(folder, "turn.json")
+        if not os.path.exists(turn_file):
+            self.asked.append((who, "recap", told, cmd))
+            with open(os.path.join(out, "final-message.md"), "w") as f:
+                f.write(f"I am {who}, and I remember the game.\n")
+            with open(os.path.join(own, "self", "memory.md"), "a") as f:
+                f.write("- Opera is long.\n")
+            return run, 0
+        with open(turn_file) as f:
+            turn = json.load(f)
+        self.asked.append((who, turn["kind"], told, cmd))
+        self.play(who, turn)
+        with open(turn_file, "w") as f:
+            json.dump(turn, f)
+        return run, 0
+
+    def plain_turn(self, who, turn):
+        """Every character alike: a word to the first two they may write to, and each unit's first order, confirmed."""
+        do = lambda *args: opera.turn_command(turn, args[0], list(args[1:]), self.settle)
+        for to in turn["recipients"][:2]:
+            do("message", opera.country(to), f"{who} says hello")
+        if self.propose:
+            do("draw", "propose")
+        if turn["vote"]:
+            do("draw", "accept" if self.accept else "refuse")
+        mine = turn["powers"][turn["power"]]
+        orders = [legal[0] for legal in mine["orderable"].values() if legal and legal[0] != "WAIVE"]
+        if turn["type"] == "A":
+            orders = orders[:max(mine["adjust"], 0)]
+        do("confirm", *orders) if orders else do("confirm")
 
     def start(self, text, name="Grand"):
         with open(os.path.join(self.tasks, "inbox", name + ".md"), "w") as f:
@@ -137,8 +178,12 @@ class OperaGamesTest(unittest.TestCase):
         history = self.page(os.path.join(self.tasks, "opera", "Grand", "history.md"))
         self.assertIn("## Spring 1901", history)
         self.assertIn("## Fall 1901", history)
-        notebooks = os.listdir(os.path.join(self.tasks, "opera", "Grand", "memory"))
-        self.assertEqual(sorted(notebooks), sorted(f"{n}.md" for n in CAST), "watched, the notebooks are there")
+        folders = os.listdir(os.path.join(self.tasks, "opera", "Grand", "workspaces"))
+        self.assertEqual(sorted(folders), sorted(CAST), "watched, each player's folder is there")
+        with open(os.path.join(self.tasks, "opera", "Grand", "workspaces", "Mara", "notes.md")) as f:
+            self.assertIn("Mara's plans", f.read())
+        self.assertTrue(os.path.exists(os.path.join(self.tasks, "opera", "guides", opera.DEFAULT_GUIDE_NAME)),
+                        "a guide to read, while the owner has put none there")
         for name in CAST:
             home = os.path.join(self.tasks, "characters", name)
             with open(os.path.join(home, "memory", "Opera - Grand.md")) as f:
@@ -147,10 +192,23 @@ class OperaGamesTest(unittest.TestCase):
             self.assertIn("It was a game.*", kept)
             self.assertIn(f"I am {name}, and I remember the game.", kept)
             with open(os.path.join(home, "memory.md")) as f:
-                self.assertIn("## Games\n\n- [[Opera - Grand]]: a game of Opera I played as", f.read())
-        kinds = [fmt and ("talk" if "messages" in fmt["properties"] else "orders") for _, fmt, _ in self.asked]
+                front = f.read()
+            self.assertIn("## Games\n\n- [[Opera - Grand]]: a game of Opera I played as", front)
+            self.assertIn("Opera is long.", front, "what they kept themselves, looking back")
+        kinds = [kind for _, kind, _, _ in self.asked]
         self.assertNotIn("talk", kinds, "gunboat: no talk")
-        self.assertEqual(kinds.count(None), 7, "each wrote what they remember, once")
+        self.assertEqual(kinds.count("recap"), 7, "each looked back on it, once")
+        mara = [cmd for who, _, _, cmd in self.asked if who == "Mara"]
+        self.assertNotIn("--carry", mara[0], "the first turn starts their conversation")
+        self.assertTrue(all("--carry" in cmd for cmd in mara[1:]), "every later one carries it on")
+        session = mara[1][mara[1].index("--carry") + 1]
+        self.assertEqual(session, os.path.join(self.d._opera_dir("Grand"), "sessions", "mara.jsonl"))
+        with open(session) as f:
+            self.assertEqual(len(f.read().splitlines()), len(mara), "one conversation, every turn of theirs in it")
+        kept = [r for r in os.listdir(self.d.results) if os.listdir(os.path.join(self.d.results, r, "harness-log"))]
+        self.assertEqual(kept, [], "no run keeps a copy: each conversation is only in the game's record")
+        self.assertEqual(mara[0][mara[0].index("--live-log") + 1], self.d.live_log("Grand.md", "Mara"),
+                         "watched, their turns are told in their own log as they happen")
         self.assertEqual(self.d.once(), None, "nothing more to do")
 
     def test_the_owner_plays_sealed_talk_and_orders_written_in_their_own_words(self):
@@ -173,7 +231,10 @@ class OperaGamesTest(unittest.TestCase):
         talk = sorted(os.listdir(os.path.join(self.tasks, "opera", "Grand", "talk")))
         self.assertIn("Austria and England.md", talk)
         self.assertTrue(all("Austria" in t or t == "Everyone.md" for t in talk), f"only the owner's: {talk}")
-        self.assertFalse(os.path.exists(os.path.join(self.tasks, "opera", "Grand", "memory")), "notebooks hidden")
+        self.assertFalse(os.path.exists(os.path.join(self.tasks, "opera", "Grand", "workspaces")), "their folders hidden")
+        self.assertTrue(os.listdir(os.path.join(self.tasks, "opera", "Grand", ".visor", "workspaces")), "kept apart")
+        logs = {cmd[cmd.index("--live-log") + 1] for _, _, _, cmd in self.asked}
+        self.assertTrue(all("/.visor/logs/" in log for log in logs), f"and the logs of their turns: {logs}")
         with open(self.d.live_log("Grand.md", "opera")) as f:
             self.assertNotIn("says hello", f.read(), "nor in the live log")
         state = self.state_of()
@@ -234,16 +295,16 @@ class OperaGamesTest(unittest.TestCase):
 
     def test_open_talk_goes_on_while_anyone_has_something_to_answer(self):
         answered = set()
-        plain = self.narrate
-        def narrate(address, model, prompt, options=None, think=None, stop=None, keep=None, fmt=None, thinking=None):
-            who = re.match(r"You are (\w+)", prompt[0]["content"]).group(1)
-            if fmt and "messages" in fmt["properties"] and "Someone has written to you" in prompt[-1]["content"]:
-                self.asked.append((who, fmt, prompt))
-                said = [] if who in answered else [{"to": "Everyone", "text": f"{who} answers"}]
+        plain = self.play
+        def play(who, turn):
+            if turn["kind"] == "talk" and "# Messages since your last turn\nNone." not in turn["prompt"]:
+                if who not in answered:
+                    opera.turn_command(turn, "message", ["Everyone", f"{who} answers"], self.settle)
                 answered.add(who)
-                return json.dumps({"notebook": "n", "messages": said})
-            return plain(address, model, prompt, options, think, stop, keep, fmt)
-        self.d.narrate = narrate
+                opera.turn_command(turn, "end-turn", [], self.settle)
+                return
+            plain(who, turn)
+        self.play = play
         self.start("Opera:\nCharacters: " + ", ".join(CAST) + "\nCommunication: Free\n")
         self.run_until(lambda: self.state_of()["view"]["phase"] == "F1901M")
         said = [m["text"] for m in self.state_of()["messages"] if m["phase"] == "S1901M"]
@@ -253,6 +314,48 @@ class OperaGamesTest(unittest.TestCase):
         everyone = os.path.join(self.tasks, "opera", "Grand", "talk", "Everyone.md")
         with open(everyone) as f:
             self.assertIn("answers", f.read())
+
+    def test_a_player_s_commands_go_through_the_opera_door_to_the_real_rules(self):
+        import subprocess
+        self.start("Opera:\nCharacters: " + ", ".join(CAST) + "\nCommunication: Set\n")
+        state = self.state_of()
+        state["map"] = self.d._engine("Grand", "map")
+        folder = self.d._opera_turn_folder("Grand", state, "GERMANY", "talk", opera.places_of(state["view"]))
+        self.assertIn("## Munich (MUN), land", self.page(os.path.join(folder, "map.md")))
+        self.assertTrue(os.path.exists(os.path.join(folder, "guides", opera.DEFAULT_GUIDE_NAME)))
+        here = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+        sock, finish = os.path.join(self.tmp.name, "opera.sock"), os.path.join(self.tmp.name, "finish")
+        door = subprocess.Popen([sys.executable, os.path.join(here, "doors", "opera-door.py"), sock, folder, finish,
+                                 os.path.join(self.tmp.name, "engine"), "--python", PYTHON, "--sandbox", "no",
+                                 "--game", os.path.join(self.tasks, "opera", "Grand", ".visor", "game.json")],
+                                stderr=subprocess.PIPE)
+        try:
+            for _ in range(100):
+                if os.path.exists(sock):
+                    break
+                time.sleep(0.05)
+            run = lambda *args: subprocess.run(["bash", os.path.join(here, "inside", args[0])] + list(args[1:]),
+                                               capture_output=True, text=True, env=dict(os.environ, OPERA_DOOR=sock))
+            done = run("check", "Munich to Burgundy", "A PAR - BUR", "A MAR S A PAR - BUR")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("- yours: A Munich to Burgundy: fails (bounce)", done.stdout)
+            self.assertIn("- France's: A Paris to Burgundy: succeeds", done.stdout)
+            self.assertIn("Fleets cannot go there: it is inland.", run("where", "Munich").stdout)
+            self.assertIn("A fleet from Kiel to Tunis: 6 moves", run("path", "Kiel", "Tunis", "fleet").stdout)
+            self.assertIn("Queued for France", run("message", "France", "Burgundy stays empty?").stdout)
+            done = run("confirm")
+            self.assertIn("Confirmed: A Munich to Burgundy. Your turn ends.", done.stdout)
+            self.assertIn("Confirmed: A Munich to Burgundy", self.page(os.path.join(finish, "message")),
+                          "the run ends with it")
+            self.assertIn("Your turn is over", run("check", "A KIE H").stdout)
+        finally:
+            door.kill()
+            door.wait()
+            door.stderr.close()
+        with open(os.path.join(folder, "turn.json")) as f:
+            turn = json.load(f)
+        self.assertEqual(turn["outcome"]["confirmed"], ["A MUN - BUR"])
+        self.assertEqual(turn["outcome"]["messages"], [["FRANCE", "Burgundy stays empty?"]])
 
     def test_a_note_that_cannot_start_comes_back_saying_why(self):
         said, _ = self.start("Opera:\nCharacters: Mara, Tom, Ines\n", name="Small")
@@ -341,12 +444,12 @@ class OperaGamesTest(unittest.TestCase):
 
     def test_a_step_running_when_the_page_goes_is_thrown_away(self):
         _, page = self.start("Opera:\nCharacters: " + ", ".join(CAST) + "\nCommunication: Silence\n")
-        plain = self.narrate
-        def narrate(*args, **kwargs):
+        plain = self.play
+        def play(who, turn):
             if os.path.exists(page):
-                self.sync_deletes()  # the owner deletes the game while a character answers
-            return plain(*args, **kwargs)
-        self.d.narrate = narrate
+                self.sync_deletes()  # the owner deletes the game while a character takes their turn
+            plain(who, turn)
+        self.play = play
         said = self.d.once()
         self.assertIn("its page went while a step ran, so the step was thrown away and the game forgotten", said)
         self.assertFalse(os.path.exists(self.folder()), "never written back")
@@ -391,7 +494,7 @@ class OperaGamesTest(unittest.TestCase):
         self.assertIn("- [ ] Delete this game:", text)
         self.assertNotIn("End the game early", text)
         self.assertTrue(theirs(), "every conversation shown")
-        self.assertTrue(os.listdir(os.path.join(self.folder(), "memory")), "and every notebook")
+        self.assertTrue(os.listdir(os.path.join(self.folder(), "workspaces")), "and every player's folder")
         self.assertIn("[[Grand]]: Opera, ended early", self.status())
         self.assertIsNone(self.d.once(), "nothing more to do")
         self.assertEqual(len(self.asked), asked, "nobody wrote what they remember")
@@ -400,7 +503,7 @@ class OperaGamesTest(unittest.TestCase):
         self.d.once()
         self.assertIsNone(self.state_of()["over"])
         self.assertEqual(theirs(), [], "the others' talk hidden again")
-        self.assertFalse(os.path.exists(os.path.join(self.folder(), "memory")), "and the notebooks")
+        self.assertFalse(os.path.exists(os.path.join(self.folder(), "workspaces")), "and their folders")
         self.assertIn("- [ ] End the game early:", self.page(page))
         self.assertEqual(opera.next_step(self.state_of()), ("wait", "your messages"), "it goes on from there")
 
