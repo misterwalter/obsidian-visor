@@ -524,7 +524,7 @@ def image_spec(options, image_models, default=None):
     if not prompt:
         raise MediaError("there is no prompt: write what to draw after `Image:` or below the header.")
     sdxl = model["kind"] == "sdxl"
-    big = model["kind"] in ("sdxl", "chroma")
+    big = model["kind"] in ("sdxl", "chroma", "auraflow")
     quality = (options.get("quality") or "fast").strip().lower()
     if quality not in ("fast", "full"):
         raise MediaError(f"`Quality: {quality}` is not one visor knows: use fast or full.")
@@ -573,6 +573,7 @@ def decoder_choice(settings, asked, family, role="fast"):
         return None, None
     if name not in decoders:
         raise MediaError(f"`Decoder: {name}` is not a decoder visor knows: use {', '.join(sorted(decoders))}.")
+    family = models.decoder_family(family)
     missing = models.decoder_missing(decoders[name], family, settings.comfy_models)
     if missing and not asked:
         return None, None
@@ -598,6 +599,8 @@ def comfy_graph(spec):
     """A ComfyUI workflow, in its API form, from built-in nodes only."""
     if spec["kind"] == "chroma":
         return _chroma_graph(spec)
+    if spec["kind"] == "auraflow":
+        return _auraflow_graph(spec)
     graph = {}
     model, clip, vae = _loaded_model(graph, spec)
     graph["positive"] = {"class_type": "CLIPTextEncode", "inputs": {"text": spec["prompt"], "clip": clip}}
@@ -705,6 +708,41 @@ def _chroma_graph(spec):
                                                                 "filename_prefix": LATENT_PREFIX}},
     }
     graph["decode"]["inputs"]["vae"] = _decoder(graph, spec, ["vae", 0])
+    return graph
+
+
+def _auraflow_graph(spec):
+    """AuraFlow's workflow (Pony V7), as Pony V7's makers publish it for ComfyUI: the model, its T5 text encoder and
+    its decoder are three files. ComfyUI knows each by its weights: the model's own shift (1.73) is applied as it
+    loads, the text encoder is AuraFlow's T5 whatever CLIPLoader's type, and the latent is SDXL's. Each prompt is
+    padded to 768 tokens, as theirs is."""
+    graph = {
+        "unet": {"class_type": "UNETLoader", "inputs": {"unet_name": spec["file"], "weight_dtype": "default"}},
+        "clip": {"class_type": "CLIPLoader", "inputs": {"clip_name": spec["text_encoder"], "type": "stable_diffusion"}},
+        "t5": {"class_type": "T5TokenizerOptions", "inputs": {"clip": ["clip", 0], "min_padding": 768, "min_length": 768}},
+        "vae": {"class_type": "VAELoader", "inputs": {"vae_name": spec["vae"]}},
+        "positive": {"class_type": "CLIPTextEncode", "inputs": {"text": spec["prompt"], "clip": ["t5", 0]}},
+        "negative": {"class_type": "CLIPTextEncode", "inputs": {"text": spec["negative"], "clip": ["t5", 0]}},
+        "latent": {"class_type": "EmptyLatentImage",
+                   "inputs": {"width": spec["width"], "height": spec["height"], "batch_size": 1}},
+        "sampler": {"class_type": "KSampler", "inputs": {
+            "model": ["unet", 0], "positive": ["positive", 0], "negative": ["negative", 0], "latent_image": ["latent", 0],
+            "seed": spec["seed"], "steps": spec["steps"], "cfg": spec["cfg"], "sampler_name": spec["sampler"],
+            "scheduler": spec["scheduler"], "denoise": 1.0}},
+        "save": {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "visor"}},
+        "save_latent": {"class_type": "SaveLatent", "inputs": {"samples": ["sampler", 0],
+                                                                "filename_prefix": LATENT_PREFIX}},
+    }
+    model, clip = ["unet", 0], ["t5", 0]
+    for i, extra in enumerate(spec.get("loras") or []):
+        graph[f"character_lora{i}"] = {"class_type": "LoraLoader", "inputs": {
+            "model": model, "clip": clip, "lora_name": extra["file"], "strength_model": float(extra["strength"]),
+            "strength_clip": float(extra["strength"])}}
+        model, clip = [f"character_lora{i}", 0], [f"character_lora{i}", 1]
+    graph["sampler"]["inputs"]["model"] = model
+    graph["positive"]["inputs"]["clip"] = graph["negative"]["inputs"]["clip"] = clip
+    graph["decode"] = {"class_type": "VAEDecode", "inputs": {"samples": ["sampler", 0],
+                                                             "vae": _decoder(graph, spec, ["vae", 0])}}
     return graph
 
 
@@ -1156,10 +1194,10 @@ def improve(settings, options, images, job, hands=False, finish=False, latents=N
 
 def redecode_graph(spec, latent_name):
     """A picture decoded again from its saved latent: nothing is sampled. The decoder is the spec's vae_file when it
-    names one, else the model's own, which is loaded with its checkpoint."""
+    names one, else the model's own: its VAE file when it has one, else loaded with its checkpoint."""
     graph = {"latent": {"class_type": "LoadLatent", "inputs": {"latent": latent_name}}}
-    if spec.get("vae_file"):
-        graph["full_vae"] = {"class_type": "VAELoader", "inputs": {"vae_name": spec["vae_file"]}}
+    if spec.get("vae_file") or spec.get("vae"):
+        graph["full_vae"] = {"class_type": "VAELoader", "inputs": {"vae_name": spec.get("vae_file") or spec["vae"]}}
         vae = ["full_vae", 0]
     else:
         graph["checkpoint"] = {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": spec["file"]}}
@@ -1191,7 +1229,7 @@ def redecode(settings, options, latents, job, on_progress=None, on_image=None):
 
 
 def _weights_for(settings, spec):
-    if spec["kind"] == "chroma":
+    if models.FAMILIES.get(spec["kind"]) == "diffusion_models":
         weights = [os.path.join(settings.comfy_models, "diffusion_models", spec["file"]),
                    os.path.join(settings.comfy_models, "text_encoders", spec["text_encoder"]),
                    os.path.join(settings.comfy_models, "vae", spec["vae"])]

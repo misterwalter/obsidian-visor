@@ -626,6 +626,30 @@ class MediaTest(unittest.TestCase):
             media.generate(self.settings, {"prompt": "x", "model": "chroma"}, self.job)
         self.assertIn("t5xxl_fp8_e4m3fn.safetensors", str(caught.exception))
 
+    def test_auraflow_is_drawn_from_its_three_files_as_its_makers_publish_it(self):
+        comfy = self.settings.comfy_models
+        for folder, name in (("diffusion_models", "pony-v7-base.safetensors"),
+                             ("text_encoders", "pony-v7-text-encoder.fp16.safetensors"),
+                             ("vae", "pony-v7-vae.fp16.safetensors")):
+            self.write(os.path.join(comfy, folder, name), "weights")
+        result = media.generate(self.settings, {"prompt": "a unicorn", "model": "pony7"}, self.job)
+        self.assertEqual(len(result["files"]), 1)
+        graph = json.load(open(os.path.join(self.job, "graph.json")))
+        self.assertEqual(graph["unet"]["inputs"]["unet_name"], "pony-v7-base.safetensors")
+        self.assertEqual(graph["t5"]["inputs"]["min_padding"], 768)
+        self.assertEqual(graph["positive"]["inputs"]["text"], "score_9, a unicorn")
+        self.assertEqual(graph["latent"]["class_type"], "EmptyLatentImage", "SDXL's latent")
+        self.assertEqual((graph["latent"]["inputs"]["width"], graph["latent"]["inputs"]["height"]), (1024, 1536))
+        self.assertEqual({k: graph["sampler"]["inputs"][k] for k in ("steps", "cfg", "sampler_name", "scheduler")},
+                         {"steps": 30, "cfg": 3.5, "sampler_name": "euler", "scheduler": "simple"})
+        self.assertEqual(graph["decode"]["inputs"]["vae"], ["vae", 0])
+        self.assertNotIn("lora", graph, "no fast add-on")
+        skeleton = os.path.join(self.tmp.name, "skeleton.png")
+        self.write(skeleton, "png")
+        with self.assertRaises(media.MediaError) as caught:
+            media.generate(self.settings, {"prompt": "x", "model": "pony7", "pose": skeleton}, self.job)
+        self.assertIn("cannot take a pose", str(caught.exception))
+
     def test_the_older_models_get_their_own_settings(self):
         older = self.spec({"prompt": "a fox", "model": "anime-15"})
         self.assertEqual((older["width"], older["height"], older["steps"], older["clip_skip"]), (512, 768, 25, 2))
@@ -1073,6 +1097,22 @@ class MediaTest(unittest.TestCase):
         with self.assertRaises(media.MediaError) as caught:
             media.decoder_choice(self.settings, "nonesuch", "sdxl")
         self.assertIn("full-decoder", str(caught.exception), "what it could have been")
+
+    def test_auraflow_is_decoded_by_a_decoder_s_sdxl_line_and_again_by_its_own_vae(self):
+        self.decoders()
+        self.tiny_decoder_files("taesdxl")
+        self.assertEqual(media.decoder_choice(self.settings, None, "auraflow"), ("taesdxl", "fast-decoder"))
+        for folder, name in (("diffusion_models", "pony-v7-base.safetensors"),
+                             ("text_encoders", "pony-v7-text-encoder.fp16.safetensors"),
+                             ("vae", "pony-v7-vae.fp16.safetensors")):
+            self.write(os.path.join(self.settings.comfy_models, folder, name), "weights")
+        latent = os.path.join(self.tmp.name, "kept.latent")
+        with open(latent, "wb") as f:
+            f.write(b"latent")
+        media.redecode(self.settings, {"model": "pony7"}, [(latent, "src.png")], self.job)
+        (graph,) = [json.loads(line) for line in open(os.path.join(self.job, "graphs.jsonl"))]
+        self.assertEqual(graph["full_vae"]["inputs"]["vae_name"], "pony-v7-vae.fp16.safetensors")
+        self.assertNotIn("checkpoint", graph, "a model of three files has no checkpoint to take a decoder from")
 
     def test_a_drawing_decodes_with_the_chosen_decoder_and_improving_both_ways_with_the_full_one(self):
         self.decoders()

@@ -88,10 +88,10 @@ KINDS = tuple(LINES)
 FILE_KINDS = ("image", "lora", "edit", "video")
 OLLAMA_KINDS = ("language", "vision")
 # The image families visor can draw with, and the folder of the models folder each one's
-# main file is in (ComfyUI's layout).
-FAMILIES = {"sd15": "checkpoints", "sdxl": "checkpoints", "chroma": "diffusion_models"}
+# main file is in (ComfyUI's layout). One in diffusion_models/ is three files: the model, its text encoder and its VAE.
+FAMILIES = {"sd15": "checkpoints", "sdxl": "checkpoints", "chroma": "diffusion_models", "auraflow": "diffusion_models"}
 # The families Fix hands and Finish work with: one checkpoint file, sampled as KSampler samples it
-# (media._loaded_model). Chroma is three files and samples its own way, so neither is written for it.
+# (media._loaded_model). Chroma and AuraFlow are three files each, so neither is written for them.
 IMPROVES = ("sdxl", "sd15")
 # The families of model that edit a picture by instruction (media.edit).
 EDIT_FAMILIES = ("qwen-image-edit", "instruct-pix2pix")
@@ -111,6 +111,14 @@ def one_file(family, text_encoder, vae):
 APPROX = {"taesd": "SD 1.5", "taesdxl": "SDXL", "taef1": "Flux and Chroma"}
 # What a decoder note has a line for: the image families (FAMILIES), in the order of its lines.
 DECODER_FAMILIES = ("sd15", "sdxl", "chroma")
+# A family that draws in another's latent space, and so is decoded by that family's line of a decoder note: AuraFlow
+# (Pony V7) draws in SDXL's, with SDXL's VAE.
+DECODES_AS = {"auraflow": "sdxl"}
+
+
+def decoder_family(family):
+    """The decoder note's line an image model of this family is decoded by."""
+    return DECODES_AS.get(family, family)
 # The families of model that make video (media.video), each one checkpoint in the models folder's
 # checkpoints/: an LTX-Video one holds its decoder, and takes a T5 text encoder of its own (`Text
 # encoder:`); a Wan one, as an all-in-one merge, holds its text encoder and decoder too.
@@ -178,7 +186,7 @@ ROWS = {
                                "with the model and its server to itself ([Benchmarks](docs/benchmarks.md)).",
          "Unticked")],
     "image": [
-        ("`File:`", "The model's file, in the models folder's `checkpoints/` (Chroma's in `diffusion_models/`).", ""),
+        ("`File:`", "The model's file, in the models folder's `checkpoints/` (Chroma's and AuraFlow's in `diffusion_models/`).", ""),
         ("`Family:`", f"What kind of model it is: {', '.join(FAMILIES)}. An Image note's `Fix hands` and `Finish` "
                       f"work with the {' and '.join(IMPROVES)} families, {{improves}}.", "sdxl"),
         ("`Fast`, a box", "Ticked: an SDXL model draws in 8 steps with its speed-up add-on, unless a note ticks "
@@ -192,7 +200,7 @@ ROWS = {
         ("`Negative:`", "What to keep out, when a note says nothing after its own `Negative:`.", "Visor's own"),
         ("`Size:`", "Its picture size, as 832x1216, when a note asks for none.", "1024x1024 (SD 1.5: 512x768)"),
         ("`V-pred`, a box", "Ticked: it is a v-prediction model, as some SDXL fine-tunes are.", "Unticked"),
-        ("`Text encoder:`, `VAE:`", "Chroma's other two files.", ""),
+        ("`Text encoder:`, `VAE:`", "Chroma's and AuraFlow's other two files.", ""),
         *_FILE_ROWS],
     "lora": [
         ("`File:`", "The LoRA's file, in the models folder's `loras/`.", ""),
@@ -413,8 +421,8 @@ def problems_of(model):
         number("steps", 1, 150), number("cfg", 0, 30, whole=False), number("clip skip", 1, 12)
         if model["size"] and not re.fullmatch(r"\d{3,4}x\d{3,4}", model["size"]):
             problems.append(f"`Size: {model['size']}` is not a size: write it as 832x1216.")
-        if model["family"].lower() == "chroma" and not (model["text encoder"] and model["vae"]):
-            problems.append("a chroma model needs its `Text encoder:` and `VAE:` files named too.")
+        if FAMILIES.get(model["family"].lower()) == "diffusion_models" and not (model["text encoder"] and model["vae"]):
+            problems.append(f"a {model['family'].lower()} model needs its `Text encoder:` and `VAE:` files named too.")
     if kind == "lora":
         number("strength", 0, 2, whole=False)
     if kind in ("image", "lora"):
@@ -802,6 +810,7 @@ GUESSES = (
     ("checkpoints", "patch_embedding", "video", "wan"),
     ("checkpoints", "adaln_single", "video", "ltxv"),
     ("diffusion_models", "distilled_guidance_layer", "image", "chroma"),
+    ("diffusion_models", "double_layers.0.attn.w1q", "image", "auraflow"),
     ("diffusion_models", "txt_norm", "edit", "qwen-image-edit"),
     ("loras", "lora_te2", "lora", "sdxl"),
     ("loras", "input_blocks", "lora", "sdxl"),
@@ -895,7 +904,7 @@ def note_for_file(item, sha, when):
              f"this note on {when}. It guessed `Kind: {kind}` and `Family: {family}` {how}: check them. "
              "`SHA-256:` is the file's own: give `Download:` its address, so that `Fetch` can bring it back if it "
              "is ever deleted.")
-    if folder in ("diffusion_models", "unet") and (kind == "edit" or family == "chroma"):
+    if folder in ("diffusion_models", "unet") and (kind == "edit" or FAMILIES.get(family) == "diffusion_models"):
         about += " It is one of three files: name its `Text encoder:` and `VAE:` too."
     model["about"] = about
     return model

@@ -3,7 +3,7 @@
 and the image specs media.py takes. Not a test file itself.
 
 The image models cover each way visor draws: SDXL with and without the fast add-on,
-with a prompt prefix and CLIP skip, v-prediction, SD 1.5, and chroma.
+with a prompt prefix and CLIP skip, v-prediction, SD 1.5, chroma and auraflow.
 """
 
 import os
@@ -31,6 +31,10 @@ IMAGE = {
                "negative": "low quality, ugly, unfinished, out of focus, deformed, disfigured, blurry, smudged, "
                            "restricted palette, flat colors, watermark, signature",
                "about": "Chroma1-HD (Flux class), photographic; the best here, and by far the slowest"},
+    "pony7": {"file": "pony-v7-base.safetensors", "family": "auraflow",
+              "text encoder": "pony-v7-text-encoder.fp16.safetensors", "vae": "pony-v7-vae.fp16.safetensors",
+              "steps": "30", "cfg": "3.5", "sampler": "euler", "scheduler": "simple", "prefix": "score_9,",
+              "size": "1024x1536", "about": "Pony Diffusion V7 (AuraFlow), illustrated; slow"},
     "sdxl-base": {"file": "sd_xl_base_1.0.safetensors", "family": "sdxl", "fast": "yes", "cfg": "7.0",
                   "about": "Stability's SDXL 1.0 base; general"},
     "anime-15": {"file": "anime15.safetensors", "family": "sd15", "steps": "25", "cfg": "6.0", "clip skip": "2",

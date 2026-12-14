@@ -157,7 +157,7 @@ POSE = """**Drawing in a pose.** A figure can be drawn in a pose taken from a ph
 - `Pose strength: 0.8` on the Image note is how closely the drawing follows the skeleton: `0.5`
   loosely, `1.0` exactly.
 - The photograph and the skeleton must be somewhere in `tasks/`.
-- Poses work with every image model except `chroma`."""
+- Poses work with SDXL and SD 1.5 image models, not `chroma` or `auraflow` ones."""
 
 
 def _rows(ctx, *extra, project_row=None):

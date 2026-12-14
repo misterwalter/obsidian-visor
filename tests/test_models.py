@@ -118,7 +118,7 @@ class ModelsTest(unittest.TestCase):
         self.write("bad name.md", "Kind: language\nOllama: x\n")
         found = models.load(self.folder)
         self.assertIn("`File:` must be a .safetensors file: the older formats can run code when loaded.", found["a"][1])
-        self.assertIn("`Family: sd3` is not one visor can draw with: use sd15, sdxl, chroma.", found["a"][1])
+        self.assertIn("`Family: sd3` is not one visor can draw with: use sd15, sdxl, chroma, auraflow.", found["a"][1])
         self.assertIn("`Steps: lots` is not a whole number.", found["a"][1])
         self.assertIn("its recipe has no `FROM` line", found["b"][1][0])
         self.assertIsNone(found["c"][0])
@@ -144,6 +144,22 @@ class ModelsTest(unittest.TestCase):
             os.makedirs(os.path.join(comfy, folder), exist_ok=True)
             open(os.path.join(comfy, folder, name), "w").close()
         self.assertEqual(models.on_disk(spec, comfy), [])
+
+    def test_an_auraflow_model_is_three_files_and_is_known_by_its_weights(self):
+        spec = models.image_spec(models_for_testing.note("image", models_for_testing.IMAGE["pony7"]))
+        comfy = os.path.join(self.tmp.name, "comfy")
+        self.assertEqual([os.path.relpath(p, comfy) for p in models.on_disk(spec, comfy)],
+                         ["diffusion_models/pony-v7-base.safetensors", "text_encoders/pony-v7-text-encoder.fp16.safetensors",
+                          "vae/pony-v7-vae.fp16.safetensors"])
+        self.write("bare.md", "Kind: image\nFile: pony.safetensors\nFamily: auraflow\n")
+        found = models.load(self.folder)
+        self.assertIn("a auraflow model needs its `Text encoder:` and `VAE:` files named too.", found["bare"][1])
+        path = os.path.join(self.tmp.name, "pony.safetensors")
+        table = json.dumps({"model.double_layers.0.attn.w1q.weight": {"dtype": "F16", "shape": [1], "data_offsets": [0, 2]}})
+        with open(path, "wb") as f:
+            f.write(len(table).to_bytes(8, "little") + table.encode() + b"\0\0")
+        self.assertEqual(models.guess("diffusion_models", path), ("image", "auraflow", "from the names inside the file"))
+        self.assertEqual(models.decoder_family("auraflow"), "sdxl", "drawn in SDXL's latent space")
 
     def test_the_harness_settings_list_the_language_models_in_the_notes(self):
         models_for_testing.write_notes(self.folder)

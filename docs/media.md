@@ -22,6 +22,13 @@ models, and the job's scratch folder (`~/.local/state/visor/media/<job>/`).
   the DMD2 add-on (8 steps rather than 30) unless the note ticks `Full quality`.
   Chroma (`Model: chroma`) uses its author's own ComfyUI workflow: the model, the
   T5 text encoder and the Flux decoder as three files, 26 beta-scheduled steps.
+  AuraFlow (`Family: auraflow`, Pony V7) uses the workflow Pony V7's makers
+  publish: three files too (`UNETLoader`, `CLIPLoader`, `VAELoader`), each
+  prompt padded to 768 tokens (`T5TokenizerOptions`), then `KSampler`. ComfyUI
+  knows each file by its weights, and applies the model's own shift (1.73) as
+  it loads it. It draws in SDXL's latent space with SDXL's VAE, so a decoder
+  note's `SDXL:` line decodes it (`models.DECODES_AS`). It takes no pose and no
+  fast add-on.
   `Fix hands` and `Finish` are built on the one-checkpoint path (`KSampler`), so
   they work with the SDXL and SD 1.5 families only (`models.IMPROVES`); a note
   naming another with either ticked comes back before anything is drawn.
@@ -71,7 +78,8 @@ models, and the job's scratch folder (`~/.local/state/visor/media/<job>/`).
   and softer fine detail). A decoder is a note of its own in `models/`
   (`Kind: decoder`; `SD15:`, `SDXL:` and `Chroma:` lines, each `taesd`, `taesdxl`
   or `taef1` for the tiny one of the family or a VAE file in `vae/`, empty for
-  the model's own: `models.decoders`, `media.decoder_choice`). `VISOR.md` says
+  the model's own: `models.decoders`, `media.decoder_choice`; an `auraflow`
+  model is decoded by the `SDXL:` line). `VISOR.md` says
   which note is the **fast** decoder (every picture unless the note says
   otherwise, the `Decoder:` group on an Image note) and which the **full** one,
   which `Fix hands` and `Finish` use both ways, encoding and decoding, since a
