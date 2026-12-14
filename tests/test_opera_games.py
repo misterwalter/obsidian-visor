@@ -110,9 +110,14 @@ class OperaGamesTest(unittest.TestCase):
         with open(turn_file) as f:
             turn = json.load(f)
         self.asked.append((who, turn["kind"], told, cmd))
-        self.play(who, turn)
+        died = self.play(who, turn)   # a run that dies: (its exit, why the stuck watcher stopped it, or None)
         with open(turn_file, "w") as f:
             json.dump(turn, f)
+        if died:
+            if died[1]:
+                with open(os.path.join(out, "stopped-as-stuck.txt"), "w") as f:
+                    f.write(died[1] + "\n")
+            return run, died[0]
         return run, 0
 
     def plain_turn(self, who, turn):
@@ -180,6 +185,48 @@ class OperaGamesTest(unittest.TestCase):
         self.d.once()
         self.assertFalse(os.path.exists(default), "a guide in a folder is a guide")
         self.assertEqual(self.d._opera_guide_names(guides), [os.path.join("Openings", "Deep", "France.md")])
+
+    def test_a_turn_whose_run_dies_once_they_have_played_counts_with_the_orders_they_last_checked(self):
+        plain, stuck = self.play, []
+        def play(who, turn):
+            if who == "Mara" and not stuck:
+                stuck.append(turn["power"])
+                do = lambda *args: opera.turn_command(turn, args[0], list(args[1:]), self.settle)
+                mine = turn["powers"][turn["power"]]
+                self.checked = [legal[-1] for legal in mine["orderable"].values() if legal]
+                do("check", *self.checked)
+                self.assertNotIn("You asked exactly this before", do("near", "Paris")[0])
+                self.assertIn("You asked exactly this before", do("near", "Paris")[0], "the same look, the same answer")
+                return 143, "the agent made the same tool call 8 times in a row"
+            return plain(who, turn)
+        self.play = play
+        self.start("Opera:\nCharacters: " + ", ".join(CAST) + "\nCommunication: Silence\n")
+        self.run_until(lambda: self.state_of()["view"]["phase"] == "F1901M")
+        state = self.state_of()
+        self.assertNotIn("problem", state, "the turn counted")
+        spring = state["history"][0]
+        self.assertEqual(spring["phase"], "S1901M")
+        self.assertEqual(sorted(o for o, _ in spring["mine"][stuck[0]]), sorted(self.checked),
+                         "the orders they last checked stood")
+        log = self.page(self.d.live_log("Grand.md", "opera"))
+        self.assertIn("Mara's turn ended when their run did (stopped as stuck: the agent made the same tool call 8 "
+                      "times in a row): their orders as they last checked them stand.", log)
+        self.assertEqual(sum(1 for who, _, _, _ in self.asked if who == "Mara"), 1, "not taken again")
+
+    def test_a_run_that_dies_before_they_have_played_is_taken_again(self):
+        plain, died = self.play, []
+        def play(who, turn):
+            if who == "Mara" and not died:
+                died.append(who)
+                return 1, None
+            return plain(who, turn)
+        self.play = play
+        self.start("Opera:\nCharacters: " + ", ".join(CAST) + "\nCommunication: Silence\n")
+        self.run_until(lambda: self.state_of().get("problem"))
+        self.assertIn("Mara's turn did not finish: exit 1", self.state_of()["problem"])
+        self.d.now = lambda: time.time() + 3600
+        self.run_until(lambda: self.state_of()["view"]["phase"] == "F1901M")
+        self.assertEqual(sum(1 for who, kind, _, _ in self.asked if who == "Mara"), 2, "taken again")
 
     def test_a_game_only_characters_play_runs_by_itself_to_its_end_and_they_remember_it(self):
         said, page = self.start("Opera: a quick one\nCharacters: " + ", ".join(CAST) + "\nCommunication: Silence\nEnds: 1901\n")

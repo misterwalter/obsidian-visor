@@ -768,9 +768,20 @@ class Operas:
         if turn is None and kind != "recap":
             raise game.GameError(f"{who}'s turn left nothing behind: the opera door's turn.json is gone")
         ended = bool(turn and turn["outcome"]["ended"])
+        failed = None
         if exit_code != 0 and not ended:
-            why = (result.get("log") or "").strip().splitlines()[-1:] or ["it did not start"]
-            raise game.GameError(f"{who}'s turn did not finish (exit {exit_code}): {why[0][:300]}")
+            # A run that died once the player had played (stopped as stuck, or crashed) still counts, as the door
+            # kept it: what they wrote goes out, the orders they last checked stand. One that never got that far is
+            # taken again, so that a model or server down does not play their turn for them.
+            failed = self._opera_failed_why(run_name, result, exit_code)
+            stuck = os.path.exists(os.path.join(self.results, run_name or "", "stopped-as-stuck.txt"))
+            if not (stuck or (turn and turn.get("commands"))):
+                raise game.GameError(f"{who}'s turn did not finish: {failed}")
+            if turn:
+                turn["outcome"]["ended"] = "failed"
+            livelog.append(log, f"*{time.strftime('%H:%M')}* {who}'s turn ended when their run did ({failed})"
+                                + ("." if kind == "recap" else ": their orders as they last checked them stand.")
+                                + "\n\n")
         # Their conversation so far, whole in this turn's run, goes back to the game for their next turn; the copy it
         # carried on from would only grow the results folder by a whole game's talk each turn.
         shutil.rmtree(os.path.join(self.results, run_name or "", "harness-log", "earlier"), ignore_errors=True)
@@ -793,6 +804,8 @@ class Operas:
         done = []
         if talking:
             done.append(f"{len(sent)} message{'s' if len(sent) != 1 else ''}")
+        if failed:
+            done.append(f"the run ended it ({failed})")
         if turn["outcome"]["ended"] == "confirm":
             done.append("orders confirmed")
         elif kind == "orders":
@@ -802,6 +815,17 @@ class Operas:
         if turn["outcome"]["propose"]:
             done.append("proposed a draw")
         return f"{who} ({opera.country(power)}) took a turn" + (": " + ", ".join(done) if done else "")
+
+    def _opera_failed_why(self, run_name, result, exit_code):
+        """Why a turn's run ended without the player ending their turn, in a line: the stuck watcher's reason when it
+        stopped them, else the last thing the run's log said before it wrapped up."""
+        try:
+            with open(os.path.join(self.results, run_name or "", "stopped-as-stuck.txt"), encoding="utf-8") as f:
+                return "stopped as stuck: " + " ".join(f.read().split())[:300]
+        except OSError:
+            pass
+        said = [l for l in (result.get("log") or "").strip().splitlines() if l.strip() and "done ->" not in l]
+        return f"exit {exit_code}" + (f": {said[-1].strip()[:300]}" if said else "")
 
     def _opera_resolve(self, name, state, places):
         """The phase resolved by the engine: the map with the orders on it, the history, who is out, whether

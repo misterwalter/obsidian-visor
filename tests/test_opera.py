@@ -5,6 +5,7 @@ a game, and its page. No engine and no model: a game's view is made up here.
     python3 tests/test_opera.py
 """
 
+import json
 import os
 import random
 import sys
@@ -380,6 +381,19 @@ class CommandsTest(unittest.TestCase):
         quiet = a_turn(a_game(press="gunboat", you=None), "FRANCE", "orders")
         self.assertEqual(opera.turn_command(quiet, "message", ["England", "Hi"], Settle())[0],
                          "There is no talk in this game.")
+
+    def test_a_look_asked_again_and_answered_the_same_says_so_and_every_command_is_counted(self):
+        turn = a_turn(a_game(you="FRANCE"))
+        do = lambda *args: opera.turn_command(turn, args[0], list(args[1:]), Settle())[0]
+        self.assertNotIn(opera.SAME_AGAIN, do("near", "Vienna"))
+        self.assertNotIn(opera.SAME_AGAIN, do("near", "Budapest"), "another look")
+        self.assertIn(opera.SAME_AGAIN, do("near", "Vienna"), "the same one again, answered the same")
+        self.assertNotIn(opera.SAME_AGAIN, do("check", "A VIE - GAL"))
+        self.assertNotIn(opera.SAME_AGAIN, do("check", "A VIE - TRI"), "other orders")
+        self.assertIn(opera.SAME_AGAIN, do("check", "A VIE - TRI"))
+        self.assertNotIn(opera.SAME_AGAIN, do("draw"), "only looks")
+        self.assertEqual(turn["commands"], 7)
+        json.dumps(turn)   # the door writes it back
 
     def test_check_reads_your_orders_keeps_each_unit_s_latest_and_takes_others_as_guesses(self):
         state = a_game(you="FRANCE")

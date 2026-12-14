@@ -66,6 +66,17 @@ turn in (`opera.apply_turn`):
   from the engine's own (`opera_engine.py map`, kept in the game's state);
 - `situation`: the turn's first message again, and what they have done in it.
 
+A look (`check`, `where`, `near`, `path`, `situation`) asked again just as before
+in the same turn, and answered the same, says so and points at `confirm` and
+`end-turn`: a model can go round and round them instead of ending its turn.
+
+**A turn whose run dies** (stopped as stuck, or crashed) once the player has run a
+command still counts, as the door kept it: what they wrote goes out, the orders
+they last checked stand, a draw is not accepted, their conversation is kept, and
+the game's log says why the run ended. A run that dies before they ran anything
+(a model or server down) is the game's problem instead, and the turn is taken
+again after half an hour, as any step that fails is.
+
 A sealed phase has its rounds of talk, a turn each, and then one more turn for
 each character written to since they last confirmed their orders (or who never
 did); open talk goes on while anyone has something to answer, and the same

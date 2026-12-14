@@ -28,6 +28,7 @@ game they play cannot show what is not theirs): see new_state.
 """
 
 import difflib
+import hashlib
 import json
 import random
 import re
@@ -1204,9 +1205,30 @@ DRAW_OWED = ("A draw is proposed, by {by}, and you have not answered it. Answer 
              "`draw refuse`.")
 
 
+# The commands that only look (they change nothing but the orders last checked), and what is said when a player asks
+# one again just as before and is told the same: a model can go round and round them instead of ending its turn.
+LOOKS = ("where", "near", "path", "situation", "check")
+SAME_AGAIN = ("You asked exactly this before in this turn, and the answer is the same. When your orders are as you "
+              "want them, `confirm`; or `end-turn` to leave them as they stand.")
+
+
 def turn_command(turn, command, args, settle):
     """One command a player ran in their turn: (what to tell them, whether it ended their turn). settle(orders) asks
-    the rules engine what would happen ({power: [orders]} -> its `try` reply)."""
+    the rules engine what would happen ({power: [orders]} -> its `try` reply). Counts what they ran (a turn whose run
+    dies counts once they have run something), and says so when a look is asked again and answered the same."""
+    said, ended = _turn_command(turn, command, args, settle)
+    turn["commands"] = turn.get("commands", 0) + 1
+    if command in LOOKS and not ended:
+        asked = turn.setdefault("asked", {})
+        key, answer = json.dumps([command] + list(args)), hashlib.sha1(said.encode()).hexdigest()
+        if asked.get(key) == answer:
+            said += "\n\n" + SAME_AGAIN
+        else:
+            asked[key] = answer
+    return said, ended
+
+
+def _turn_command(turn, command, args, settle):
     places = turn_places(turn)
     out = turn["outcome"]
     if out["ended"]:
