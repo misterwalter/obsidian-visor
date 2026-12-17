@@ -59,3 +59,27 @@ suspiciously well, a new suite version with new steps starts a new column: the r
 `suite/` is the fixed material, `grading.py` prepares a step and grades it, `dispatcher/benchmarks.py` is the
 job. `visor-run.sh --prepared DIR` starts a round in a copy of a folder and keeps it afterwards; `_run` in
 `dispatcher/rounds.py` takes the limit and the snapshot callback. Tests: `test_grading.py`.
+
+## Image models
+
+An image model's note has the `Benchmark` box too. Its benchmark draws each prompt note in
+`models/benchmarks/pictures/` (six to begin with, from `suite/pictures/`: a portrait, a person waving, counted
+objects and colours, a sign with a word, a stylized character, a landscape), each with the same two seeds for
+every model:
+
+- **As written**, at full quality.
+- **Rewritten** by `VISOR.md`'s Prompt writer for the model's `Prompt guide:` (`prompt_writer.rewrite_prompt`),
+  at full quality: whether the rewrite helps the model follow a prompt. Left out, and said why, when there is no
+  writer or the note has no guide. The rewritten prompt and the time it took are in the details.
+- **As written, fast**, when the model has a fast mode: what the speed costs.
+
+A prompt note is a `Size:` line (portrait, landscape or square, at the family's own size), `Check:` lines (each
+a question the server's vision model answers yes or no of each picture), `Improve: yes` on one (Fix hands, then
+Finish, timed on its first picture and checked again), and the prompt. Visor adds a line under `## Samples` at its
+end for each model benchmarked, with that model's pictures of it, so the prompt note is where models are compared
+by eye. Every picture is decoded with the server's full decoder and timed by ComfyUI's own stages.
+
+The row on the note: checks passed as written, rewritten and fast; seconds a picture (the first of each prompt
+includes ComfyUI starting); seconds a sampling step; Fix hands and Finish; hours. `results.md` has every picture,
+side by side, with its prompt, its timings and the vision model's answers, which can be wrong: look at the pictures.
+The job is `dispatcher/picture_benchmarks.py`; tests are in `test_benchmarks.py` and `test_dispatch.py`.

@@ -9,5 +9,6 @@
     {"name": "search", "kind": "agent"},
     {"name": "fix", "kind": "agent"},
     {"name": "analysis", "kind": "analysis"}
-  ]
+  ],
+  "pictures": {"version": 1, "seeds": 2}
 }

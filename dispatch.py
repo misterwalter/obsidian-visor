@@ -73,6 +73,7 @@ from dispatcher.media_jobs import MediaJobs  # noqa: E402
 from dispatcher.model_notes import ModelNotes  # noqa: E402
 from dispatcher.operas import Operas  # noqa: E402
 from dispatcher.own_ollama import OwnOllama  # noqa: E402
+from dispatcher.picture_benchmarks import PictureBenchmarks  # noqa: E402
 from dispatcher.notes import (  # noqa: E402
                               _changed, append_to_note, copy_in, drop_guide, error_said, FLAG, FOLDERS, HERE, IDLE,
                               MAX_NAME, note_body, parse_header, REPLY_HEADING, SCHEDULED, slug,
@@ -104,7 +105,7 @@ SHARED_UMASK = 0o002
 PAUSED = "waiting: paused in VISOR.md, taking no new notes"
 
 
-class Dispatcher(Config, ModelNotes, OwnOllama, ToolNotes, Benchmarks, Galleries, Rounds, Chats, Games, Operas, BoardTime, Subjobs, MediaJobs, Looks,
+class Dispatcher(Config, ModelNotes, OwnOllama, ToolNotes, Benchmarks, PictureBenchmarks, Galleries, Rounds, Chats, Games, Operas, BoardTime, Subjobs, MediaJobs, Looks,
                  Repeats, Status, Server, Logs):
     """Visor: one of these takes the notes and runs what they ask, one at a time (once, serve). Each
     part is a class of its own in dispatcher/; their methods share this object's settings and state."""

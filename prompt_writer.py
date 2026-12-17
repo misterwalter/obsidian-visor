@@ -93,3 +93,38 @@ def rewrite(ask, guide, appearance):
     if why:
         return {"text": appearance, "dropped": [], "problem": why}
     return {"text": answer, "dropped": dropped(answer, appearance), "problem": None}
+
+
+# ── A whole prompt, rewritten (the image benchmark compares it with the prompt as written) ──
+
+PROMPT_INSTRUCTION = (
+    "You rewrite a prompt for an image model, in the style the owner describes for that model: tags or sentences, "
+    "in the order and with the words it asks for. Keep everything the prompt asks to be seen, and add nothing it "
+    "does not ask for, beyond the words the description says every prompt for this model should have. Any examples "
+    "in that description are only examples: never use them unless the prompt says the same. Answer with the "
+    "rewritten prompt alone, on one line, with nothing before or after it.")
+
+
+def prompt_messages(guide, prompt):
+    """What the prompt writer is asked, to rewrite a whole prompt."""
+    return [{"role": "system", "content": PROMPT_INSTRUCTION},
+            {"role": "user", "content": f"How this image model takes prompts:\n{guide}\n\nThe prompt:\n{prompt}"}]
+
+
+def rewrite_prompt(ask, guide, prompt):
+    """A whole prompt rewritten for a model's guide: {"text", "dropped", "problem"}, as rewrite. A whole prompt may
+    gain the words the guide asks every prompt to have, so it may grow more than an appearance does."""
+    try:
+        answer = (ask(prompt_messages(guide, prompt)) or "").strip().strip('"')
+    except Exception as error:  # the writer could not be asked
+        return {"text": prompt, "dropped": [], "problem": f"the prompt writer could not be asked: {error}"}
+    why = problem(answer, prompt) if not answer.strip() or "\n" in answer.strip() else None
+    if not why and re.match(r"(here|sure|okay|rewritten|the rewritten)\b", answer, re.IGNORECASE):
+        why = "it answered with more than the prompt"
+    if not why and len(answer) > 6 * len(prompt) + 300:
+        why = "it answered at far greater length than the prompt"
+    if not why and len(answer) < len(prompt) / 5:
+        why = "it answered with far less than the prompt"
+    if why:
+        return {"text": prompt, "dropped": [], "problem": why}
+    return {"text": answer, "dropped": dropped(answer, prompt), "problem": None}

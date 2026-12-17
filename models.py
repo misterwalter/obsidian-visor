@@ -61,8 +61,8 @@ SWITCHES = {"thinks": "it can think before it answers: a note asks it to with `T
             "default": "a note that names no model of this kind gets this one",
             "fetch": "visor downloads what is missing, one download at a time, even while a job runs",
             "delete": "visor deletes it from this server when it is next idle, and keeps this note",
-            "benchmark": "visor tests it when it is next idle (speed, coding, writing), adds the result under "
-                         "`## Benchmarks` below, and unticks this"}
+            "benchmark": "visor tests it when it is next idle, adds the result under `## Benchmarks` below, and "
+                         "unticks this"}
 
 # Each kind of model, and its lines: (name, what it stands at when the note leaves it out).
 # "On this server" is visor's to write: what it found.
@@ -70,7 +70,8 @@ LINES = {
     "language": [("Thinks", "no"), ("Max tokens", "8192"), ("Fetch", "no"), ("Delete", "no"), ("Benchmark", "no")],
     "image": [("File", ""), ("Family", "sdxl"), ("Fast", "no"), ("Steps", ""), ("CFG", ""), ("Sampler", ""),
               ("Scheduler", ""), ("Clip skip", ""), ("Prefix", ""), ("Prompt guide", ""), ("Negative", ""), ("Size", ""),
-              ("V-pred", "no"), ("Text encoder", ""), ("VAE", ""), ("Default", "no"), ("Download", ""), ("SHA-256", ""), ("Fetch", "no"), ("Delete", "no")],
+              ("V-pred", "no"), ("Text encoder", ""), ("VAE", ""), ("Default", "no"), ("Download", ""), ("SHA-256", ""), ("Fetch", "no"), ("Delete", "no"),
+              ("Benchmark", "no")],
     "lora": [("File", ""), ("Family", "sdxl"), ("Trigger", ""), ("Strength", "1.0"), ("Download", ""), ("SHA-256", ""), ("Fetch", "no"), ("Delete", "no")],
     "vision": [("Default", "no"), ("Fetch", "no"), ("Delete", "no")],
     "edit": [("File", ""), ("Family", "qwen-image-edit"), ("Text encoder", ""), ("VAE", ""), ("Fast LoRA", ""),
@@ -201,7 +202,14 @@ ROWS = {
         ("`Size:`", "Its picture size, as 832x1216, when a note asks for none.", "1024x1024 (SD 1.5: 512x768)"),
         ("`V-pred`, a box", "Ticked: it is a v-prediction model, as some SDXL fine-tunes are.", "Unticked"),
         ("`Text encoder:`, `VAE:`", "Chroma's and AuraFlow's other two files.", ""),
-        *_FILE_ROWS],
+        *_FILE_ROWS,
+        ("`Benchmark`, a box", "Ticked: visor tests the model when it is next idle: it draws each prompt in "
+                               "`models/benchmarks/pictures/` with two seeds, as written and as the Prompt writer "
+                               "rewrites it for this model's `Prompt guide:`, and fast too if it has a fast mode; the "
+                               "vision model answers each prompt's `Check:` questions of each picture, and Fix hands "
+                               "and Finish are timed on one. The result is a row under `## Benchmarks`, with a link "
+                               "to the pictures. Then it unticks the box. Hours, on a processor "
+                               "([Benchmarks](docs/benchmarks.md)).", "Unticked")],
     "lora": [
         ("`File:`", "The LoRA's file, in the models folder's `loras/`.", ""),
         ("`Family:`", f"The image models it adds onto: {', '.join(FAMILIES)}.", "sdxl"),
@@ -262,11 +270,15 @@ def system_ignored(model):
     return bool(re.search(r"^\s*SYSTEM\b", model.get("modelfile") or "", re.MULTILINE | re.IGNORECASE))
 
 
+# The kinds of model a `Benchmark` box tests (dispatcher/benchmarks.py), each keeping its results under `## Benchmarks`.
+BENCHMARKED = ("language", "image")
+
+
 def blank(kind):
     model = dict({name.lower(): default for name, default in LINES[kind]}, kind=kind, about="", unused=[])
     if kind in OLLAMA_KINDS:
         model["modelfile"] = ""
-    if kind == "language":
+    if kind in BENCHMARKED:
         model["benchmarks"] = ""
     return model
 
@@ -297,7 +309,7 @@ def read(text):
     model = blank(kind)
     model.update({k: v for k, v in found.items() if k in model})
     model["unused"] = unused_lines(top)
-    if kind == "language":
+    if kind in BENCHMARKED:
         model["benchmarks"] = results
     about, _, listed = about.partition("\n" + DOWNLOADS)
     model["about"] = "" if about.strip() == PANEL_HINT else about.strip()
@@ -370,7 +382,9 @@ def problems_of(model):
                         "saying which weights it is made from, such as `FROM qwen3:8b`.")
     if kind == "language":
         yes_no("thinks"), number("max tokens", 256, 262144)
-        yes_no("fetch"), yes_no("benchmark")
+        yes_no("fetch")
+    if kind in BENCHMARKED:
+        yes_no("benchmark")
     if kind == "edit":
         if not model["file"]:
             problems.append("`File:` is empty: say the model's file.")

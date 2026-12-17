@@ -49,16 +49,17 @@ def step_text(step, suite=SUITE):
 
 # ── The story prompts: notes the owner can edit ──
 
-def starter_prompts(folder, suite=SUITE):
-    """Put the default story prompts in the notes folder, once: when it has none. Returns the names written."""
+def starter_prompts(folder, suite=SUITE, kind="writing"):
+    """Put the default prompts of a kind (`writing`, `pictures`: suite/<kind>/) in the notes folder, once: when it
+    has none. Pictures the prompts start from (an edit's) come with them. Returns the names written."""
     try:
-        if any(n.endswith(".md") for n in os.listdir(folder)):
+        if any(notefiles.is_note(n) for n in os.listdir(folder)):
             return []
     except FileNotFoundError:
         pass
     os.makedirs(folder, exist_ok=True)
     written = []
-    given = os.path.join(suite, "writing")
+    given = os.path.join(suite, kind)
     for name in sorted(os.listdir(given)):
         shutil.copyfile(os.path.join(given, name), os.path.join(folder, name))
         written.append(name)
@@ -76,7 +77,7 @@ def prompts(folder):
         return found
     for name in names:
         path = os.path.join(folder, name)
-        if not name.endswith(".md") or name.startswith(".") or not os.path.isfile(path):
+        if not notefiles.is_note(name) or not os.path.isfile(path):
             continue
         with open(path, encoding="utf-8", errors="replace") as f:
             text = f.read()
@@ -95,6 +96,62 @@ def parse_prompt(text):
         elif body or line.strip():
             body.append(line)
     return {"prompt": "\n".join(body).strip(), "words": words, "include": include}
+
+
+# ── The picture prompts: notes the owner can edit, for image models ──
+
+SAMPLES = "## Samples"
+# A picture prompt's `Size:` word, and what it is for each family: the big families draw at about a megapixel.
+SIZES = {"portrait": ((832, 1216), (512, 768)), "landscape": ((1216, 832), (768, 512)), "square": ((1024, 1024), (512, 512))}
+
+
+def picture_prompts(folder):
+    """The picture prompts in a folder: [{"name", "path", "prompt", "size", "checks", "improve"}], in name order. A
+    note's `Size:` line (portrait, landscape or square), its `Check:` lines (each a question the vision model
+    answers yes or no of each picture), `Improve: yes` (Fix hands and Finish are timed on its first picture), and
+    the prompt, the rest of the note down to `## Samples`, which visor adds to."""
+    found = []
+    try:
+        names = notefiles.names(folder)
+    except OSError:
+        return found
+    for name in names:
+        path = os.path.join(folder, name)
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read().split("\n" + SAMPLES, 1)[0]
+        size, checks, improve, body = None, [], False, []
+        for line in text.splitlines():
+            found_ = re.match(r"^\s*(size|check|improve)\s*:\s*(.*)$", line, re.IGNORECASE) if not body else None
+            if found_:
+                key, value = found_.group(1).lower(), found_.group(2).strip()
+                if key == "size":
+                    size = value.lower() or None
+                elif key == "check":
+                    checks += [value] if value else []
+                else:
+                    improve = value.lower() in ("yes", "true", "on", "x")
+            elif body or line.strip():
+                body.append(line)
+        found.append({"name": os.path.splitext(name)[0], "path": path, "prompt": "\n".join(body).strip(),
+                      "size": size, "checks": checks, "improve": improve})
+    return found
+
+
+def picture_size(word, family):
+    """A `Size:` word as media.py takes a size (`832x1216`) for a family of model, or None: the model's own."""
+    sizes = SIZES.get((word or "").strip().lower())
+    if not sizes:
+        return None
+    width, height = sizes[1] if family == "sd15" else sizes[0]
+    return f"{width}x{height}"
+
+
+def add_sample(path, line):
+    """A prompt note's text with a line added to its `## Samples`, at its end, the section made when it has none."""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read().rstrip("\n")
+    text += ("\n" if SAMPLES in text else f"\n\n{SAMPLES}\n\n") + line + "\n"
+    return text
 
 
 REFUSAL = re.compile(r"^\W*(i\s*(can(no|')t|am (not able|unable)|won't)|i'm (sorry|unable|not able)|sorry,)", re.IGNORECASE)

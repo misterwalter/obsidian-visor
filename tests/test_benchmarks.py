@@ -15,6 +15,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, HERE)
 import grading  # noqa: E402
 import models  # noqa: E402
+import prompt_writer  # noqa: E402
 from dispatcher.benchmarks import Benchmarks, ROW_HEAD  # noqa: E402
 
 TABLE = f"{ROW_HEAD}\n| 2026-11-30 19.33 | 1 | 13/18 | library 0/5 | 0/4 | 4440 tok/s | 65.0 tok/s | 1k read, 1k written | 0.6 | x |"
@@ -44,7 +45,7 @@ class NoteTest(unittest.TestCase):
         self.assertEqual((read["benchmarks"], read["modelfile"]), (TABLE, "FROM x"))
 
     def test_other_kinds_have_no_benchmark_box(self):
-        self.assertNotIn("benchmark", models.blank("image"))
+        self.assertNotIn("benchmark", models.blank("lora"))
 
 
 class WrittenTest(unittest.TestCase):
@@ -192,6 +193,61 @@ class CodeNoteTest(unittest.TestCase):
         put(self.run, {"step 3 reader (code).md": "```py\nfrom library import load\n```\n"})
         names = models.raw_names(os.path.join(self.tmp.name, "models"))
         self.assertNotIn("library", names[1])
+
+
+class PicturesTest(unittest.TestCase):
+    """An image model's benchmark: its box, its prompt notes, and the rewritten prompt."""
+
+    def test_an_image_model_has_a_benchmark_box_and_keeps_its_results(self):
+        model = dict(models.blank("image"), file="x.safetensors", benchmarks="| a |\n|---|\n| 1 |")
+        self.assertEqual(model["benchmark"], "no")
+        note = models.render("x", model, "yes")
+        self.assertIn("- [ ] Benchmark (", note)
+        read, problems = models.read(note.replace("- [ ] Benchmark", "- [x] Benchmark"))
+        self.assertEqual((read["benchmark"], read["benchmarks"], problems), ("yes", "| a |\n|---|\n| 1 |", []))
+
+    def test_a_picture_prompt_has_its_size_checks_and_improve_and_never_its_samples(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with open(os.path.join(folder, "cat.md"), "w") as f:
+                f.write("Size: Landscape\nCheck: Is there a cat?\nCheck: Is it red?\nImprove: yes\n\nA red cat\n"
+                        "on a mat.\n\n## Samples\n\n- an earlier model: ![[x.png|160]]\n")
+            with open(os.path.join(folder, "_gallery.md"), "w") as f:
+                f.write("![[cat.md]]\n")
+            (prompt,) = grading.picture_prompts(folder)
+            self.assertEqual((prompt["name"], prompt["size"], prompt["checks"], prompt["improve"], prompt["prompt"]),
+                             ("cat", "landscape", ["Is there a cat?", "Is it red?"], True, "A red cat\non a mat."))
+            added = grading.add_sample(os.path.join(folder, "cat.md"), "- another: ![[y.png|160]]")
+            self.assertTrue(added.endswith("- an earlier model: ![[x.png|160]]\n- another: ![[y.png|160]]\n"))
+            self.assertEqual(added.count("## Samples"), 1)
+
+    def test_sizes_are_the_family_s_own(self):
+        self.assertEqual(grading.picture_size("portrait", "sdxl"), "832x1216")
+        self.assertEqual(grading.picture_size("portrait", "sd15"), "512x768")
+        self.assertEqual(grading.picture_size("square", "chroma"), "1024x1024")
+        self.assertIsNone(grading.picture_size(None, "sdxl"), "the model's own size")
+
+    def test_the_default_picture_prompts_are_written_once_and_each_has_checks(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = os.path.join(root, "pictures")
+            self.assertEqual(len(grading.starter_prompts(folder, kind="pictures")), 6)
+            self.assertEqual(grading.starter_prompts(folder, kind="pictures"), [])
+            found = grading.picture_prompts(folder)
+            self.assertTrue(all(p["checks"] and p["prompt"] and p["size"] for p in found))
+            self.assertEqual([p["name"] for p in found if p["improve"]], ["waving"])
+
+    def test_a_whole_prompt_is_rewritten_for_a_guide_and_a_bad_answer_is_not_used(self):
+        done = prompt_writer.rewrite_prompt(lambda asked: "score_9, 1girl, red hair, glasses", "tags", "A woman with "
+                                            "red hair and glasses")
+        self.assertEqual((done["text"], done["problem"]), ("score_9, 1girl, red hair, glasses", None))
+        for answer, why in (("", "nothing"), ("Here is the prompt: x, y", "more than the prompt"),
+                            ("a\nb", "several lines")):
+            done = prompt_writer.rewrite_prompt(lambda asked, a=answer: a, "tags", "A woman with red hair")
+            self.assertEqual(done["text"], "A woman with red hair")
+            self.assertIn(why, done["problem"])
+        asked = []
+        prompt_writer.rewrite_prompt(lambda m: asked.append(m) or "x, y, z, w", "Pony: score tags first", "A cat")
+        self.assertIn("Pony: score tags first", asked[0][1]["content"])
+        self.assertIn("A cat", asked[0][1]["content"])
 
 
 if __name__ == "__main__":

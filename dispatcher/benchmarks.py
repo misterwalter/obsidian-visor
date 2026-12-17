@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""A language model's benchmark: the job a ticked `Benchmark` box queues.
+"""A model's benchmark: the job a ticked `Benchmark` box queues. This is a language model's; an image model's is
+dispatcher/picture_benchmarks.py, queued, run and written up through the same steps here.
 
 It runs when the server is idle (work_queue, run_work), with the model to itself, and gives way to the owner's work:
 a step stopped for that is run again from its start, and what was done before it is kept (`benchmark.json` in the state
@@ -28,6 +29,7 @@ import urllib.request
 
 import grading
 import models
+from dispatcher import picture_benchmarks
 from dispatcher.notes import GAVE_WAY, HARNESS, slug, write_file
 
 SEED = 20261130
@@ -75,18 +77,21 @@ class Benchmarks:
         os.replace(self._bench_path() + ".part", self._bench_path())
 
     def benchmarks_asked(self):
-        """The language models to benchmark, by name: the box ticked, nothing wrong with the note, left alone a
-        while, and Ollama has the model. One already begun comes first."""
+        """The models to benchmark, by name: the box ticked, nothing wrong with the note, left alone a while, and the
+        model on this server (in Ollama, or its files in the models folder). One already begun comes first."""
         wanted = [(name, model) for name, (model, problems, path) in sorted(self.model_notes.items())
-                  if model and model["kind"] == "language" and not problems and _asked(model)
+                  if model and model["kind"] in models.BENCHMARKED and not problems and _asked(model)
                   and not (model.get("delete") or "").lower() in models.YES
                   and self.settled(path, "settle_settings")]
         if not wanted:
             return []  # nothing is asked: Ollama is not even asked what it has
-        tags = self._in_ollama()
-        if tags is None:
-            return []
-        found = [name for name, model in wanted if self._ollama_has(tags, model["ollama"])]
+        found = [name for name, model in wanted if model["kind"] == "image" and name in self.media.image_models
+                 and not models.on_disk(models.image_spec(model), self.media.comfy_models)]
+        talking = [(name, model) for name, model in wanted if model["kind"] == "language"]
+        tags = self._in_ollama() if talking else None
+        if tags is not None:
+            found += [name for name, model in talking if self._ollama_has(tags, model["ollama"])]
+        found.sort()
         begun = (self._bench_state() or {}).get("model")
         if begun in found:
             found.remove(begun)
@@ -98,6 +103,8 @@ class Benchmarks:
     def run_benchmark(self, name):
         """Run, or carry on, one model's benchmark. Returns what to say in the log."""
         model = self.model_notes[name][0]
+        if model["kind"] == "image":
+            return self._run_picture_benchmark(name)
         suite = grading.load()
         state = self._bench_state()
         if not state or state.get("model") != name or state.get("suite") != suite["version"]:
@@ -120,6 +127,34 @@ class Benchmarks:
             self.save_state(running)
         self._upkeep(self.write_status)
         return said
+
+    def _run_picture_benchmark(self, name):
+        """An image model's benchmark (dispatcher/picture_benchmarks.py), run or carried on."""
+        version = grading.load()["pictures"]["version"]
+        state = self._bench_state()
+        if not state or state.get("model") != name or state.get("kind") != "image" or state.get("suite") != version:
+            state = {"kind": "image", "model": name, "suite": version, "stamp": _stamp(), "began": time.time(),
+                     "rewrites": {}, "pictures": {}}
+            self.log(f"benchmark of {name}: starting, pictures suite version {version}")
+        home = os.path.join(self.benchmark_folder(), f"{name} {state['stamp']}")
+        os.makedirs(home, exist_ok=True)
+        grading.starter_prompts(self.picture_prompts_folder(), kind="pictures")
+        owner = os.path.basename(self.model_notes[name][2])
+        running = self.load_state(owner)
+        running["running"] = {"model": name, "round": "benchmark", "started": _stamp(), "doing": "benchmarking"}
+        self.save_state(running)
+        try:
+            self._unload_models()
+            done = self._picture_go(name, state, home, owner)
+        finally:
+            running = self.load_state(owner)
+            running["running"] = None
+            self.save_state(running)
+        self._upkeep(self.write_status)
+        if done is None:
+            self.go_on = True
+            return f"{name}'s benchmark: gave way to your work; the picture it was drawing is drawn again after"
+        return self._bench_end(name, self.model_notes[name][0], None, state, home, owner)
 
     def _bench_doing(self, owner, said):
         state = self.load_state(owner)
@@ -326,14 +361,20 @@ class Benchmarks:
     def _bench_end(self, name, model, suite, state, home, owner, failed=None):
         """Write the details, add the row to the model's note, untick the box, and clear the state."""
         details = os.path.join(home, "results.md")
+        pictures = state.get("kind") == "image"
         with open(details, "w", encoding="utf-8") as f:
-            f.write(self._bench_details(name, suite, state, failed))
-        row = self._bench_row(name, suite, state, details, failed)
+            f.write(self.picture_details(name, state, failed) if pictures else
+                    self._bench_details(name, suite, state, failed))
+        row = (self.picture_row(name, state, details, failed) if pictures else
+               self._bench_row(name, suite, state, details, failed))
+        if pictures:
+            self.picture_samples(name, state, details)
+        head = picture_benchmarks.ROW_HEAD if pictures else ROW_HEAD
         found = self.model_notes.get(name)
         if found and found[0]:
             note, problems, path = found
             table = (note.get("benchmarks") or "").rstrip()
-            table = f"{table}\n{row}" if table else f"{ROW_HEAD}\n{row}"
+            table = f"{table}\n{row}" if table else f"{head}\n{row}"
             self._write_model_note(name, dict(note, benchmark="no", benchmarks=table), problems, path)
             self.load_models()
         self._bench_save(None)
@@ -350,7 +391,7 @@ class Benchmarks:
         home = os.path.join(self.benchmark_folder(), f"{name} {state['stamp']}")
         os.makedirs(home, exist_ok=True)
         owner = os.path.basename(found[2])
-        self._bench_end(name, found[0], grading.load(), state, home, owner,
+        self._bench_end(name, found[0], None if state.get("kind") == "image" else grading.load(), state, home, owner,
                         failed="visor failed: " + trace.strip().splitlines()[-1])
 
     def _bench_totals(self, state):

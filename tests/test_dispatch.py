@@ -4712,6 +4712,63 @@ class DispatchTest(unittest.TestCase):
         self.assertTrue(self.d.review)
         self.assertTrue(dispatch.Dispatcher(self.config, self.state, log=self.logged.append).review)
 
+    def test_an_image_model_s_benchmark_draws_each_prompt_as_written_rewritten_and_fast_checks_and_times_them(self):
+        self.give_image_models("photo-xl")
+        self.d.once()  # the model notes written in visor's form
+        note = os.path.join(self.tasks, "models", "photo-xl.md")
+        text = open(note).read()
+        text = text.replace("- [ ] Benchmark (", "- [x] Benchmark (").replace("Prompt guide:", "Prompt guide: tags, commas")
+        with open(note, "w") as f:
+            f.write(text)
+        prompts = os.path.join(self.tasks, "models", "benchmarks", "pictures")
+        os.makedirs(prompts)
+        with open(os.path.join(prompts, "wave.md"), "w") as f:
+            f.write("Size: portrait\nImprove: yes\nCheck: Is someone waving?\nCheck: Is it a beach?\n\n"
+                    "A man waving on a beach.\n")
+        self.clock += 3600
+        self.d.load_models()
+        self.assertIn("photo-xl", self.d.benchmarks_asked())
+        self.d.chosen_prompt_writer = "official"
+        drawn, improved = [], []
+        def fake_improve(settings, options, images, job, hands=False, finish=False, latents=None, **_):
+            improved.append(("hands" if hands else "finish", options["prompt"]))
+            made = self.made(job, f"improved{len(improved)}.png")
+            return {"files": [(images[0], made)], "notes": ["1 hand redrawn" if hands else "finished at 1248x1824"]}
+        with mock.patch.object(dispatch.media, "generate", self.stand_in(None, drawn, "drawn")), \
+             mock.patch.object(dispatch.media, "improve", fake_improve), \
+             mock.patch("dispatcher.picture_benchmarks.models.vision", return_value=("looker", "qwen2.5vl:7b")), \
+             mock.patch.object(self.d, "_not_in_ollama", return_value=""), \
+             mock.patch.object(self.d, "_ask_writer", return_value="1man, waving, beach, portrait"), \
+             mock.patch("dispatcher.picture_benchmarks.vision.check", return_value=[True, False]):
+            said = self.d.run_benchmark("photo-xl")
+        self.assertIn("done", said)
+        self.assertEqual([(d["prompt"], d["quality"], d["count"], d["size"]) for d in drawn],
+                         [("A man waving on a beach.", "full", "2", "832x1216"),
+                          ("1man, waving, beach, portrait", "full", "2", "832x1216"),
+                          ("A man waving on a beach.", "fast", "2", "832x1216")], "as written, rewritten, fast")
+        self.assertEqual(improved, [("hands", "A man waving on a beach."), ("finish", "A man waving on a beach.")])
+        runs = [n for n in os.listdir(os.path.join(self.tasks, "models", "benchmarks")) if n.startswith("photo-xl ")]
+        self.assertEqual(len(runs), 1)
+        home = os.path.join(self.tasks, "models", "benchmarks", runs[0])
+        self.assertIn("wave written seed 1.png", os.listdir(os.path.join(home, "pictures")))
+        details = open(os.path.join(home, "results.md")).read()
+        self.assertIn("**Rewritten**: `1man, waving, beach, portrait`", details)
+        self.assertIn("- Is someone waving? yes, yes", details)
+        self.assertIn("- Is it a beach? no, no", details)
+        self.assertIn("**Fix hands** on the first picture as written", details)
+        written = open(note).read()
+        self.assertIn("- [ ] Benchmark (", written, "unticked")
+        self.assertIn("| Date | Suite | Checks as written | Checks rewritten | Checks fast |", written)
+        row = [l for l in written.splitlines() if l.startswith(f"| {runs[0][len('photo-xl '):]} |")]
+        self.assertEqual(len(row), 1)
+        self.assertIn("| 2/4 | 2/4 | 2/4 |", row[0])
+        sample = open(os.path.join(prompts, "wave.md")).read()
+        self.assertIn("## Samples", sample)
+        self.assertIn("|160]]", sample)
+        import grading
+        self.assertEqual(grading.picture_prompts(prompts)[0]["prompt"], "A man waving on a beach.",
+                         "the samples are never read as the prompt")
+
     def test_galleries_come_with_the_box_go_without_it_and_are_never_taken_for_notes(self):
         self.note("inbox", "plan.md", "Project: game\nModel: official\nPlan: x\n")
         self.d.once()
