@@ -17,6 +17,7 @@ import grading  # noqa: E402
 import models  # noqa: E402
 import prompt_writer  # noqa: E402
 from dispatcher.benchmarks import Benchmarks, ROW_HEAD  # noqa: E402
+from dispatcher.picture_benchmarks import PictureBenchmarks  # noqa: E402
 
 TABLE = f"{ROW_HEAD}\n| 2026-11-30 19.33 | 1 | 13/18 | library 0/5 | 0/4 | 4440 tok/s | 65.0 tok/s | 1k read, 1k written | 0.6 | x |"
 
@@ -234,6 +235,24 @@ class PicturesTest(unittest.TestCase):
             found = grading.picture_prompts(folder)
             self.assertTrue(all(p["checks"] and p["prompt"] and p["size"] for p in found))
             self.assertEqual([p["name"] for p in found if p["improve"]], ["waving"])
+
+    def test_a_run_where_some_could_not_be_made_says_so_in_its_row_and_details(self):
+        drawn = {"files": ["p/a.png", "p/b.png"], "text": "a cat", "checks": [[True, True], [True, False]],
+                 "questions": ["Cat?", "Red?"], "seconds": [40.0, 20.0], "sampling": [26.0, 26.0],
+                 "decoding": [1.0, 1.0], "steps": 26, "size": "832x1216"}
+        state = {"stamp": "2026-12-17 16.59", "suite": 1, "began": 0, "rewrites": {"cat": {"text": None, "problem": "x"}},
+                 "pictures": {"cat|written": drawn,
+                              "dog|written": {"files": [], "error": "ComfyUI failed: KSampler: OOM", "text": "a dog"},
+                              "cat|improve": {"hands": {"error": "no pose tracer"}}}}
+        me = types.SimpleNamespace(link=lambda path, shown=None: f"[[{shown}]]", model_link=lambda n: f"[[{n}]]")
+        for name in ("_picture_tally", "_picture_mean", "_picture_failures"):
+            setattr(me, name, getattr(PictureBenchmarks, name))
+        row = PictureBenchmarks.picture_row(me, "pony", state, "d/results.md", None)
+        self.assertTrue(row.startswith("| 2026-12-17 16.59 | 1, 2 failed | 3/4 |"), row)
+        text = PictureBenchmarks.picture_details(me, "pony", state, None)
+        self.assertIn("**2 could not be made**", text)
+        self.assertIn("`dog` as written; `cat` hands", text)
+        self.assertIn("It could not be drawn: ComfyUI failed: KSampler: OOM", text)
 
     def test_a_whole_prompt_is_rewritten_for_a_guide_and_a_bad_answer_is_not_used(self):
         done = prompt_writer.rewrite_prompt(lambda asked: "score_9, 1girl, red hair, glasses", "tags", "A woman with "

@@ -130,6 +130,9 @@ class PictureBenchmarks:
         size = grading.picture_size(prompt["size"], family)
         if size:
             options["size"] = size
+        # The vision model and the prompt writer leave the graphics card to the drawing: one left loaded there
+        # beside ComfyUI ran it out of memory, and a picture failed.
+        self._unload_models()
         marks, ready = [time.time()], {}
         gave_way, end_watch = self._picture_watch(job)
         try:
@@ -188,6 +191,7 @@ class PictureBenchmarks:
             kept = ({source: (drawn["latent"], {"model": name, "width": int(drawn["size"].split("x")[0]),
                                                  "height": int(drawn["size"].split("x")[1])})}
                     if hands and drawn.get("latent") else None)
+            self._unload_models()
             gave_way, end_watch = self._picture_watch(job)
             began = time.time()
             try:
@@ -236,6 +240,21 @@ class PictureBenchmarks:
                   for v in r.get(field) or []]
         return round(sum(values) / len(values), 1) if values else None
 
+    @staticmethod
+    def _picture_failures(state):
+        """What could not be made: [(the prompt, what, why)], drawings and improve passes alike. A run with any is
+        not comparable, total for total, with one without: the row says how many."""
+        found = []
+        for drawn, result in state["pictures"].items():
+            key, version = drawn.split("|")
+            if version == "improve":
+                found += [(key, part, r["error"]) for part, r in result.items() if isinstance(r, dict) and r.get("error")]
+                if result.get("error"):
+                    found.append((key, "improve", result["error"]))
+            elif result.get("error"):
+                found.append((key, dict((v, said) for v, _, said in VERSIONS).get(version, version), result["error"]))
+        return found
+
     def picture_row(self, name, state, details, failed):
         def tally(version):
             passed, asked = self._picture_tally(state, version)
@@ -249,7 +268,9 @@ class PictureBenchmarks:
             return (f"{found[0]['seconds']} s" if found and "seconds" in found[0] else
                     "could not" if found else "-")
         hours = round((time.time() - state["began"]) / 3600, 1)
-        return (f"| {state['stamp']} | {state['suite']}{' (stopped)' if failed else ''} | {tally('written')} "
+        missing = len(self._picture_failures(state))
+        return (f"| {state['stamp']} | {state['suite']}{' (stopped)' if failed else ''}"
+                f"{f', {missing} failed' if missing else ''} | {tally('written')} "
                 f"| {tally('rewritten')} | {tally('fast')} | {f'{each} s' if each else '?'} | {step} "
                 f"| {improved('hands')} | {improved('finish')} | {hours} | {self.link(details, 'details')} |")
 
@@ -264,6 +285,11 @@ class PictureBenchmarks:
                     "`Prompt guide:`. " if writer else "No prompt was rewritten: there was no Prompt writer, or the "
                     "model's note has no `Prompt guide:`. ")
                  + (f"**Stopped early: {failed}.**" if failed else ""), "", "## In all", ""]
+        missing = self._picture_failures(state)
+        if missing:
+            lines.append(f"- **{len(missing)} could not be made**, so the checks passed are out of fewer pictures "
+                         "than a run where all were: " + "; ".join(f"`{key}` {what}" for key, what, _ in missing)
+                         + ". Why is said under each.")
         for version, _, said in VERSIONS:
             passed, asked = self._picture_tally(state, version)
             if asked:

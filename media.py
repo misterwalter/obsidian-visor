@@ -819,6 +819,17 @@ def timing_said(stages, steps=None):
     return ", ".join(parts)
 
 
+def comfy_error(messages):
+    """What went wrong, from the messages ComfyUI keeps of a workflow that failed: the node, the error's kind and its
+    message, without the inputs it also keeps (whole tensors, thousands of characters of zeros)."""
+    for event, data in messages or []:
+        if event == "execution_error" and isinstance(data, dict):
+            said = f"{data.get('node_type') or 'a node'} ({data.get('node_id')}): {data.get('exception_type') or 'error'}"
+            message = str(data.get("exception_message") or "").strip()
+            return (said + (f": {message}" if message else ""))[:800]
+    return json.dumps(messages)[-800:]
+
+
 class _Previews(threading.Thread):
     """What ComfyUI tells visor while it draws, over its websocket: how far the picture has got
     (step, of steps) and a preview of it as it stands. With `--preview-method auto` the preview is a
@@ -1338,7 +1349,7 @@ class _comfy_server:
                 self.stages = stage_times(self.previews.marks if self.previews else [])
                 state = entry.get("status") or {}
                 if state.get("status_str") == "error":
-                    raise MediaError("ComfyUI failed: " + json.dumps(state.get("messages"))[-800:])
+                    raise MediaError("ComfyUI failed: " + comfy_error(state.get("messages")))
                 break
             step = self.previews.step if self.previews else None
             if on_progress and step and step[0] is not None and step != last:

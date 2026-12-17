@@ -1172,5 +1172,18 @@ class MediaTest(unittest.TestCase):
         return MediaJobs._timed(timings, steps)
 
 
+class ComfyErrorTest(unittest.TestCase):
+    def test_a_failure_is_said_by_its_node_kind_and_message_without_the_inputs_comfyui_keeps(self):
+        messages = [["execution_start", {"prompt_id": "x"}],
+                    ["execution_error", {"node_id": "sampler", "node_type": "KSampler",
+                                         "exception_type": "torch.OutOfMemoryError",
+                                         "exception_message": "CUDA out of memory. Tried to allocate 20.00 MiB",
+                                         "current_inputs": {"latent_image": ["0., " * 5000]}}]]
+        said = media.comfy_error(messages)
+        self.assertEqual(said, "KSampler (sampler): torch.OutOfMemoryError: CUDA out of memory. Tried to allocate "
+                               "20.00 MiB")
+        self.assertLessEqual(len(media.comfy_error([["execution_interrupted", {"x": "y" * 5000}]])), 800)
+
+
 if __name__ == "__main__":
     unittest.main()
