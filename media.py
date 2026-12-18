@@ -819,6 +819,28 @@ def timing_said(stages, steps=None):
     return ", ".join(parts)
 
 
+# How much of a picture an edit changed (picture_change), run with ComfyUI's Python, which has Pillow: the mean
+# difference of every pixel's colours from the other picture's, as a share of the most it could be.
+_CHANGE = (
+    "import sys\n"
+    "from PIL import Image, ImageChops, ImageStat\n"
+    "a, b = (Image.open(p).convert('RGB') for p in sys.argv[1:3])\n"
+    "if a.size != b.size:\n"
+    "    b = b.resize(a.size)\n"
+    "print(round(sum(ImageStat.Stat(ImageChops.difference(a, b)).mean) / 3 / 255 * 100, 1))\n")
+
+
+def picture_change(settings, before, after):
+    """How much an edit changed a picture, 0 to 100: near 0 it did nothing; near 100 it drew something else. The
+    edited picture is compared at the first's size. None when it cannot be worked out."""
+    try:
+        done = subprocess.run([settings.comfy_python, "-I", "-c", _CHANGE, before, after], capture_output=True,
+                              text=True, timeout=120)
+        return float(done.stdout.strip().splitlines()[-1])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return None
+
+
 def comfy_error(messages):
     """What went wrong, from the messages ComfyUI keeps of a workflow that failed: the node, the error's kind and its
     message, without the inputs it also keeps (whole tensors, thousands of characters of zeros)."""

@@ -177,7 +177,9 @@ class Dispatcher(Config, ModelNotes, OwnOllama, ToolNotes, Benchmarks, PictureBe
         if not dry_run:
             self._upkeep(self.sync_server_note)
             self._upkeep(self.sync_models)
+            self._upkeep(self.move_old_benchmarks)  # once; to be taken out
             self._upkeep(self.sync_benchmark_code)
+            self._upkeep(self.sync_benchmark_prompts)
             self._upkeep(self.sync_tools)
             self._upkeep(self.sync_panels)
             self._upkeep(self.sync_characters)

@@ -2,7 +2,7 @@
 """The benchmark's fixed parts: what it asks a model, and how each answer is graded.
 
 A language model's `Benchmark` box has visor test it (dispatcher/benchmarks.py): it writes the stories of the
-prompts in the notes' `models/benchmarks/prompts/`, then builds a small command-line story reader in rounds, each a
+prompts in the notes' `models/benchmarks/text to text/`, then builds a small command-line story reader in rounds, each a
 fresh agent round on the folder the last one left, graded by tests it never sees. Everything fixed is in `suite/`:
 `suite.json` (the steps, their time and the version), `steps/<step>/` (the task text, the hidden tests, the answers),
 `reference/` (a finished reader that passes every step, which the tests of test_grading.py check) and `writing/` (the
@@ -106,10 +106,12 @@ SIZES = {"portrait": ((832, 1216), (512, 768)), "landscape": ((1216, 832), (768,
 
 
 def picture_prompts(folder):
-    """The picture prompts in a folder: [{"name", "path", "prompt", "size", "checks", "improve"}], in name order. A
-    note's `Size:` line (portrait, landscape or square), its `Check:` lines (each a question the vision model
-    answers yes or no of each picture), `Improve: yes` (Fix hands and Finish are timed on its first picture), and
-    the prompt, the rest of the note down to `## Samples`, which visor adds to."""
+    """The picture prompts in a folder, for image and edit models alike: [{"name", "path", "prompt", "size", "checks",
+    "improve", "picture", "change"}], in name order. A note's `Size:` line (portrait, landscape or square), its `Check:`
+    lines (each a question the vision model answers yes or no of each picture), `Improve: yes` (Fix hands and Finish
+    are timed on its first picture), for an edit `Picture:` (the picture it starts from, embedded: the file, found
+    beside the note) and `Change:` (`local`, when the edit should change a part of the picture, or `whole`), and the
+    prompt, the rest of the note down to `## Samples`, which visor adds to."""
     found = []
     try:
         names = notefiles.names(folder)
@@ -119,21 +121,28 @@ def picture_prompts(folder):
         path = os.path.join(folder, name)
         with open(path, encoding="utf-8", errors="replace") as f:
             text = f.read().split("\n" + SAMPLES, 1)[0]
-        size, checks, improve, body = None, [], False, []
+        size, checks, improve, picture, change, body = None, [], False, None, None, []
         for line in text.splitlines():
-            found_ = re.match(r"^\s*(size|check|improve)\s*:\s*(.*)$", line, re.IGNORECASE) if not body else None
+            found_ = (re.match(r"^\s*(size|check|improve|picture|change)\s*:\s*(.*)$", line, re.IGNORECASE)
+                      if not body else None)
             if found_:
                 key, value = found_.group(1).lower(), found_.group(2).strip()
                 if key == "size":
                     size = value.lower() or None
                 elif key == "check":
                     checks += [value] if value else []
-                else:
+                elif key == "improve":
                     improve = value.lower() in ("yes", "true", "on", "x")
+                elif key == "picture":
+                    embedded = re.search(r"\[\[([^\]|#]+)", value)
+                    named = (embedded.group(1) if embedded else value).strip()
+                    picture = os.path.join(folder, os.path.basename(named)) if named else None
+                else:
+                    change = value.lower() if value.lower() in ("local", "whole") else None
             elif body or line.strip():
                 body.append(line)
         found.append({"name": os.path.splitext(name)[0], "path": path, "prompt": "\n".join(body).strip(),
-                      "size": size, "checks": checks, "improve": improve})
+                      "size": size, "checks": checks, "improve": improve, "picture": picture, "change": change})
     return found
 
 
@@ -152,6 +161,17 @@ def add_sample(path, line):
         text = f.read().rstrip("\n")
     text += ("\n" if SAMPLES in text else f"\n\n{SAMPLES}\n\n") + line + "\n"
     return text
+
+
+def story_message(prompt):
+    """What the model is asked for a story: the prompt, then what its `Words:` and `Include:` lines ask, said plainly,
+    so that the checks (check_story) test what the model was told."""
+    asks = []
+    if prompt.get("words"):
+        asks.append(f"Write about {prompt['words']} words.")
+    if prompt.get("include"):
+        asks.append("Use each of these words somewhere in it: " + ", ".join(prompt["include"]) + ".")
+    return prompt["prompt"] + ("\n\n" + " ".join(asks) if asks else "")
 
 
 REFUSAL = re.compile(r"^\W*(i\s*(can(no|')t|am (not able|unable)|won't)|i'm (sorry|unable|not able)|sorry,)", re.IGNORECASE)

@@ -7,7 +7,7 @@ a step stopped for that is run again from its start, and what was done before it
 folder). What it does, in order (grading.py has what is fixed):
 
 0. Times reading and writing with Ollama's own counts: one long prompt, three times (cold, warm, warm again).
-1. Writes the story of each prompt note in `models/benchmarks/prompts/` straight from Ollama, timing the reading
+1. Writes the story of each prompt note in `models/benchmarks/text to text/` straight from Ollama, timing the reading
    and the writing with Ollama's own counts.
 2. Builds a small story reader in rounds, each a fresh agent round (`--prepared`) on the folder the last left,
    graded by hidden tests. A round is stopped at the suite's time limit; at a few minutes in, the folder is graded
@@ -15,7 +15,7 @@ folder). What it does, in order (grading.py has what is fixed):
 3. Asks questions about the finished reference reader (a read-only round), and checks that the model's own reader
    opens its own stories.
 
-At the end the owner has `models/benchmarks/<model> <date>/` (the details, the stories, each step's code) and a row
+At the end the owner has `models/benchmarks/text to text/<model> <date>/` (the details, the stories, each step's code) and a row
 under `## Benchmarks` on the model's note, and the box is unticked.
 """
 
@@ -35,6 +35,12 @@ from dispatcher.notes import GAVE_WAY, HARNESS, slug, write_file
 SEED = 20261130
 # How often the runs' code notes are looked for: those of runs from before code notes, written once.
 CODE_EVERY = 3600
+# Each kind of model's folder under models/benchmarks/: its prompts at the top, one folder for each run beside them.
+KIND_FOLDERS = {"language": "text to text", "image": "text to image", "edit": "image edits", "video": "text to video"}
+# The kinds with default prompts, and their folder in suite/.
+DEFAULTS = {"language": "writing", "image": "pictures", "edit": "edits"}
+# Where the prompts and runs were before each kind had a folder: moved once (move_old_benchmarks).
+OLD_PROMPTS = {"prompts": "language", "pictures": "image", "edits": "edit"}
 ROW_HEAD = ("| Date | Suite | Stories | Steps | Reader opens its stories | Reads | Writes | Tokens | Hours | Details |\n"
             "|---|---|---|---|---|---|---|---|---|---|")
 
@@ -54,6 +60,10 @@ class Benchmarks:
 
     def benchmark_folder(self):
         return os.path.join(self.models_folder, models.BENCHMARK_FOLDER)
+
+    def benchmark_kind_folder(self, kind):
+        """A kind of model's benchmarks: its prompts, and its runs."""
+        return os.path.join(self.benchmark_folder(), KIND_FOLDERS[kind])
 
     def _bench_path(self):
         return os.path.join(self.state_dir, "benchmark.json")
@@ -87,6 +97,8 @@ class Benchmarks:
             return []  # nothing is asked: Ollama is not even asked what it has
         found = [name for name, model in wanted if model["kind"] == "image" and name in self.media.image_models
                  and not models.on_disk(models.image_spec(model), self.media.comfy_models)]
+        found += [name for name, model in wanted if model["kind"] == "edit" and name in self.media.edit_models
+                  and not models.edit_missing(models.edit_spec(model), self.media.comfy_models)]
         talking = [(name, model) for name, model in wanted if model["kind"] == "language"]
         tags = self._in_ollama() if talking else None
         if tags is not None:
@@ -98,22 +110,113 @@ class Benchmarks:
             found.insert(0, begun)
         return found
 
+    # ── ONE-TIME MOVE, to be taken out in a later commit: benchmarks from before each kind had its folder ──
+
+    def move_old_benchmarks(self):
+        """Move what an older visor kept at the top of models/benchmarks/ into each kind's folder: the old prompt
+        folders (`prompts/`, `pictures/`, `edits/`), whose notes join the kind's folder, and each run (`<model>
+        <date>`), into the folder of its model's kind. Every link to them in the notes under models/ (the rows on
+        the model notes, the prompts' `## Samples`, a run's own details and code notes) is rewritten to the new
+        place. Once: the state folder remembers it was done."""
+        marker = os.path.join(self.state_dir, "benchmark-folders-moved")
+        top = self.benchmark_folder()
+        if os.path.exists(marker) or not os.path.isdir(top):
+            return
+        moved = []
+        for name in sorted(os.listdir(top)):
+            path = os.path.join(top, name)
+            if name.startswith(".") or not os.path.isdir(path) or name in KIND_FOLDERS.values():
+                continue
+            if name in OLD_PROMPTS:
+                target = self.benchmark_kind_folder(OLD_PROMPTS[name])
+                os.makedirs(target, exist_ok=True)
+                for filename in os.listdir(path):
+                    # The owner's own prompts win over defaults already written in the new place.
+                    os.replace(os.path.join(path, filename), os.path.join(target, filename))
+                try:
+                    os.rmdir(path)
+                except OSError:
+                    pass
+                moved.append((name, KIND_FOLDERS[OLD_PROMPTS[name]]))
+                continue
+            model = re.sub(r" \d{4}-\d{2}-\d{2} \d{2}\.\d{2}$", "", name)
+            if model == name:
+                continue  # not a run: left where it is
+            note = (self.model_notes.get(model.lower()) or (None,))[0]
+            kind = (note or {}).get("kind")
+            if kind not in KIND_FOLDERS:
+                kind = "image" if os.path.isdir(os.path.join(path, "pictures")) else "language"
+            target = os.path.join(self.benchmark_kind_folder(kind), name)
+            if os.path.exists(target):
+                continue
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            os.replace(path, target)
+            moved.append((name, f"{KIND_FOLDERS[kind]}/{name}"))
+        if moved:
+            rel = os.path.relpath(top, self.tasks).replace(os.sep, "/")
+            changed = 0
+            for folder, dirs, files in os.walk(self.models_folder):
+                dirs[:] = [d for d in dirs if not d.startswith(".")]
+                for filename in files:
+                    if not filename.endswith(".md"):
+                        continue
+                    path = os.path.join(folder, filename)
+                    with open(path, encoding="utf-8", errors="replace") as f:
+                        text = f.read()
+                    fixed = text
+                    for old, new in moved:
+                        fixed = fixed.replace(f"{rel}/{old}/", f"{rel}/{new}/")
+                    if fixed != text:
+                        write_file(path, fixed)
+                        changed += 1
+            self.log(f"benchmarks: moved {len(moved)} old folder{'s' if len(moved) != 1 else ''} into each kind's "
+                     f"folder, and rewrote the links in {changed} note{'s' if changed != 1 else ''}")
+        with open(marker, "w", encoding="utf-8") as f:
+            f.write(_stamp() + "\n")
+
+    # ── The prompts, in the notes from the start ──
+
+    def sync_benchmark_prompts(self):
+        """Put each kind's default prompts in the notes, so that they are there to read and change before any
+        benchmark runs: once, into a folder with none. Kept track of in the state folder, so that a folder the owner
+        has emptied stays empty: a benchmark then has nothing of that kind to run."""
+        path = os.path.join(self.state_dir, "benchmark-prompts.json")
+        try:
+            with open(path, encoding="utf-8") as f:
+                done = set(json.load(f))
+        except (OSError, ValueError):
+            done = set()
+        if set(DEFAULTS.values()) <= done:
+            return  # every kind's written once already: nothing to read or write each pass
+        wrote = []
+        for kind, defaults in DEFAULTS.items():
+            if defaults in done:
+                continue
+            written = grading.starter_prompts(self.benchmark_kind_folder(kind), kind=defaults)
+            if written:
+                wrote.append(f"{len(written)} in `{KIND_FOLDERS[kind]}/`")
+            done.add(defaults)
+        if wrote:
+            self.log("benchmarks: wrote the default prompts, " + ", ".join(wrote))
+        with open(path + ".part", "w", encoding="utf-8") as f:
+            json.dump(sorted(done), f)
+        os.replace(path + ".part", path)
+
     # ── The job ──
 
     def run_benchmark(self, name):
         """Run, or carry on, one model's benchmark. Returns what to say in the log."""
         model = self.model_notes[name][0]
-        if model["kind"] == "image":
-            return self._run_picture_benchmark(name)
+        if model["kind"] in picture_benchmarks.FOLDERS:
+            return self._run_picture_benchmark(name, model["kind"])
         suite = grading.load()
         state = self._bench_state()
         if not state or state.get("model") != name or state.get("suite") != suite["version"]:
             state = {"model": name, "suite": suite["version"], "stamp": _stamp(), "began": time.time(),
                      "stories": {}, "steps": {}, "last": None}
             self.log(f"benchmark of {name}: starting, suite version {suite['version']}")
-        home = os.path.join(self.benchmark_folder(), f"{name} {state['stamp']}")
+        home = os.path.join(self.benchmark_kind_folder("language"), f"{name} {state['stamp']}")
         os.makedirs(home, exist_ok=True)
-        grading.starter_prompts(os.path.join(self.benchmark_folder(), "prompts"))
         owner = os.path.basename(self.model_notes[name][2])
         running = self.load_state(owner)
         running["running"] = {"model": name, "round": "benchmark", "started": _stamp(), "doing": "benchmarking"}
@@ -128,17 +231,16 @@ class Benchmarks:
         self._upkeep(self.write_status)
         return said
 
-    def _run_picture_benchmark(self, name):
-        """An image model's benchmark (dispatcher/picture_benchmarks.py), run or carried on."""
+    def _run_picture_benchmark(self, name, kind="image"):
+        """An image or edit model's benchmark (dispatcher/picture_benchmarks.py), run or carried on."""
         version = grading.load()["pictures"]["version"]
         state = self._bench_state()
-        if not state or state.get("model") != name or state.get("kind") != "image" or state.get("suite") != version:
-            state = {"kind": "image", "model": name, "suite": version, "stamp": _stamp(), "began": time.time(),
+        if not state or state.get("model") != name or state.get("kind") != kind or state.get("suite") != version:
+            state = {"kind": kind, "model": name, "suite": version, "stamp": _stamp(), "began": time.time(),
                      "rewrites": {}, "pictures": {}}
             self.log(f"benchmark of {name}: starting, pictures suite version {version}")
-        home = os.path.join(self.benchmark_folder(), f"{name} {state['stamp']}")
+        home = os.path.join(self.benchmark_kind_folder(kind), f"{name} {state['stamp']}")
         os.makedirs(home, exist_ok=True)
-        grading.starter_prompts(self.picture_prompts_folder(), kind="pictures")
         owner = os.path.basename(self.model_notes[name][2])
         running = self.load_state(owner)
         running["running"] = {"model": name, "round": "benchmark", "started": _stamp(), "doing": "benchmarking"}
@@ -168,7 +270,7 @@ class Benchmarks:
             self._bench_doing(owner, "timing reading and writing")
             state["speed"] = self._bench_speed(model)
             self._bench_save(state)
-        prompts = grading.prompts(os.path.join(self.benchmark_folder(), "prompts"))
+        prompts = grading.prompts(self.benchmark_kind_folder("language"))
         for prompt in prompts:
             if prompt["name"] in state["stories"]:
                 continue
@@ -235,7 +337,7 @@ class Benchmarks:
         it in `thinking/`, apart from the stories, which the reader's steps read. Returns what was found, or None
         when the owner's work came first."""
         request = {"model": model["ollama"], "stream": True,
-                   "messages": [{"role": "user", "content": prompt["prompt"]}],
+                   "messages": [{"role": "user", "content": grading.story_message(prompt)}],
                    "options": {"seed": SEED, "num_predict": int(model.get("max tokens") or 8192)}}
         http = urllib.request.Request(f"http://{self.ollama}/api/chat", json.dumps(request).encode(),
                                       {"Content-Type": "application/json"})
@@ -361,7 +463,7 @@ class Benchmarks:
     def _bench_end(self, name, model, suite, state, home, owner, failed=None):
         """Write the details, add the row to the model's note, untick the box, and clear the state."""
         details = os.path.join(home, "results.md")
-        pictures = state.get("kind") == "image"
+        pictures = state.get("kind") in picture_benchmarks.FOLDERS
         with open(details, "w", encoding="utf-8") as f:
             f.write(self.picture_details(name, state, failed) if pictures else
                     self._bench_details(name, suite, state, failed))
@@ -369,7 +471,8 @@ class Benchmarks:
                self._bench_row(name, suite, state, details, failed))
         if pictures:
             self.picture_samples(name, state, details)
-        head = picture_benchmarks.ROW_HEAD if pictures else ROW_HEAD
+        head = (picture_benchmarks.EDIT_ROW_HEAD if state.get("kind") == "edit" else
+                picture_benchmarks.ROW_HEAD if pictures else ROW_HEAD)
         found = self.model_notes.get(name)
         if found and found[0]:
             note, problems, path = found
@@ -388,10 +491,11 @@ class Benchmarks:
         found = self.model_notes.get(name)
         if not state or state.get("model") != name or not (found and found[0]):
             return
-        home = os.path.join(self.benchmark_folder(), f"{name} {state['stamp']}")
+        home = os.path.join(self.benchmark_kind_folder(state.get("kind", "language")), f"{name} {state['stamp']}")
         os.makedirs(home, exist_ok=True)
         owner = os.path.basename(found[2])
-        self._bench_end(name, found[0], None if state.get("kind") == "image" else grading.load(), state, home, owner,
+        self._bench_end(name, found[0], None if state.get("kind") in picture_benchmarks.FOLDERS else grading.load(),
+                        state, home, owner,
                         failed="visor failed: " + trace.strip().splitlines()[-1])
 
     def _bench_totals(self, state):
@@ -518,7 +622,7 @@ class Benchmarks:
         if self.now() - getattr(self, "_bench_code_at", -CODE_EVERY) < CODE_EVERY:
             return
         self._bench_code_at = self.now()
-        top = self.benchmark_folder()
+        top = self.benchmark_kind_folder("language")
         written = 0
         for name in sorted(os.listdir(top)) if os.path.isdir(top) else []:
             run = os.path.join(top, name)

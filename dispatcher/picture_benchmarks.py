@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
-"""An image model's benchmark: what a ticked `Benchmark` box on an image model's note runs (dispatcher/benchmarks.py
-queues it and writes it up the same way as a language model's).
+"""An image or edit model's benchmark: what a ticked `Benchmark` box on such a model's note runs
+(dispatcher/benchmarks.py queues it and writes it up the same way as a language model's).
 
-For each picture prompt in the notes' `models/benchmarks/pictures/` (grading.picture_prompts), with the same two
+An edit model's goes the same way, through the edit prompts in `models/benchmarks/image edits/`: each names the picture it
+starts from (`Picture:`, beside it), and whether the edit should change a part of it or the whole (`Change:`). Each
+edit is made as written, rewritten and fast, checked by the vision model, and measured for how much of the picture
+it changed (media.picture_change): an edit that changes nothing, or that redraws a picture it was asked to touch up,
+shows there. There is no Fix hands or Finish for an edit.
+
+For each picture prompt in the notes' `models/benchmarks/text to image/` (grading.picture_prompts), with the same two
 seeds for every model:
 
 1. The prompt as the owner wrote it, at full quality.
@@ -31,6 +37,10 @@ import vision
 from dispatcher.notes import slug, write_file
 
 SEED = 20261130
+# The kinds of model benchmarked here, and the folder of their default prompts in suite/.
+FOLDERS = {"image": "pictures", "edit": "edits"}
+EDIT_ROW_HEAD = ("| Date | Suite | Checks as written | Checks rewritten | Checks fast | Changed, local | Changed, whole "
+                 "| Seconds an edit | Hours | Details |\n|---|---|---|---|---|---|---|---|---|---|")
 ROW_HEAD = ("| Date | Suite | Checks as written | Checks rewritten | Checks fast | Seconds a picture | A step "
             "| Fix hands | Finish | Hours | Details |\n|---|---|---|---|---|---|---|---|---|---|---|")
 # The versions of a prompt drawn: (key, quality, said as).
@@ -44,13 +54,14 @@ def _sum(stages, names):
 class PictureBenchmarks:
     """Mixed into Dispatcher (dispatch.py): its methods share the Dispatcher's settings and state."""
 
-    def picture_prompts_folder(self):
-        return os.path.join(self.benchmark_folder(), "pictures")
+    def picture_prompts_folder(self, kind="image"):
+        return self.benchmark_kind_folder(kind)
 
     def _picture_go(self, name, state, home, owner):
-        """Draw, check and time everything still to do; None when the owner's work came first, else the state as it
-        ends (written up by _bench_end)."""
-        spec = self.media.image_models[name]
+        """Draw (or edit), check and time everything still to do; None when the owner's work came first, else the
+        state as it ends (written up by _bench_end)."""
+        kind = state.get("kind", "image")
+        spec = (self.media.edit_models if kind == "edit" else self.media.image_models)[name]
         family, seeds = spec["kind"], grading.load()["pictures"]["seeds"]
         guide, writer = (spec.get("guide") or "").strip(), self.prompt_writer
         seer, tag = models.vision(self.model_notes)
@@ -58,10 +69,16 @@ class PictureBenchmarks:
             seer, tag = None, None
         state.setdefault("seer", seer)
         state.setdefault("writer", writer if guide else None)
-        for prompt in grading.picture_prompts(self.picture_prompts_folder()):
-            if not prompt["prompt"]:
+        for prompt in grading.picture_prompts(self.picture_prompts_folder(kind)):
+            if not prompt["prompt"] or (kind == "edit" and not prompt["picture"]):
                 continue
             key = prompt["name"]
+            if kind == "edit" and not os.path.isfile(prompt["picture"]):
+                # Said once, as written, and nothing else tried: no version of the edit has a picture to start from.
+                state["pictures"].setdefault(f"{key}|written", {
+                    "files": [], "text": prompt["prompt"],
+                    "error": f"its picture, `{os.path.basename(prompt['picture'])}`, is not beside the prompt note"})
+                continue
             if key not in state["rewrites"]:
                 if not writer or not guide:
                     state["rewrites"][key] = {"text": None, "problem": ("no Prompt writer is chosen in VISOR.md"
@@ -83,12 +100,17 @@ class PictureBenchmarks:
                 text = prompt["prompt"] if version != "rewritten" else state["rewrites"][key]["text"]
                 if version == "rewritten" and not text:
                     continue
-                if version == "fast" and not (spec.get("fast") and family == "sdxl"):
+                if version == "fast" and not (spec.get("fast_lora") if kind == "edit" else
+                                              spec.get("fast") and family == "sdxl"):
                     continue
-                self._bench_doing(owner, f"drawing `{key}` {said}")
-                result = self._picture_draw(name, prompt, text, quality, family, seeds, version, home)
+                self._bench_doing(owner, f"{'editing' if kind == 'edit' else 'drawing'} `{key}` {said}")
+                result = self._picture_draw(name, prompt, text, quality, family, seeds, version, home, kind)
                 if result is None:
                     return None
+                if kind == "edit" and result.get("files"):
+                    result["changed"] = [media.picture_change(self.media, prompt["picture"],
+                                                              os.path.join(self.tasks, f)) for f in result["files"]]
+                    result["change"] = prompt["change"]
                 if tag and prompt["checks"]:
                     self._bench_doing(owner, f"checking `{key}` {said} with {seer}")
                     result["questions"] = prompt["checks"]
@@ -97,8 +119,8 @@ class PictureBenchmarks:
                 state["pictures"][drawn] = result
                 self._bench_save(state)
             improving = f"{key}|improve"
-            if (prompt["improve"] and improving not in state["pictures"] and f"{key}|written" in state["pictures"]
-                    and family in media.IMPROVES):
+            if (kind == "image" and prompt["improve"] and improving not in state["pictures"]
+                    and f"{key}|written" in state["pictures"] and family in media.IMPROVES):
                 self._bench_doing(owner, f"timing Fix hands and Finish on `{key}`")
                 result = self._picture_improve(name, prompt, state["pictures"][f"{key}|written"], home, tag)
                 if result is None:
@@ -120,24 +142,34 @@ class PictureBenchmarks:
         threading.Thread(target=watch, daemon=True).start()
         return gave_way, done.set
 
-    def _picture_draw(self, name, prompt, text, quality, family, seeds, version, home):
-        """One version of a prompt, at each seed, kept in the run's `pictures/`. None when it gave way."""
+    def _picture_draw(self, name, prompt, text, quality, family, seeds, version, home, kind="image"):
+        """One version of a prompt, at each seed, kept in the run's `pictures/`: drawn, or for an edit model, made
+        from the prompt's picture. None when it gave way."""
         job = os.path.join(self.media.work, f"bench-{slug(name)}-{slug(prompt['name'])}-{version}")
         shutil.rmtree(job, ignore_errors=True)
         os.makedirs(job)
-        options = {"model": name, "prompt": text, "quality": quality, "seed": str(SEED), "count": str(seeds),
-                   "decoder": self.media.full_decoder}
-        size = grading.picture_size(prompt["size"], family)
-        if size:
-            options["size"] = size
+        options = {"model": name, "prompt": text, "quality": quality, "seed": str(SEED), "count": str(seeds)}
+        if kind == "image":
+            options["decoder"] = self.media.full_decoder
+            size = grading.picture_size(prompt["size"], family)
+            if size:
+                options["size"] = size
+        elif not os.path.isfile(prompt["picture"] or ""):
+            shutil.rmtree(job, ignore_errors=True)
+            return {"files": [], "text": text, "error": f"its picture, `{os.path.basename(prompt['picture'] or '')}`, "
+                                                        "is not beside the prompt note"}
         # The vision model and the prompt writer leave the graphics card to the drawing: one left loaded there
         # beside ComfyUI ran it out of memory, and a picture failed.
         self._unload_models()
         marks, ready = [time.time()], {}
         gave_way, end_watch = self._picture_watch(job)
         try:
-            result = media.generate(self.media, options, job, on_ready=lambda s: ready.update(seconds=s),
+            if kind == "edit":
+                result = media.edit(self.media, options, [prompt["picture"]], job,
                                     on_image=lambda path, seed, n: marks.append(time.time()))
+            else:
+                result = media.generate(self.media, options, job, on_ready=lambda s: ready.update(seconds=s),
+                                        on_image=lambda path, seed, n: marks.append(time.time()))
         except media.Stopped:
             result = None
         except media.MediaError as error:
@@ -160,8 +192,10 @@ class PictureBenchmarks:
         if result.get("latents") and result["latents"][0]:
             os.makedirs(os.path.dirname(latent), exist_ok=True)
             shutil.copyfile(result["latents"][0], latent)
-        out = {"files": kept, "text": text, "seeds": result["seeds"], "steps": result["spec"]["steps"],
-               "size": f"{result['spec']['width']}x{result['spec']['height']}", "ready_s": round(ready.get("seconds") or 0, 1),
+        made = result.get("spec") or {}
+        out = {"files": kept, "text": text, "seeds": result.get("seeds") or [], "steps": made.get("steps"),
+               "size": f"{made['width']}x{made['height']}" if made.get("width") else "its picture's size",
+               "ready_s": round(ready.get("seconds") or 0, 1),
                # The first picture's time includes ComfyUI starting: the wall time between pictures.
                "seconds": [round(b - a, 1) for a, b in zip(marks, marks[1:])],
                "sampling": [round(_sum(t, media.SAMPLING), 1) for t in result.get("timings") or []],
@@ -255,6 +289,13 @@ class PictureBenchmarks:
                 found.append((key, dict((v, said) for v, _, said in VERSIONS).get(version, version), result["error"]))
         return found
 
+    @staticmethod
+    def _picture_changed(state, change):
+        """The mean of how much the edits as written meant to change `local` or `whole` changed, or None."""
+        values = [c for d, r in state["pictures"].items() if d.endswith("|written") and r.get("change") == change
+                  for c in r.get("changed") or [] if c is not None]
+        return round(sum(values) / len(values), 1) if values else None
+
     def picture_row(self, name, state, details, failed):
         def tally(version):
             passed, asked = self._picture_tally(state, version)
@@ -269,6 +310,13 @@ class PictureBenchmarks:
                     "could not" if found else "-")
         hours = round((time.time() - state["began"]) / 3600, 1)
         missing = len(self._picture_failures(state))
+        if state.get("kind") == "edit":
+            local, whole = self._picture_changed(state, "local"), self._picture_changed(state, "whole")
+            return (f"| {state['stamp']} | {state['suite']}{' (stopped)' if failed else ''}"
+                    f"{f', {missing} failed' if missing else ''} | {tally('written')} | {tally('rewritten')} "
+                    f"| {tally('fast')} | {f'{local}%' if local is not None else '-'} "
+                    f"| {f'{whole}%' if whole is not None else '-'} | {f'{each} s' if each else '?'} | {hours} "
+                    f"| {self.link(details, 'details')} |")
         return (f"| {state['stamp']} | {state['suite']}{' (stopped)' if failed else ''}"
                 f"{f', {missing} failed' if missing else ''} | {tally('written')} "
                 f"| {tally('rewritten')} | {tally('fast')} | {f'{each} s' if each else '?'} | {step} "
@@ -302,6 +350,12 @@ class PictureBenchmarks:
         fast = self._picture_mean(state, "seconds", "fast")
         if fast:
             lines.append(f"- In fast mode: {fast} s a picture.")
+        if state.get("kind") == "edit":
+            for change, meant in (("local", "a part of the picture"), ("whole", "the whole picture")):
+                found = self._picture_changed(state, change)
+                if found is not None:
+                    lines.append(f"- The edits meant to change {meant} changed {found}% of it on average, as "
+                                 "written: near 0 is an edit that did nothing, near 100 a picture drawn afresh.")
         prompts = []
         for drawn in state["pictures"]:
             if drawn.split("|")[0] not in prompts:
@@ -315,6 +369,11 @@ class PictureBenchmarks:
                     if version == "rewritten" and rewrite.get("problem"):
                         lines += [f"Not drawn rewritten: {rewrite['problem']}.", ""]
                     continue
+                if state.get("kind") == "edit" and result.get("files") and version == "written":
+                    source = next((p["picture"] for p in grading.picture_prompts(self.picture_prompts_folder("edit"))
+                                   if p["name"] == key and p["picture"]), None)
+                    if source and os.path.exists(source):
+                        lines += [f"From: ![[{os.path.relpath(source, self.tasks).replace(os.sep, '/')}|300]]", ""]
                 lines += [f"**{said.capitalize()}**: `{result['text']}`"
                           + (f" (rewritten in {rewrite.get('seconds')} s)" if version == "rewritten" else ""), ""]
                 if result.get("error"):
@@ -324,6 +383,9 @@ class PictureBenchmarks:
                 times = ", ".join(f"{s} s" for s in result["seconds"])
                 lines += ["", f"{result['size']}, {result['steps']} steps: {times}"
                           + (f" (sampling {', '.join(f'{s} s' for s in result['sampling'])})" if result["sampling"] else "")
+                          + (f"; changed {', '.join('?' if c is None else f'{c}%' for c in result['changed'])} of the "
+                             f"picture (meant to change {'a part' if result.get('change') == 'local' else 'the whole'})"
+                             if result.get("changed") else "")
                           + ".", ""]
                 if result.get("checks"):
                     for i, question in enumerate(result.get("questions") or []):
@@ -349,7 +411,7 @@ class PictureBenchmarks:
 
     def picture_samples(self, name, state, details):
         """Each prompt note gains a line under `## Samples`: this model's pictures of it, for comparing by eye."""
-        for prompt in grading.picture_prompts(self.picture_prompts_folder()):
+        for prompt in grading.picture_prompts(self.picture_prompts_folder(state.get("kind", "image"))):
             files = [f for version, _, _ in VERSIONS
                      for f in (state["pictures"].get(f"{prompt['name']}|{version}") or {}).get("files") or []]
             if files:

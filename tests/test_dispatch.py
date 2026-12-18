@@ -4712,6 +4712,47 @@ class DispatchTest(unittest.TestCase):
         self.assertTrue(self.d.review)
         self.assertTrue(dispatch.Dispatcher(self.config, self.state, log=self.logged.append).review)
 
+    def test_the_benchmark_prompts_are_in_the_notes_from_the_start_and_an_emptied_folder_stays_empty(self):
+        self.d.once()
+        top = os.path.join(self.tasks, "models", "benchmarks")
+        self.assertEqual(sorted(os.listdir(os.path.join(top, "text to text"))), ["long.md", "medium.md", "short.md"])
+        self.assertIn("waving.md", os.listdir(os.path.join(top, "text to image")))
+        self.assertIn("cafe.jpg", os.listdir(os.path.join(top, "image edits")), "the edits' pictures come with them")
+        for name in os.listdir(os.path.join(top, "text to image")):
+            os.remove(os.path.join(top, "text to image", name))
+        self.d.once()
+        self.assertEqual(os.listdir(os.path.join(top, "text to image")), [], "the owner's choice: no picture prompts")
+        self.assertFalse(any("_gallery" in n for n in self.d.model_notes), "and none of them is a model")
+
+    def test_benchmarks_from_before_each_kind_had_a_folder_are_moved_once_and_their_links_follow(self):
+        top = os.path.join(self.tasks, "models", "benchmarks")
+        old_run = os.path.join(top, "official 2026-12-01 10.00")
+        os.makedirs(os.path.join(old_run, "stories"))
+        with open(os.path.join(old_run, "results.md"), "w") as f:
+            f.write("[[models/benchmarks/official 2026-12-01 10.00/stories/short|the story]]\n")
+        os.makedirs(os.path.join(top, "prompts"))
+        with open(os.path.join(top, "prompts", "short.md"), "w") as f:
+            f.write("Words: 10\n\nMy own story prompt.\n")
+        note = os.path.join(self.tasks, "models", "official.md")
+        with open(note) as f:
+            text = f.read()
+        with open(note, "w") as f:
+            f.write(text.rstrip("\n") + "\n\n## Benchmarks\n\n| Date | Details |\n|---|---|\n"
+                    "| 2026-12-01 10.00 | [[models/benchmarks/official 2026-12-01 10.00/results|details]] |\n")
+        self.d.once()
+        moved = os.path.join(top, "text to text", "official 2026-12-01 10.00")
+        self.assertTrue(os.path.isdir(moved))
+        self.assertFalse(os.path.exists(old_run))
+        self.assertEqual(open(os.path.join(top, "text to text", "short.md")).read(), "Words: 10\n\nMy own story prompt.\n",
+                         "the owner's own prompt, over the default")
+        self.assertFalse(os.path.exists(os.path.join(top, "prompts")))
+        self.assertIn("[[models/benchmarks/text to text/official 2026-12-01 10.00/results|details]]", open(note).read())
+        self.assertIn("[[models/benchmarks/text to text/official 2026-12-01 10.00/stories/short|",
+                      open(os.path.join(moved, "results.md")).read())
+        os.makedirs(os.path.join(top, "official 2026-12-02 10.00"))
+        self.d.once()
+        self.assertTrue(os.path.isdir(os.path.join(top, "official 2026-12-02 10.00")), "once only")
+
     def test_an_image_model_s_benchmark_draws_each_prompt_as_written_rewritten_and_fast_checks_and_times_them(self):
         self.give_image_models("photo-xl")
         self.d.once()  # the model notes written in visor's form
@@ -4720,7 +4761,8 @@ class DispatchTest(unittest.TestCase):
         text = text.replace("- [ ] Benchmark (", "- [x] Benchmark (").replace("Prompt guide:", "Prompt guide: tags, commas")
         with open(note, "w") as f:
             f.write(text)
-        prompts = os.path.join(self.tasks, "models", "benchmarks", "pictures")
+        prompts = os.path.join(self.tasks, "models", "benchmarks", "text to image")
+        shutil.rmtree(prompts)  # the defaults visor wrote, in place of this test's own
         os.makedirs(prompts)
         with open(os.path.join(prompts, "wave.md"), "w") as f:
             f.write("Size: portrait\nImprove: yes\nCheck: Is someone waving?\nCheck: Is it a beach?\n\n"
@@ -4747,9 +4789,9 @@ class DispatchTest(unittest.TestCase):
                           ("1man, waving, beach, portrait", "full", "2", "832x1216"),
                           ("A man waving on a beach.", "fast", "2", "832x1216")], "as written, rewritten, fast")
         self.assertEqual(improved, [("hands", "A man waving on a beach."), ("finish", "A man waving on a beach.")])
-        runs = [n for n in os.listdir(os.path.join(self.tasks, "models", "benchmarks")) if n.startswith("photo-xl ")]
+        runs = [n for n in os.listdir(prompts) if n.startswith("photo-xl ")]
         self.assertEqual(len(runs), 1)
-        home = os.path.join(self.tasks, "models", "benchmarks", runs[0])
+        home = os.path.join(prompts, runs[0])
         self.assertIn("wave written seed 1.png", os.listdir(os.path.join(home, "pictures")))
         details = open(os.path.join(home, "results.md")).read()
         self.assertIn("**Rewritten**: `1man, waving, beach, portrait`", details)
@@ -4768,6 +4810,43 @@ class DispatchTest(unittest.TestCase):
         import grading
         self.assertEqual(grading.picture_prompts(prompts)[0]["prompt"], "A man waving on a beach.",
                          "the samples are never read as the prompt")
+
+    def test_an_edit_model_s_benchmark_edits_each_picture_as_written_rewritten_and_fast_and_measures_the_change(self):
+        self.d.once()
+        self.assertIn("quick-edit", self.d.media.edit_models)
+        prompts = os.path.join(self.tasks, "models", "benchmarks", "image edits")
+        shutil.rmtree(prompts)  # the defaults visor wrote, in place of this test's own
+        os.makedirs(prompts)
+        with open(os.path.join(prompts, "cup.png"), "wb") as f:
+            f.write(b"png")
+        with open(os.path.join(prompts, "blue.md"), "w") as f:
+            f.write("Picture: ![[cup.png]]\nChange: local\nCheck: Is the cup blue?\n\nMake the cup blue.\n")
+        with open(os.path.join(prompts, "lost.md"), "w") as f:
+            f.write("Picture: ![[nowhere.png]]\nChange: whole\n\nPaint it.\n")
+        self.d.chosen_prompt_writer = "official"
+        self.d.media.edit_models["quick-edit"]["guide"] = "plain sentences"
+        edited = []
+        with mock.patch.object(dispatch.media, "edit", self.stand_in(None, edited, "edited")), \
+             mock.patch.object(dispatch.media, "picture_change", return_value=12.5), \
+             mock.patch("dispatcher.picture_benchmarks.models.vision", return_value=("looker", "qwen2.5vl:7b")), \
+             mock.patch.object(self.d, "_not_in_ollama", return_value=""), \
+             mock.patch.object(self.d, "_ask_writer", return_value="Change the cup's colour to blue."), \
+             mock.patch("dispatcher.picture_benchmarks.vision.check", return_value=[True]):
+            said = self.d.run_benchmark("quick-edit")
+        self.assertIn("done", said)
+        self.assertEqual([(e["prompt"], e["quality"], os.path.basename(e["pictures"][0]) if e["pictures"] else None)
+                          for e in edited],
+                         [("Make the cup blue.", "full", "cup.png"), ("Change the cup's colour to blue.", "full", "cup.png"),
+                          ("Make the cup blue.", "fast", "cup.png")], "as written, rewritten, and fast with its LoRA")
+        runs = [n for n in os.listdir(prompts) if n.startswith("quick-edit ")]
+        details = open(os.path.join(prompts, runs[0], "results.md")).read()
+        self.assertIn("changed 12.5%, 12.5% of the picture (meant to change a part)", details)
+        self.assertIn("From: ![[models/benchmarks/image edits/cup.png|300]]", details)
+        self.assertIn("its picture, `nowhere.png`, is not beside the prompt note", details)
+        written = self.read("models", "quick-edit.md")
+        self.assertIn("| Changed, local | Changed, whole |", written)
+        row = [l for l in written.splitlines() if l.startswith("| " + runs[0][len("quick-edit "):])][0]
+        self.assertIn(", 1 failed | 2/2 | 2/2 | 2/2 | 12.5% | - |", row, "the edit with no picture fails once")
 
     def test_galleries_come_with_the_box_go_without_it_and_are_never_taken_for_notes(self):
         self.note("inbox", "plan.md", "Project: game\nModel: official\nPlan: x\n")
@@ -5414,7 +5493,9 @@ class DispatchTest(unittest.TestCase):
         for name in os.listdir(folder):
             os.remove(os.path.join(folder, name))
         self.d.once()
-        self.assertEqual(sorted(os.listdir(folder)), sorted(os.listdir(os.path.join(dispatch.HERE, "examples", "models"))))
+        notes = sorted(n for n in os.listdir(folder) if os.path.isfile(os.path.join(folder, n)))
+        self.assertEqual(notes, sorted(os.listdir(os.path.join(dispatch.HERE, "examples", "models"))),
+                         "the starters, beside the benchmarks' folder of prompts")
         self.assertIn("small", self.d.models)
         self.assertEqual((self.d.media.default_image, self.d.media.default_edit), ("dreamshaper", "pix2pix"))
         self.d.once()

@@ -8,14 +8,22 @@ itself; it gives way to your own notes, and a step stopped for that is run again
 It measures on several axes at once, because none says enough: tests passed, tokens read and written, time,
 how the score grows with time, and speed. Nothing is turned into one number.
 
+## Where it all is
+
+`models/benchmarks/` has a folder for each kind of model: `text to text/` (language models), `text to image/`
+(image models), `image edits/` (edit models) and, later, `text to video/`. Each holds that kind's prompt notes at its
+top, which are yours to change, and a folder for each run, `<model> <date>/`. The default prompts are there from the
+start, written once: a folder you empty stays empty. (Benchmarks from before each kind had a folder are moved into
+them once, with every link to them.)
+
 ## What it does
 
-1. **Stories.** The model writes the story of each prompt note in `models/benchmarks/prompts/`: the notes
+1. **Stories.** The model writes the story of each prompt note in `models/benchmarks/text to text/`: the notes
    start with a short, a medium and a long one (`suite/writing/`), and are yours to edit, delete or add to, to
    set your own priorities. They stay in your notes, never in the repository. A prompt note is a `Words:` line
    (about how long), an `Include:` line (words the story must use), and the prompt. A script checks that the
    story is not empty or a refusal, is about as long as asked, uses the words, and does not loop. Whether it is
-   any good is for you to read: each is kept in `models/benchmarks/<model> <date>/stories/`. Written straight from
+   any good is for you to read: each is kept in `models/benchmarks/text to text/<model> <date>/stories/`. Written straight from
    Ollama, so its timings are Ollama's own: loading, reading the prompt, writing. A model that thinks first
    (its note's `Thinks`) does so here, and what it thought is kept in `thinking/`, apart from the stories, which
    the reader reads; the details link it, and say when the answer stopped at `Max tokens` rather than ending on
@@ -63,7 +71,7 @@ job. `visor-run.sh --prepared DIR` starts a round in a copy of a folder and keep
 ## Image models
 
 An image model's note has the `Benchmark` box too. Its benchmark draws each prompt note in
-`models/benchmarks/pictures/` (six to begin with, from `suite/pictures/`: a portrait, a person waving, counted
+`models/benchmarks/text to image/` (six to begin with, from `suite/pictures/`: a portrait, a person waving, counted
 objects and colours, a sign with a word, a stylized character, a landscape), each with the same two seeds for
 every model:
 
@@ -83,3 +91,19 @@ The row on the note: checks passed as written, rewritten and fast; seconds a pic
 includes ComfyUI starting); seconds a sampling step; Fix hands and Finish; hours. `results.md` has every picture,
 side by side, with its prompt, its timings and the vision model's answers, which can be wrong: look at the pictures.
 The job is `dispatcher/picture_benchmarks.py`; tests are in `test_benchmarks.py` and `test_dispatch.py`.
+
+## Edit models
+
+An edit model's note has the `Benchmark` box too. Its benchmark makes each edit in `models/benchmarks/image edits/`
+(seven to begin with, from `suite/edits/`, with the three pictures they start from: a cafe table, a portrait and a
+shop front, drawn for this by an image model): changing a colour, adding and removing something, changing an
+expression, moving a person into another scene, restyling the whole picture, and changing a word on a sign. Each is
+made as written, rewritten by the Prompt writer for the model's `Prompt guide:`, and fast when the model has a fast
+LoRA, with the same two seeds for every model.
+
+An edit note is a `Picture:` line (the picture, embedded, kept beside the note), a `Change:` line (`local` for an
+edit meant to change a part of the picture, `whole` for one meant to change all of it), `Check:` lines, and the
+instruction. Besides the vision model's answers, each edit is measured for how much of the picture it changed
+(`media.picture_change`, the mean difference of its pixels, worked out with ComfyUI's Python): an edit meant to be
+local that changes 0% did nothing, and one that changes a lot drew a new picture instead of editing the old. The
+row gives that for the local edits and the whole ones apart.

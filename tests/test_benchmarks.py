@@ -115,7 +115,7 @@ class CodeNoteTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.run = os.path.join(self.tmp.name, "models", "benchmarks", "qwen4a 2026-12-08 14.02")
+        self.run = os.path.join(self.tmp.name, "models", "benchmarks", "text to text", "qwen4a 2026-12-08 14.02")
         with open(os.path.join(grading.SUITE, "steps", "fix", "visible", "test_edges.py"), encoding="utf-8") as f:
             self.edges = f.read()
         put(self.run, {
@@ -132,7 +132,8 @@ class CodeNoteTest(unittest.TestCase):
         })
         self.logged = []
         self.me = types.SimpleNamespace(log=self.logged.append, now=lambda: 10_000.0,
-                                        benchmark_folder=lambda: os.path.dirname(self.run))
+                                        benchmark_folder=lambda: os.path.dirname(os.path.dirname(self.run)),
+                                        benchmark_kind_folder=lambda kind: os.path.dirname(self.run))
         root = self.tmp.name
         def link(path, shown=None):
             stem = os.path.relpath(path, root)[:-3]
@@ -162,14 +163,14 @@ class CodeNoteTest(unittest.TestCase):
         self.assertIn("`stories/`, the stories the model was given to read", first)
         for left_out in ("Once upon a time", ".hidden", ".pyc", "__pycache__"):
             self.assertNotIn(left_out, first)
-        self.assertIn("[[models/benchmarks/qwen4a 2026-12-08 14.02/results|the results]]", first)
+        self.assertIn("[[models/benchmarks/text to text/qwen4a 2026-12-08 14.02/results|the results]]", first)
 
     def test_earlier_runs_results_link_their_steps_code_and_nothing_is_written_twice(self):
         Benchmarks.sync_benchmark_code(self.me)
         self.assertEqual(self.logged, ["benchmarks: wrote 2 code notes, one beside each step's folder"])
         results = read(os.path.join(self.run, "results.md"))
-        self.assertIn("- [[models/benchmarks/qwen4a 2026-12-08 14.02/step 1 library (code)|step 1 library]]\n", results)
-        self.assertIn("- [[models/benchmarks/qwen4a 2026-12-08 14.02/step 2 pages (code)|step 2 pages]]\n", results)
+        self.assertIn("- [[models/benchmarks/text to text/qwen4a 2026-12-08 14.02/step 1 library (code)|step 1 library]]\n", results)
+        self.assertIn("- [[models/benchmarks/text to text/qwen4a 2026-12-08 14.02/step 2 pages (code)|step 2 pages]]\n", results)
         self.assertEqual(Benchmarks.benchmark_code(self.me, self.run), 0, "written once")
         self.me._bench_code_at = None
         del self.me._bench_code_at
@@ -253,6 +254,36 @@ class PicturesTest(unittest.TestCase):
         self.assertIn("**2 could not be made**", text)
         self.assertIn("`dog` as written; `cat` hands", text)
         self.assertIn("It could not be drawn: ComfyUI failed: KSampler: OOM", text)
+
+    def test_the_default_edits_come_with_their_pictures_and_each_says_what_it_should_change(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = os.path.join(root, "edits")
+            written = grading.starter_prompts(folder, kind="edits")
+            self.assertIn("cafe.jpg", written, "the pictures come with the prompts")
+            found = grading.picture_prompts(folder)
+            self.assertEqual(len(found), 7)
+            for prompt in found:
+                self.assertTrue(os.path.isfile(prompt["picture"]), prompt["name"])
+                self.assertIn(prompt["change"], ("local", "whole"), prompt["name"])
+                self.assertTrue(prompt["checks"] and prompt["prompt"], prompt["name"])
+
+    def test_how_much_an_edit_changed_is_measured_with_pillow(self):
+        try:
+            import PIL  # noqa: F401
+        except ImportError:
+            self.skipTest("this Python has no Pillow; ComfyUI's, which visor uses for this, has")
+        import media
+        settings = types.SimpleNamespace(comfy_python=sys.executable)
+        cafe, shop = (os.path.join(grading.SUITE, "edits", n) for n in ("cafe.jpg", "shop.jpg"))
+        self.assertEqual(media.picture_change(settings, cafe, cafe), 0.0)
+        self.assertGreater(media.picture_change(settings, cafe, shop), 5)
+        self.assertIsNone(media.picture_change(settings, cafe, os.path.join(grading.SUITE, "nothing.png")))
+
+    def test_a_story_s_length_and_words_are_told_to_the_model_as_well_as_checked(self):
+        prompt = {"prompt": "A ferry keeper's night.", "words": 300, "include": ["lantern", "river"]}
+        self.assertEqual(grading.story_message(prompt), "A ferry keeper's night.\n\nWrite about 300 words. Use each of "
+                                                        "these words somewhere in it: lantern, river.")
+        self.assertEqual(grading.story_message({"prompt": "Plain.", "words": None, "include": []}), "Plain.")
 
     def test_a_whole_prompt_is_rewritten_for_a_guide_and_a_bad_answer_is_not_used(self):
         done = prompt_writer.rewrite_prompt(lambda asked: "score_9, 1girl, red hair, glasses", "tags", "A woman with "
