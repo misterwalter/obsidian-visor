@@ -38,7 +38,11 @@ from dispatcher.notes import slug, write_file
 
 SEED = 20261130
 # The kinds of model benchmarked here, and the folder of their default prompts in suite/.
-FOLDERS = {"image": "pictures", "edit": "edits"}
+FOLDERS = {"image": "pictures", "edit": "edits", "video": "videos"}
+# How many frames of a clip are measured for how much it moves (spread evenly through it).
+SAMPLED_FRAMES = 8
+VIDEO_ROW_HEAD = ("| Date | Suite | Checks as written | Checks rewritten | Kept | Movement | First to last "
+                  "| Seconds a clip | A second of video | Hours | Details |\n|---|---|---|---|---|---|---|---|---|---|---|")
 EDIT_ROW_HEAD = ("| Date | Suite | Checks as written | Checks rewritten | Checks fast | Changed, local | Changed, whole "
                  "| Seconds an edit | Hours | Details |\n|---|---|---|---|---|---|---|---|---|---|")
 ROW_HEAD = ("| Date | Suite | Checks as written | Checks rewritten | Checks fast | Seconds a picture | A step "
@@ -61,8 +65,8 @@ class PictureBenchmarks:
         """Draw (or edit), check and time everything still to do; None when the owner's work came first, else the
         state as it ends (written up by _bench_end)."""
         kind = state.get("kind", "image")
-        spec = (self.media.edit_models if kind == "edit" else self.media.image_models)[name]
-        family, seeds = spec["kind"], grading.load()["pictures"]["seeds"]
+        spec = {"edit": self.media.edit_models, "video": self.media.video_models}.get(kind, self.media.image_models)[name]
+        family, seeds = spec.get("kind") or spec.get("family"), grading.load()["pictures"]["seeds"]
         guide, writer = (spec.get("guide") or "").strip(), self.prompt_writer
         seer, tag = models.vision(self.model_notes)
         if tag and self._not_in_ollama([seer], "vision"):
@@ -73,8 +77,8 @@ class PictureBenchmarks:
             if not prompt["prompt"] or (kind == "edit" and not prompt["picture"]):
                 continue
             key = prompt["name"]
-            if kind == "edit" and not os.path.isfile(prompt["picture"]):
-                # Said once, as written, and nothing else tried: no version of the edit has a picture to start from.
+            if prompt["picture"] and not os.path.isfile(prompt["picture"]):
+                # Said once, as written, and nothing else tried: no version has the picture it starts from.
                 state["pictures"].setdefault(f"{key}|written", {
                     "files": [], "text": prompt["prompt"],
                     "error": f"its picture, `{os.path.basename(prompt['picture'])}`, is not beside the prompt note"})
@@ -101,9 +105,9 @@ class PictureBenchmarks:
                 if version == "rewritten" and not text:
                     continue
                 if version == "fast" and not (spec.get("fast_lora") if kind == "edit" else
-                                              spec.get("fast") and family == "sdxl"):
+                                              kind == "image" and spec.get("fast") and family == "sdxl"):
                     continue
-                self._bench_doing(owner, f"{'editing' if kind == 'edit' else 'drawing'} `{key}` {said}")
+                self._bench_doing(owner, f"{ {'edit': 'editing', 'video': 'making'}.get(kind, 'drawing')} `{key}` {said}")
                 result = self._picture_draw(name, prompt, text, quality, family, seeds, version, home, kind)
                 if result is None:
                     return None
@@ -111,7 +115,20 @@ class PictureBenchmarks:
                     result["changed"] = [media.picture_change(self.media, prompt["picture"],
                                                               os.path.join(self.tasks, f)) for f in result["files"]]
                     result["change"] = prompt["change"]
-                if tag and prompt["checks"]:
+                result["tests"] = prompt["tests"]
+                if tag and kind == "video" and result.get("frames"):
+                    # A clip's checks are of where it arrives, its last frame; what it keeps, of its first, middle
+                    # and last: a keep holds only when it holds on all three.
+                    self._bench_doing(owner, f"checking `{key}` {said} with {seer}")
+                    result["questions"], result["keep_questions"] = prompt["checks"], prompt["keeps"]
+                    result["checks"] = [self._picture_check(tag, os.path.join(self.tasks, shown[-1]), prompt["checks"])
+                                        if prompt["checks"] else [] for shown in result["frames"]]
+                    result["keeps"] = []
+                    for shown in result["frames"]:
+                        each = [self._picture_check(tag, os.path.join(self.tasks, f), prompt["keeps"]) for f in shown]
+                        result["keeps"].append([all(marks[i] for marks in each) if None not in [m[i] for m in each]
+                                                else None for i in range(len(prompt["keeps"]))])
+                elif tag and prompt["checks"]:
                     self._bench_doing(owner, f"checking `{key}` {said} with {seer}")
                     result["questions"] = prompt["checks"]
                     result["checks"] = [self._picture_check(tag, os.path.join(self.tasks, f), prompt["checks"])
@@ -154,6 +171,9 @@ class PictureBenchmarks:
             size = grading.picture_size(prompt["size"], family)
             if size:
                 options["size"] = size
+        elif kind == "video":
+            if prompt["seconds"]:
+                options["seconds"] = prompt["seconds"]
         elif not os.path.isfile(prompt["picture"] or ""):
             shutil.rmtree(job, ignore_errors=True)
             return {"files": [], "text": text, "error": f"its picture, `{os.path.basename(prompt['picture'] or '')}`, "
@@ -167,6 +187,10 @@ class PictureBenchmarks:
             if kind == "edit":
                 result = media.edit(self.media, options, [prompt["picture"]], job,
                                     on_image=lambda path, seed, n: marks.append(time.time()))
+            elif kind == "video":
+                result = media.video(self.media, options, job, start=prompt["picture"],
+                                     on_ready=lambda s: ready.update(seconds=s),
+                                     on_video=lambda path, seed, n: marks.append(time.time()))
             else:
                 result = media.generate(self.media, options, job, on_ready=lambda s: ready.update(seconds=s),
                                         on_image=lambda path, seed, n: marks.append(time.time()))
@@ -182,12 +206,31 @@ class PictureBenchmarks:
         if "error" in result:
             shutil.rmtree(job, ignore_errors=True)
             return {"files": [], "error": result["error"], "text": text}
-        kept = []
+        kept, shown, movement, drift = [], [], [], []
         for n, made in enumerate(result["files"], start=1):
-            target = os.path.join(home, "pictures", f"{prompt['name']} {version} seed {n}.png")
+            folder = "videos" if kind == "video" else "pictures"
+            target = os.path.join(home, folder, f"{prompt['name']} {version} seed {n}{os.path.splitext(made)[1]}")
             os.makedirs(os.path.dirname(target), exist_ok=True)
             shutil.copyfile(made, target)
             kept.append(os.path.relpath(target, self.tasks))
+            frames = (result.get("frames") or [])[n - 1:n]
+            if kind == "video" and frames and frames[0]:
+                # Frames spread evenly through the clip: how much each differs from the one before (does it move?),
+                # and the last from the first (does it hold together?). Its first, middle and last are kept.
+                frames = frames[0]
+                picked = [frames[round(i * (len(frames) - 1) / (SAMPLED_FRAMES - 1))]
+                          for i in range(SAMPLED_FRAMES)] if len(frames) > 1 else frames
+                steps = [media.picture_change(self.media, a, b) for a, b in zip(picked, picked[1:])]
+                steps = [c for c in steps if c is not None]
+                movement.append(round(sum(steps) / len(steps), 1) if steps else None)
+                drift.append(media.picture_change(self.media, picked[0], picked[-1]))
+                three = []
+                for label, frame in (("first", picked[0]), ("middle", picked[len(picked) // 2]), ("last", picked[-1])):
+                    still = os.path.join(home, folder, "frames", f"{prompt['name']} {version} seed {n} {label}.png")
+                    os.makedirs(os.path.dirname(still), exist_ok=True)
+                    shutil.copyfile(frame, still)
+                    three.append(os.path.relpath(still, self.tasks))
+                shown.append(three)
         latent = os.path.join(self.state_dir, "bench-latents", f"{slug(prompt['name'])}-{version}.latent")
         if result.get("latents") and result["latents"][0]:
             os.makedirs(os.path.dirname(latent), exist_ok=True)
@@ -201,6 +244,8 @@ class PictureBenchmarks:
                "sampling": [round(_sum(t, media.SAMPLING), 1) for t in result.get("timings") or []],
                "decoding": [round(_sum(t, media.DECODING), 1) for t in result.get("timings") or []],
                "latent": latent if os.path.exists(latent) else None}
+        if kind == "video":
+            out.update(frames=shown, movement=movement, drift=drift, length=made.get("seconds"), fps=made.get("fps"))
         shutil.rmtree(job, ignore_errors=True)
         return out
 
@@ -269,6 +314,34 @@ class PictureBenchmarks:
         return passed, asked
 
     @staticmethod
+    def _picture_kept(state, version="written"):
+        """(keeps held, keeps asked) of a video benchmark's clips of one version."""
+        held = asked = 0
+        for drawn, result in state["pictures"].items():
+            if drawn.endswith("|" + version):
+                for marks in result.get("keeps") or []:
+                    held += sum(1 for m in marks if m)
+                    asked += len(marks)
+        return held, asked
+
+    @staticmethod
+    def _picture_by_test(state):
+        """{what a prompt tests: {version: (passed, asked)}}, every check and keep counted, in the prompts' order: the
+        summary by flaw. A prompt with no `Tests:` line counts under its own name."""
+        found = {}
+        for drawn, result in state["pictures"].items():
+            key, version = drawn.split("|")
+            if version == "improve":
+                continue
+            tests = result.get("tests") or key
+            passed, asked = found.setdefault(tests, {}).get(version, (0, 0))
+            for marks in (result.get("checks") or []) + (result.get("keeps") or []):
+                passed += sum(1 for m in marks if m)
+                asked += len(marks)
+            found[tests][version] = (passed, asked)
+        return found
+
+    @staticmethod
     def _picture_mean(state, field, version="written"):
         values = [v for drawn, r in state["pictures"].items() if drawn.endswith("|" + version)
                   for v in r.get(field) or []]
@@ -310,6 +383,16 @@ class PictureBenchmarks:
                     "could not" if found else "-")
         hours = round((time.time() - state["began"]) / 3600, 1)
         missing = len(self._picture_failures(state))
+        if state.get("kind") == "video":
+            held, kept = self._picture_kept(state)
+            movement, drift = self._picture_mean(state, "movement"), self._picture_mean(state, "drift")
+            lengths = [r.get("length") for d, r in state["pictures"].items() if d.endswith("|written") and r.get("length")]
+            per = round(each / (sum(lengths) / len(lengths)), 1) if each and lengths else None
+            return (f"| {state['stamp']} | {state['suite']}{' (stopped)' if failed else ''}"
+                    f"{f', {missing} failed' if missing else ''} | {tally('written')} | {tally('rewritten')} "
+                    f"| {f'{held}/{kept}' if kept else '-'} | {f'{movement}%' if movement is not None else '-'} "
+                    f"| {f'{drift}%' if drift is not None else '-'} | {f'{each} s' if each else '?'} "
+                    f"| {f'{per} s' if per else '?'} | {hours} | {self.link(details, 'details')} |")
         if state.get("kind") == "edit":
             local, whole = self._picture_changed(state, "local"), self._picture_changed(state, "whole")
             return (f"| {state['stamp']} | {state['suite']}{' (stopped)' if failed else ''}"
@@ -356,6 +439,24 @@ class PictureBenchmarks:
                 if found is not None:
                     lines.append(f"- The edits meant to change {meant} changed {found}% of it on average, as "
                                  "written: near 0 is an edit that did nothing, near 100 a picture drawn afresh.")
+        if state.get("kind") == "video":
+            held, kept = self._picture_kept(state)
+            if kept:
+                lines.append(f"- What the clips as written had to keep on their first, middle and last frames held "
+                             f"{held} times of {kept}.")
+            movement, drift = self._picture_mean(state, "movement"), self._picture_mean(state, "drift")
+            if movement is not None:
+                lines.append(f"- Movement: {movement}% between frames on average (near 0, a clip that hardly moves); "
+                             f"first to last frame: {drift}% (very high on a short clip, one that falls apart).")
+        by_test = self._picture_by_test(state)
+        if by_test:
+            versions = [(v, said) for v, _, said in VERSIONS if any(v in r for r in by_test.values())]
+            lines += ["", "## By what it tests", "",
+                      "| Tests | " + " | ".join(said.capitalize() for _, said in versions) + " |",
+                      "|---|" + "---|" * len(versions)]
+            for tests, found in by_test.items():
+                cells = [f"{found[v][0]}/{found[v][1]}" if v in found and found[v][1] else "-" for v, _ in versions]
+                lines.append(f"| {tests} | " + " | ".join(cells) + " |")
         prompts = []
         for drawn in state["pictures"]:
             if drawn.split("|")[0] not in prompts:
@@ -380,6 +481,12 @@ class PictureBenchmarks:
                     lines += [f"It could not be drawn: {result['error']}", ""]
                     continue
                 lines.append(" ".join(f"![[{f}|300]]" for f in result["files"]))
+                for n, three in enumerate(result.get("frames") or [], start=1):
+                    lines += ["", f"Seed {n}, first, middle and last frames: " + " ".join(f"![[{f}|160]]" for f in three)]
+                if result.get("movement"):
+                    lines += ["", "Movement " + ", ".join("?" if m is None else f"{m}%" for m in result["movement"])
+                              + "; first to last " + ", ".join("?" if d is None else f"{d}%" for d in result["drift"])
+                              + f"; {result.get('length')} s at {result.get('fps')} frames a second."]
                 times = ", ".join(f"{s} s" for s in result["seconds"])
                 lines += ["", f"{result['size']}, {result['steps']} steps: {times}"
                           + (f" (sampling {', '.join(f'{s} s' for s in result['sampling'])})" if result["sampling"] else "")
@@ -387,11 +494,15 @@ class PictureBenchmarks:
                              f"picture (meant to change {'a part' if result.get('change') == 'local' else 'the whole'})"
                              if result.get("changed") else "")
                           + ".", ""]
-                if result.get("checks"):
+                if result.get("checks") or result.get("keeps"):
                     for i, question in enumerate(result.get("questions") or []):
                         marks = ["?" if m[i] is None else ("yes" if m[i] else "no") for m in result["checks"]
                                  if i < len(m)]
                         lines.append(f"- {question} {', '.join(marks)}")
+                    for i, question in enumerate(result.get("keep_questions") or []):
+                        marks = ["?" if m[i] is None else ("kept" if m[i] else "lost") for m in result["keeps"]
+                                 if i < len(m)]
+                        lines.append(f"- Throughout: {question} {', '.join(marks)}")
                     lines.append("")
             improved = state["pictures"].get(f"{key}|improve")
             if improved:

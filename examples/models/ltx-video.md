@@ -19,6 +19,7 @@ SHA-256: 76aa8c4786af752fa6f951947129d5290c3c6c0b2fadcadea6b5e114ae2cad8f
 - [x] Default (a note that names no model of this kind gets this one)
 - [ ] Fetch (visor downloads what is missing, one download at a time, even while a job runs)
 - [ ] Delete (visor deletes it from this server when it is next idle, and keeps this note)
+- [ ] Benchmark (visor tests it when it is next idle, adds the result under `## Benchmarks` below, and unticks this)
 
 On this server:
 

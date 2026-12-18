@@ -80,7 +80,8 @@ LINES = {
              ("Benchmark", "no")],
     "video": [("File", ""), ("Family", "wan"), ("Text encoder", ""), ("Steps", ""), ("CFG", ""), ("Sampler", ""),
               ("Scheduler", ""), ("Sigmas", ""), ("Shift", ""), ("Frames per second", ""), ("Size", ""), ("Prefix", ""),
-              ("Prompt guide", ""), ("Negative", ""), ("Default", "no"), ("Download", ""), ("SHA-256", ""), ("Fetch", "no"), ("Delete", "no")],
+              ("Prompt guide", ""), ("Negative", ""), ("Default", "no"), ("Download", ""), ("SHA-256", ""), ("Fetch", "no"), ("Delete", "no"),
+              ("Benchmark", "no")],
     # A decoder: what turns a drawing's latent into the picture, for each family of image model. A line names a tiny
     # decoder (APPROX) or a VAE file; empty, it is the model's own.
     "decoder": [("SD15", ""), ("SDXL", ""), ("Chroma", "")],
@@ -251,7 +252,14 @@ ROWS = {
         ("`Frames per second:`, `Size:`", "The video's speed and size, as 832x480.", "Its family's own"),
         ("`Prefix:`, `Prompt guide:`, `Negative:`", "As for an image model: words before every prompt, how to write "
                                                     "one, and what to keep out.", ""),
-        *_FILE_ROWS],
+        *_FILE_ROWS,
+        ("`Benchmark`, a box", "Ticked: visor tests the model when it is next idle: it makes each clip in "
+                               "`models/benchmarks/text to video/` with two seeds, as written and as the Prompt writer "
+                               "rewrites it for this model's `Prompt guide:`; the vision model answers each prompt's "
+                               "`Check:` questions of the last frame and `Keep:` questions of the first, middle and last, "
+                               "and how much the clip moves is measured. The result is a row under `## Benchmarks`, "
+                               "with a link to the clips. Then it unticks the box ([Benchmarks](docs/benchmarks.md)).",
+         "Unticked")],
     "decoder": [
         ("`SD15:`, `SDXL:`, `Chroma:`", f"The decoder for an image model of that family: a tiny one, {', '.join('`' + n + '`' for n in APPROX)} "
                                          "(files in the models folder's `vae_approx/`), or a VAE file in `vae/`. "
@@ -278,7 +286,7 @@ def system_ignored(model):
 
 
 # The kinds of model a `Benchmark` box tests (dispatcher/benchmarks.py), each keeping its results under `## Benchmarks`.
-BENCHMARKED = ("language", "image", "edit")
+BENCHMARKED = ("language", "image", "edit", "video")
 
 
 def blank(kind):

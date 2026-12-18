@@ -107,3 +107,26 @@ instruction. Besides the vision model's answers, each edit is measured for how m
 (`media.picture_change`, the mean difference of its pixels, worked out with ComfyUI's Python): an edit meant to be
 local that changes 0% did nothing, and one that changes a lot drew a new picture instead of editing the old. The
 row gives that for the local edits and the whole ones apart.
+
+## Video models
+
+A video model's note has the `Benchmark` box too. Its benchmark makes each clip in `models/benchmarks/text to
+video/`, as written and rewritten by the Prompt writer, with two seeds. A video prompt note is an optional `Start:`
+line (a picture beside the note that the clip starts from; without it, the clip comes from the words alone),
+`Seconds:` (how long), `Check:` lines (asked of the last frame, where the clip arrives), `Keep:` lines (asked of the
+first, middle and last frames: one holds only when it holds on all three, which catches a subject that vanishes or
+turns into something else), and the prompt. From eight frames spread through each clip, the script measures how
+much it moves (the change from frame to frame: near 0 is a clip that hardly moves) and how far its last frame is
+from its first (very high on a short clip, one that falls apart). The details show each clip with its first,
+middle and last frames.
+
+## What the prompts test
+
+Every default prompt looks for one flaw, said on its `Tests:` line, from the ones most models get right (the
+"easy one" of each kind) to ones few or none get right yet, so that the benchmark still has something to show as
+models get better. The details sum the checks up by what each prompt tests. Your own prompts can do the same: write
+a `Tests:` line, and the summary groups them by it.
+
+A story prompt's lines, each told to the model and checked in what it writes: `Words:` (about how long), `Include:`
+(words to use), `Avoid:` (words not to use), `Without:` (letters not to use at all), `Paragraphs:` and `Chapters:`
+(exactly how many).

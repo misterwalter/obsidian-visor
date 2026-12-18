@@ -1,3 +1,4 @@
+Tests: a new background, the same person
 Picture: ![[person.jpg]]
 Change: whole
 Check: Is there a forest behind her?

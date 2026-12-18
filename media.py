@@ -1654,7 +1654,7 @@ def video(settings, options, job, start=None, on_video=None, on_unfinished=None,
     frame as the first, so that one clip follows another. Returns {"files", "spec", "seeds", "start"}.
     on_video(path, seed, n) is called as each clip is done; a clip cut off part way gives ComfyUI's last
     preview of it to on_unfinished(path, seed, n, step, steps), as generate does, before the error;
-    on_ready and on_progress as generate's."""
+    on_ready and on_progress as generate's. "frames": each clip's frames, as ComfyUI saved them, in order."""
     spec = video_spec(options, settings.video_models, settings.default_video)
     picture = None
     if start:
@@ -1666,7 +1666,7 @@ def video(settings, options, job, start=None, on_video=None, on_unfinished=None,
             shutil.copyfile(start, picture)
         else:
             raise MediaError(f"the picture `{os.path.basename(start)}` was not found.")
-    files, seeds = [], []
+    files, seeds, saved = [], [], []
     with _comfy_server(settings, job, dict(spec, weights=_video_weights(settings, spec))) as comfy:
         if on_ready:
             on_ready(comfy.started_in)
@@ -1683,10 +1683,11 @@ def video(settings, options, job, start=None, on_video=None, on_unfinished=None,
                 raise
             made = _frames_to_mp4(settings, job, frames, spec["fps"], f"clip-{i + 1}")
             files.append(made)
+            saved.append(list(frames))
             seeds.append(this["seed"])
             if on_video:
                 on_video(made, this["seed"], i + 1)
-    return {"files": files, "spec": spec, "seeds": seeds, "start": start}
+    return {"files": files, "spec": spec, "seeds": seeds, "start": start, "frames": saved}
 
 
 def _files_under(folder):

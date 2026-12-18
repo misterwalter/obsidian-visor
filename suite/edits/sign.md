@@ -1,3 +1,4 @@
+Tests: changing written words
 Picture: ![[shop.jpg]]
 Change: local
 Check: Does the sign on the right say OPEN?

@@ -132,7 +132,7 @@ class SuiteTest(unittest.TestCase):
     def test_prompt_notes_are_read_and_starters_written_once(self):
         folder = os.path.join(self.tmp.name, "prompts")
         written = grading.starter_prompts(folder)
-        self.assertEqual(sorted(written), ["long.md", "medium.md", "short.md"])
+        self.assertEqual(sorted(written), sorted(os.listdir(os.path.join(HERE, "suite", "writing"))))
         self.assertEqual(grading.starter_prompts(folder), [], "only into an empty folder")
         found = {p["name"]: p for p in grading.prompts(folder)}
         self.assertEqual(found["short"]["words"], 300)

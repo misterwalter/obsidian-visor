@@ -1,3 +1,4 @@
+Tests: taking a person out
 Picture: ![[cafe.jpg]]
 Change: local
 Check: Is there no person in the picture?

@@ -1,3 +1,4 @@
+Tests: an open hand
 Size: portrait
 Improve: yes
 Check: Is a person waving with one open hand?

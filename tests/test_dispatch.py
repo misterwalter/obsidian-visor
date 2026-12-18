@@ -4715,7 +4715,8 @@ class DispatchTest(unittest.TestCase):
     def test_the_benchmark_prompts_are_in_the_notes_from_the_start_and_an_emptied_folder_stays_empty(self):
         self.d.once()
         top = os.path.join(self.tasks, "models", "benchmarks")
-        self.assertEqual(sorted(os.listdir(os.path.join(top, "text to text"))), ["long.md", "medium.md", "short.md"])
+        self.assertEqual(sorted(os.listdir(os.path.join(top, "text to text"))),
+                         sorted(os.listdir(os.path.join(dispatch.HERE, "suite", "writing"))))
         self.assertIn("waving.md", os.listdir(os.path.join(top, "text to image")))
         self.assertIn("cafe.jpg", os.listdir(os.path.join(top, "image edits")), "the edits' pictures come with them")
         for name in os.listdir(os.path.join(top, "text to image")):
@@ -4847,6 +4848,55 @@ class DispatchTest(unittest.TestCase):
         self.assertIn("| Changed, local | Changed, whole |", written)
         row = [l for l in written.splitlines() if l.startswith("| " + runs[0][len("quick-edit "):])][0]
         self.assertIn(", 1 failed | 2/2 | 2/2 | 2/2 | 12.5% | - |", row, "the edit with no picture fails once")
+
+    def test_a_video_model_s_benchmark_makes_each_clip_and_checks_its_frames_and_how_it_moves(self):
+        self.d.once()
+        self.assertIn("ltx", self.d.media.video_models)
+        prompts = os.path.join(self.tasks, "models", "benchmarks", "text to video")
+        shutil.rmtree(prompts)
+        os.makedirs(prompts)
+        with open(os.path.join(prompts, "still.png"), "wb") as f:
+            f.write(b"png")
+        with open(os.path.join(prompts, "wave.md"), "w") as f:
+            f.write("Tests: a hand moving\nStart: ![[still.png]]\nSeconds: 3\nCheck: Is she waving?\n"
+                    "Keep: Is it a woman?\n\nShe waves.\n")
+        made = []
+        def fake_video(settings, options, job, start=None, on_video=None, on_ready=None, **_):
+            files, frames = [], []
+            for n in range(int(options["count"])):
+                clip = self.made(job, f"clip-{len(made)}-{n}.mp4")
+                shown = [self.made(job, f"frame-{len(made)}-{n}-{i}.png") for i in range(20)]
+                files.append(clip)
+                frames.append(shown)
+                if on_video:
+                    on_video(clip, 7 + n, n + 1)
+            made.append((options["prompt"], options.get("seconds"), os.path.basename(start) if start else None))
+            return {"files": files, "frames": frames, "seeds": [7, 8], "start": start,
+                    "spec": {"steps": 8, "width": 768, "height": 512, "seconds": 2.96, "fps": 24}}
+        changes = iter([5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 30.0] * 4)
+        asked = []
+        def fake_check(address, model, picture, items):
+            asked.append((os.path.basename(picture), tuple(items)))
+            return [True] * len(items) if "middle" not in picture else [False] * len(items)
+        with mock.patch.object(dispatch.media, "video", fake_video), \
+             mock.patch.object(dispatch.media, "picture_change", side_effect=lambda *a: next(changes)), \
+             mock.patch("dispatcher.picture_benchmarks.models.vision", return_value=("looker", "qwen2.5vl:7b")), \
+             mock.patch.object(self.d, "_not_in_ollama", return_value=""), \
+             mock.patch("dispatcher.picture_benchmarks.vision.check", side_effect=fake_check):
+            said = self.d.run_benchmark("ltx")
+        self.assertIn("done", said)
+        self.assertEqual(made, [("She waves.", "3", "still.png")], "no Prompt writer here: as written only")
+        self.assertIn(("wave written seed 1 last.png", ("Is she waving?",)), asked, "checks: the last frame")
+        self.assertIn(("wave written seed 1 middle.png", ("Is it a woman?",)), asked, "keeps: first, middle, last")
+        runs = [n for n in os.listdir(prompts) if n.startswith("ltx ")]
+        home = os.path.join(prompts, runs[0])
+        self.assertIn("wave written seed 1.mp4", os.listdir(os.path.join(home, "videos")))
+        details = open(os.path.join(home, "results.md")).read()
+        self.assertIn("- Throughout: Is it a woman? lost, lost", details, "lost on the middle frame")
+        self.assertIn("Movement 8.0%, 8.0%; first to last 30.0%, 30.0%", details)
+        self.assertIn("| a hand moving | 2/4 |", details)
+        row = [l for l in self.read("models", "ltx.md").splitlines() if l.startswith("| " + runs[0][len("ltx "):])][0]
+        self.assertIn("| 2/2 | - | 0/2 | 8.0% | 30.0% |", row)
 
     def test_galleries_come_with_the_box_go_without_it_and_are_never_taken_for_notes(self):
         self.note("inbox", "plan.md", "Project: game\nModel: official\nPlan: x\n")

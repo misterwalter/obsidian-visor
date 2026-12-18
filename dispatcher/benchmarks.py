@@ -38,7 +38,7 @@ CODE_EVERY = 3600
 # Each kind of model's folder under models/benchmarks/: its prompts at the top, one folder for each run beside them.
 KIND_FOLDERS = {"language": "text to text", "image": "text to image", "edit": "image edits", "video": "text to video"}
 # The kinds with default prompts, and their folder in suite/.
-DEFAULTS = {"language": "writing", "image": "pictures", "edit": "edits"}
+DEFAULTS = {"language": "writing", "image": "pictures", "edit": "edits", "video": "videos"}
 # Where the prompts and runs were before each kind had a folder: moved once (move_old_benchmarks).
 OLD_PROMPTS = {"prompts": "language", "pictures": "image", "edits": "edit"}
 ROW_HEAD = ("| Date | Suite | Stories | Steps | Reader opens its stories | Reads | Writes | Tokens | Hours | Details |\n"
@@ -99,6 +99,8 @@ class Benchmarks:
                  and not models.on_disk(models.image_spec(model), self.media.comfy_models)]
         found += [name for name, model in wanted if model["kind"] == "edit" and name in self.media.edit_models
                   and not models.edit_missing(models.edit_spec(model), self.media.comfy_models)]
+        found += [name for name, model in wanted if model["kind"] == "video" and name in self.media.video_models
+                  and not models.video_missing(models.video_spec(model), self.media.comfy_models)]
         talking = [(name, model) for name, model in wanted if model["kind"] == "language"]
         tags = self._in_ollama() if talking else None
         if tags is not None:
@@ -373,7 +375,7 @@ class Benchmarks:
                 "thinking_words": len(thinking.split()),
                 # Why the answer ended: `stop`, the model ended it; `length`, it reached `Max tokens`.
                 "ended": last.get("done_reason"), "limit": int(model.get("max tokens") or 8192),
-                "checks": grading.check_story(prompt, story),
+                "checks": grading.check_story(prompt, story), "tests": prompt.get("tests"),
                 "load_s": round((last.get("load_duration") or 0) / s, 2),
                 "read_tokens": last.get("prompt_eval_count"), "read_s": round((last.get("prompt_eval_duration") or 0) / s, 2),
                 "write_tokens": last.get("eval_count"), "write_s": round((last.get("eval_duration") or 0) / s, 2)}
@@ -471,7 +473,8 @@ class Benchmarks:
                self._bench_row(name, suite, state, details, failed))
         if pictures:
             self.picture_samples(name, state, details)
-        head = (picture_benchmarks.EDIT_ROW_HEAD if state.get("kind") == "edit" else
+        head = (picture_benchmarks.VIDEO_ROW_HEAD if state.get("kind") == "video" else
+                picture_benchmarks.EDIT_ROW_HEAD if state.get("kind") == "edit" else
                 picture_benchmarks.ROW_HEAD if pictures else ROW_HEAD)
         found = self.model_notes.get(name)
         if found and found[0]:
@@ -564,6 +567,13 @@ class Benchmarks:
         analysis = state["steps"].get("analysis")
         if analysis and analysis.get("said"):
             lines += ["", "## The analysis answers", "", "```", analysis["said"], "```"]
+        by_test = {}
+        for story, st in state["stories"].items():
+            passed, asked = by_test.get(st.get("tests") or story, (0, 0))
+            by_test[st.get("tests") or story] = (passed + sum(1 for _, ok in st["checks"] if ok), asked + len(st["checks"]))
+        if by_test:
+            lines += ["", "## Stories by what they test", "", "| Tests | Checks passed |", "|---|---|"]
+            lines += [f"| {tests} | {passed}/{asked} |" for tests, (passed, asked) in by_test.items()]
         lines += ["", "## Stories", "",
                   "Read these yourself: the checks only catch the obvious. Each timing is Ollama's own count.", ""]
         for story, s in state["stories"].items():

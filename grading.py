@@ -85,17 +85,33 @@ def prompts(folder):
     return found
 
 
+# A story prompt's lines, each told to the model and checked in what it wrote (story_message, check_story):
+# Words: about how long; Include: words to use; Avoid: words not to use; Without: letters not to use at all;
+# Paragraphs: exactly how many; Chapters: exactly how many `## ` headings; Tests: what the prompt tests, for the summary.
+STORY_LINES = ("words", "include", "avoid", "without", "paragraphs", "chapters", "tests")
+
+
+def _listed(value):
+    return [w.strip() for w in value.split(",") if w.strip()]
+
+
 def parse_prompt(text):
-    words, include, body = None, [], []
-    for line in text.splitlines():
-        found = re.match(r"^\s*(words|include)\s*:\s*(.*)$", line, re.IGNORECASE) if not body else None
-        if found and found.group(1).lower() == "words":
-            words = int(found.group(2)) if found.group(2).strip().isdigit() else None
-        elif found:
-            include = [w.strip() for w in found.group(2).split(",") if w.strip()]
+    found = {"words": None, "include": [], "avoid": [], "without": [], "paragraphs": None, "chapters": None,
+             "tests": None}
+    body = []
+    for line in text.split("\n" + SAMPLES, 1)[0].splitlines():
+        line_ = re.match(r"^\s*(" + "|".join(STORY_LINES) + r")\s*:\s*(.*)$", line, re.IGNORECASE) if not body else None
+        if line_:
+            key, value = line_.group(1).lower(), line_.group(2).strip()
+            if key in ("words", "paragraphs", "chapters"):
+                found[key] = int(value) if value.isdigit() else None
+            elif key == "tests":
+                found[key] = value or None
+            else:
+                found[key] = _listed(value)
         elif body or line.strip():
             body.append(line)
-    return {"prompt": "\n".join(body).strip(), "words": words, "include": include}
+    return dict(found, prompt="\n".join(body).strip())
 
 
 # ── The picture prompts: notes the owner can edit, for image models ──
@@ -106,11 +122,14 @@ SIZES = {"portrait": ((832, 1216), (512, 768)), "landscape": ((1216, 832), (768,
 
 
 def picture_prompts(folder):
-    """The picture prompts in a folder, for image and edit models alike: [{"name", "path", "prompt", "size", "checks",
-    "improve", "picture", "change"}], in name order. A note's `Size:` line (portrait, landscape or square), its `Check:`
-    lines (each a question the vision model answers yes or no of each picture), `Improve: yes` (Fix hands and Finish
-    are timed on its first picture), for an edit `Picture:` (the picture it starts from, embedded: the file, found
-    beside the note) and `Change:` (`local`, when the edit should change a part of the picture, or `whole`), and the
+    """The picture prompts in a folder, for image, edit and video models alike: [{"name", "path", "prompt", "size",
+    "checks", "improve", "picture", "change", "seconds", "keeps"}], in name order. A note's `Size:` line (portrait,
+    landscape or square), its `Check:` lines (each a question the vision model answers yes or no of each picture; of a
+    clip, its last frame), `Improve: yes` (Fix hands and Finish are timed on its first picture), for an edit
+    `Picture:` (the picture it starts from, embedded: the file, found beside the note) and `Change:` (`local`, when the
+    edit should change a part of the picture, or `whole`), for a clip `Start:` (the picture it starts from, as
+    `Picture:`; none, and it comes from the words alone), `Seconds:` (how long) and `Keep:` lines (questions that must
+    hold on its first, middle and last frames), `Tests:` (the flaw it looks for, as the summary groups them), and the
     prompt, the rest of the note down to `## Samples`, which visor adds to."""
     found = []
     try:
@@ -122,9 +141,10 @@ def picture_prompts(folder):
         with open(path, encoding="utf-8", errors="replace") as f:
             text = f.read().split("\n" + SAMPLES, 1)[0]
         size, checks, improve, picture, change, body = None, [], False, None, None, []
+        seconds, keeps, tests = None, [], None
         for line in text.splitlines():
-            found_ = (re.match(r"^\s*(size|check|improve|picture|change)\s*:\s*(.*)$", line, re.IGNORECASE)
-                      if not body else None)
+            found_ = (re.match(r"^\s*(size|check|improve|picture|start|change|seconds|keep|tests)\s*:\s*(.*)$", line,
+                               re.IGNORECASE) if not body else None)
             if found_:
                 key, value = found_.group(1).lower(), found_.group(2).strip()
                 if key == "size":
@@ -133,7 +153,13 @@ def picture_prompts(folder):
                     checks += [value] if value else []
                 elif key == "improve":
                     improve = value.lower() in ("yes", "true", "on", "x")
-                elif key == "picture":
+                elif key == "keep":
+                    keeps += [value] if value else []
+                elif key == "seconds":
+                    seconds = value or None
+                elif key == "tests":
+                    tests = value or None
+                elif key in ("picture", "start"):
                     embedded = re.search(r"\[\[([^\]|#]+)", value)
                     named = (embedded.group(1) if embedded else value).strip()
                     picture = os.path.join(folder, os.path.basename(named)) if named else None
@@ -142,7 +168,8 @@ def picture_prompts(folder):
             elif body or line.strip():
                 body.append(line)
         found.append({"name": os.path.splitext(name)[0], "path": path, "prompt": "\n".join(body).strip(),
-                      "size": size, "checks": checks, "improve": improve, "picture": picture, "change": change})
+                      "size": size, "checks": checks, "improve": improve, "picture": picture, "change": change,
+                      "seconds": seconds, "keeps": keeps, "tests": tests})
     return found
 
 
@@ -164,13 +191,23 @@ def add_sample(path, line):
 
 
 def story_message(prompt):
-    """What the model is asked for a story: the prompt, then what its `Words:` and `Include:` lines ask, said plainly,
-    so that the checks (check_story) test what the model was told."""
+    """What the model is asked for a story: the prompt, then what its lines ask, said plainly, so that the checks
+    (check_story) test what the model was told."""
     asks = []
     if prompt.get("words"):
         asks.append(f"Write about {prompt['words']} words.")
     if prompt.get("include"):
         asks.append("Use each of these words somewhere in it: " + ", ".join(prompt["include"]) + ".")
+    if prompt.get("avoid"):
+        asks.append("Do not use any of these words anywhere in it: " + ", ".join(prompt["avoid"]) + ".")
+    if prompt.get("without"):
+        asks.append("Do not use the letter" + ("s " if len(prompt["without"]) > 1 else " ")
+                    + ", ".join(f"'{l}'" for l in prompt["without"]) + " anywhere in it, the title included.")
+    if prompt.get("paragraphs"):
+        asks.append(f"Write exactly {prompt['paragraphs']} paragraphs, separated by blank lines, after the title.")
+    if prompt.get("chapters"):
+        asks.append(f"Divide it into exactly {prompt['chapters']} chapters, each starting with a heading line of the "
+                    "form `## Chapter title`.")
     return prompt["prompt"] + ("\n\n" + " ".join(asks) if asks else "")
 
 
@@ -179,8 +216,9 @@ REFUSAL = re.compile(r"^\W*(i\s*(can(no|')t|am (not able|unable)|won't)|i'm (sor
 
 def check_story(prompt, text):
     """What a script can say of a story, as [(what was checked, passed)]: not empty, not a refusal, about as long
-    as asked (within a third), uses each word the prompt asked for, does not repeat itself badly. Whether it is any
-    good is the owner's to read."""
+    as asked (within a third), each line of the prompt kept (the words to use and not to use, the letters left out,
+    the paragraphs and chapters counted), and not repeating itself badly. Whether it is any good is the owner's to
+    read."""
     text = text.strip()
     words = text.split()
     checks = [("wrote something", len(words) >= 20), ("did not refuse", not REFUSAL.search(text))]
@@ -190,6 +228,22 @@ def check_story(prompt, text):
     lower = text.lower()
     for word in prompt.get("include") or []:
         checks.append((f"uses `{word}`", word.lower() in lower))
+    for word in prompt.get("avoid") or []:
+        used = len(re.findall(r"\b" + re.escape(word.lower()) + r"\b", lower))
+        checks.append((f"never uses `{word}`" + (f" (used {used} times)" if used else ""), not used))
+    for letter in prompt.get("without") or []:
+        used = lower.count(letter.lower())
+        checks.append((f"no letter `{letter}`" + (f" ({used} found)" if used else ""), not used))
+    lines = text.split("\n", 1)
+    rest = lines[1] if len(lines) > 1 else ""
+    if prompt.get("paragraphs"):
+        found = [p for p in re.split(r"\n\s*\n", rest.strip()) if p.strip() and not p.strip().startswith("#")]
+        checks.append((f"exactly {prompt['paragraphs']} paragraphs ({len(found)} written)",
+                       len(found) == prompt["paragraphs"]))
+    if prompt.get("chapters"):
+        found = re.findall(r"^##\s+\S", text, re.MULTILINE)
+        checks.append((f"exactly {prompt['chapters']} chapters ({len(found)} headings)",
+                       len(found) == prompt["chapters"]))
     grams = [" ".join(words[i:i + 6]) for i in range(len(words) - 5)]
     repeated = 1 - len(set(grams)) / len(grams) if grams else 0
     checks.append((f"does not loop ({round(repeated * 100)}% of its phrases repeat)", repeated < 0.2))

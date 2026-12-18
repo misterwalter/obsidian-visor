@@ -231,10 +231,11 @@ class PicturesTest(unittest.TestCase):
     def test_the_default_picture_prompts_are_written_once_and_each_has_checks(self):
         with tempfile.TemporaryDirectory() as root:
             folder = os.path.join(root, "pictures")
-            self.assertEqual(len(grading.starter_prompts(folder, kind="pictures")), 6)
+            self.assertEqual(len(grading.starter_prompts(folder, kind="pictures")),
+                             len(os.listdir(os.path.join(grading.SUITE, "pictures"))))
             self.assertEqual(grading.starter_prompts(folder, kind="pictures"), [])
             found = grading.picture_prompts(folder)
-            self.assertTrue(all(p["checks"] and p["prompt"] and p["size"] for p in found))
+            self.assertTrue(all(p["checks"] and p["prompt"] and p["size"] and p["tests"] for p in found))
             self.assertEqual([p["name"] for p in found if p["improve"]], ["waving"])
 
     def test_a_run_where_some_could_not_be_made_says_so_in_its_row_and_details(self):
@@ -246,7 +247,7 @@ class PicturesTest(unittest.TestCase):
                               "dog|written": {"files": [], "error": "ComfyUI failed: KSampler: OOM", "text": "a dog"},
                               "cat|improve": {"hands": {"error": "no pose tracer"}}}}
         me = types.SimpleNamespace(link=lambda path, shown=None: f"[[{shown}]]", model_link=lambda n: f"[[{n}]]")
-        for name in ("_picture_tally", "_picture_mean", "_picture_failures"):
+        for name in ("_picture_tally", "_picture_mean", "_picture_failures", "_picture_by_test", "_picture_kept"):
             setattr(me, name, getattr(PictureBenchmarks, name))
         row = PictureBenchmarks.picture_row(me, "pony", state, "d/results.md", None)
         self.assertTrue(row.startswith("| 2026-12-17 16.59 | 1, 2 failed | 3/4 |"), row)
@@ -261,11 +262,11 @@ class PicturesTest(unittest.TestCase):
             written = grading.starter_prompts(folder, kind="edits")
             self.assertIn("cafe.jpg", written, "the pictures come with the prompts")
             found = grading.picture_prompts(folder)
-            self.assertEqual(len(found), 7)
+            self.assertGreaterEqual(len(found), 7)
             for prompt in found:
                 self.assertTrue(os.path.isfile(prompt["picture"]), prompt["name"])
                 self.assertIn(prompt["change"], ("local", "whole"), prompt["name"])
-                self.assertTrue(prompt["checks"] and prompt["prompt"], prompt["name"])
+                self.assertTrue(prompt["checks"] and prompt["prompt"] and prompt["tests"], prompt["name"])
 
     def test_how_much_an_edit_changed_is_measured_with_pillow(self):
         try:
@@ -284,6 +285,34 @@ class PicturesTest(unittest.TestCase):
         self.assertEqual(grading.story_message(prompt), "A ferry keeper's night.\n\nWrite about 300 words. Use each of "
                                                         "these words somewhere in it: lantern, river.")
         self.assertEqual(grading.story_message({"prompt": "Plain.", "words": None, "include": []}), "Plain.")
+
+    def test_words_and_letters_to_leave_out_and_paragraphs_and_chapters_are_told_and_checked(self):
+        prompt = grading.parse_prompt("Tests: structure\nWords: 20\nAvoid: said, very\nWithout: q\nParagraphs: 2\n"
+                                      "Chapters: 2\n\nA tale.\n")
+        self.assertEqual(prompt["tests"], "structure")
+        told = grading.story_message(prompt)
+        for asked in ("Do not use any of these words anywhere in it: said, very.", "Do not use the letter 'q'",
+                      "Write exactly 2 paragraphs", "exactly 2 chapters, each starting with a heading line"):
+            self.assertIn(asked, told)
+        good = "Title\n\n## One\n\nA man spoke of the sea and the boats at dawn.\n\n## Two\n\nThe boats came home late."
+        checks = dict(grading.check_story(prompt, good))
+        self.assertTrue(checks["never uses `said`"] and checks["no letter `q`"], checks)
+        self.assertTrue(checks["exactly 2 paragraphs (2 written)"] and checks["exactly 2 chapters (2 headings)"], checks)
+        bad = dict(grading.check_story(prompt, "Title\n\nHe said it was very quiet. Very.\n\nOne.\n\nTwo."))
+        self.assertFalse(bad["never uses `said` (used 1 times)"])
+        self.assertFalse(bad["never uses `very` (used 2 times)"])
+        self.assertFalse(bad["no letter `q` (1 found)"])
+        self.assertFalse(bad["exactly 2 paragraphs (3 written)"])
+
+    def test_the_summary_groups_every_check_by_what_its_prompt_tests(self):
+        state = {"pictures": {
+            "three|written": {"tests": "counting", "checks": [[True], [False]]},
+            "seven|written": {"tests": "counting", "checks": [[False], [False]]},
+            "three|rewritten": {"tests": "counting", "checks": [[True], [True]]},
+            "snow|written": {"tests": None, "checks": [[True]], "keeps": [[True, False]]},
+            "three|improve": {"hands": {"seconds": 3}}}}
+        found = PictureBenchmarks._picture_by_test(state)
+        self.assertEqual(found, {"counting": {"written": (1, 4), "rewritten": (2, 2)}, "snow": {"written": (2, 3)}})
 
     def test_a_whole_prompt_is_rewritten_for_a_guide_and_a_bad_answer_is_not_used(self):
         done = prompt_writer.rewrite_prompt(lambda asked: "score_9, 1girl, red hair, glasses", "tags", "A woman with "
