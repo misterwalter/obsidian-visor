@@ -4779,6 +4779,7 @@ class DispatchTest(unittest.TestCase):
             return {"files": [(images[0], made)], "notes": ["1 hand redrawn" if hands else "finished at 1248x1824"]}
         with mock.patch.object(dispatch.media, "generate", self.stand_in(None, drawn, "drawn")), \
              mock.patch.object(dispatch.media, "improve", fake_improve), \
+             mock.patch.object(dispatch.media, "comfy_server", return_value=mock.MagicMock()), \
              mock.patch.object(self.d, "_ask_writer", return_value="1man, waving, beach, portrait"):
             said = self.d.run_benchmark("photo-xl")
         self.assertIn("done", said)

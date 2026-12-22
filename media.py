@@ -17,6 +17,7 @@ socket in the job folder, since it has no network to listen on.
 import base64
 import collections
 import configparser
+import contextlib
 import fnmatch
 import glob
 import http.client
@@ -945,7 +946,7 @@ def _free_port():
 
 
 def generate(settings, options, job, on_progress=None, on_image=None, on_unfinished=None, on_ready=None,
-             on_latent=None):
+             on_latent=None, server=None):
     """Draw images: Count: of them, from Seed: upwards. Returns {"files", "spec", "seeds"}.
     options["pose"], if given, is the path of a pose skeleton image; it is copied into
     the job for ComfyUI to load. on_image(path, seed, n) is called as each is done; when the
@@ -953,7 +954,8 @@ def generate(settings, options, job, on_progress=None, on_image=None, on_unfinis
     on_unfinished(path, seed, n, step, steps) is given ComfyUI's last preview of it, before
     the error is raised. step and steps are None when ComfyUI did not say. on_ready(seconds) once
     ComfyUI is up; on_progress(n, step, steps) as picture n gets further; on_latent(path, seed, n, spec) after
-    on_image, with the latent the picture was decoded from and the spec it was drawn with."""
+    on_image, with the latent the picture was decoded from and the spec it was drawn with. server: a comfy_server
+    already started (its job folder must be `job`), drawn against without starting ComfyUI again."""
     pose = options.get("pose")
     if pose:
         if not os.path.isfile(pose):
@@ -969,7 +971,7 @@ def generate(settings, options, job, on_progress=None, on_image=None, on_unfinis
     # memory nor holds everything back until the end: on_image gets each as it is done,
     # and a stop between images keeps the ones made.
     files, seeds, timings, latents = [], [], [], []
-    with _comfy_server(settings, job, spec) as comfy:
+    with (contextlib.nullcontext(server) if server is not None else comfy_server(settings, job, spec)) as comfy:
         if on_ready:
             on_ready(comfy.started_in)
         for i in range(spec["count"]):
@@ -1187,7 +1189,7 @@ def improve(settings, options, images, job, hands=False, finish=False, latents=N
     spec["vae_file"], spec["decoder"] = decoder_choice(settings, None, spec["kind"], role="full")
     os.makedirs(os.path.join(job, "input"), exist_ok=True)
     results, notes = [], []
-    with _comfy_server(settings, job, spec) as comfy:
+    with comfy_server(settings, job, spec) as comfy:
         for i, source in enumerate(images):
             name = f"source{i}.png"
             shutil.copyfile(source, os.path.join(job, "input", name))
@@ -1250,7 +1252,7 @@ def redecode(settings, options, latents, job, on_progress=None, on_image=None):
     spec["vae_file"], spec["decoder"] = decoder_choice(settings, None, spec["kind"], role="full")
     os.makedirs(os.path.join(job, "input"), exist_ok=True)
     results = []
-    with _comfy_server(settings, job, spec) as comfy:
+    with comfy_server(settings, job, spec) as comfy:
         for i, (latent, source) in enumerate(latents):
             name = f"redecode{i}.latent"
             shutil.copyfile(latent, os.path.join(job, "input", name))
@@ -1276,7 +1278,7 @@ def _weights_for(settings, spec):
     return weights
 
 
-class _comfy_server:
+class comfy_server:
     """ComfyUI started for one job, walled in, reached through a socket in the job folder;
     `run` sends one workflow and returns the images it saved. Several workflows can run
     against one start, which saves the minutes PyTorch takes to load."""
@@ -1667,7 +1669,7 @@ def video(settings, options, job, start=None, on_video=None, on_unfinished=None,
         else:
             raise MediaError(f"the picture `{os.path.basename(start)}` was not found.")
     files, seeds, saved = [], [], []
-    with _comfy_server(settings, job, dict(spec, weights=_video_weights(settings, spec))) as comfy:
+    with comfy_server(settings, job, dict(spec, weights=_video_weights(settings, spec))) as comfy:
         if on_ready:
             on_ready(comfy.started_in)
         for i in range(spec["count"]):
@@ -1887,7 +1889,7 @@ def edit(settings, options, pictures, job, on_image=None, each=None, plan=None):
     else:
         jobs = [(spec["prompt"], spec["seed"] + i, names) for i in range(spec["count"])]
     files, seeds = [], []
-    with _comfy_server(settings, job, dict(spec, weights=_edit_weights(settings, spec))) as comfy:
+    with comfy_server(settings, job, dict(spec, weights=_edit_weights(settings, spec))) as comfy:
         for n, (prompt, seed, these) in enumerate(jobs, start=1):
             if n > 1 and os.path.exists(os.path.join(job, "stop")):
                 break
@@ -1946,7 +1948,7 @@ def train(settings, spec, pictures, captions, job):
         with open(os.path.join(folder, os.path.splitext(name)[0] + ".txt"), "w", encoding="utf-8") as f:
             f.write(caption)
     weights = [os.path.join(settings.comfy_models, "checkpoints", spec["file"])]
-    with _comfy_server(settings, job, dict(spec, name=spec["name"], weights=weights, keep_sizes=False)) as comfy:
+    with comfy_server(settings, job, dict(spec, name=spec["name"], weights=weights, keep_sizes=False)) as comfy:
         made = comfy.run(train_graph(spec), saved="LoRA")
     loras = [path for path in made if path.endswith(".safetensors")]
     if not loras:

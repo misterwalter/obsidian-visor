@@ -78,6 +78,28 @@ class PictureBenchmarks:
         state.setdefault("writer", writer if guide else None)
         prompts = grading.picture_prompts(self.picture_prompts_folder(kind))
         doing = {"edit": "editing", "video": "making"}.get(kind, "drawing")
+        # An image benchmark's one ComfyUI server: PyTorch and the checkpoint load once, not once a version.
+        comfy = bench_job = None
+        if kind == "image":
+            bench_job = os.path.join(self.media.work, f"bench-{slug(name)}")
+            shutil.rmtree(bench_job, ignore_errors=True)
+            os.makedirs(bench_job)
+            base = media.image_spec({"model": name, "prompt": "-", "quality": "full"},
+                                    self.media.image_models, self.media.default_image)
+            comfy = media.comfy_server(self.media, bench_job, base).__enter__()
+        try:
+            return self._picture_run(name, kind, state, home, owner, prompts, doing, spec, family, seeds, guide,
+                                     writer, seer, tag, comfy, bench_job)
+        finally:
+            if comfy is not None:
+                comfy.__exit__(None, None, None)
+            if bench_job:
+                shutil.rmtree(bench_job, ignore_errors=True)
+
+    def _picture_run(self, name, kind, state, home, owner, prompts, doing, spec, family, seeds, guide, writer,
+                     seer, tag, comfy, bench_job):
+        """Every prompt still to do, drawn against `comfy` when one is kept warm (an image benchmark), else each
+        version on a ComfyUI of its own. None when the owner's work came first."""
         for number, prompt in enumerate(prompts, start=1):
             if not prompt["prompt"] or (kind == "edit" and not prompt["picture"]):
                 continue
@@ -116,7 +138,8 @@ class PictureBenchmarks:
                 result = self._picture_draw(name, prompt, text, quality, family, seeds, version, home, kind,
                                             progress=lambda n: self._bench_doing(
                                                 owner, f"{doing} `{key}` {said} — prompt {number} of {len(prompts)}, "
-                                                       f"seed {n} of {seeds}"))
+                                                       f"seed {n} of {seeds}"),
+                                            comfy=comfy, job=bench_job)
                 if result is None:
                     return None
                 if kind == "edit" and result.get("files"):
@@ -169,12 +192,16 @@ class PictureBenchmarks:
         threading.Thread(target=watch, daemon=True).start()
         return gave_way, done.set
 
-    def _picture_draw(self, name, prompt, text, quality, family, seeds, version, home, kind="image", progress=None):
+    def _picture_draw(self, name, prompt, text, quality, family, seeds, version, home, kind="image", progress=None,
+                      comfy=None, job=None):
         """One version of a prompt, at each seed, kept in the run's `pictures/`: drawn, or for an edit model, made
-        from the prompt's picture. None when it gave way."""
-        job = os.path.join(self.media.work, f"bench-{slug(name)}-{slug(prompt['name'])}-{version}")
-        shutil.rmtree(job, ignore_errors=True)
-        os.makedirs(job)
+        from the prompt's picture. None when it gave way. comfy: a server kept warm to draw against; job: its
+        folder, shared by every version."""
+        shared = job is not None
+        if job is None:
+            job = os.path.join(self.media.work, f"bench-{slug(name)}-{slug(prompt['name'])}-{version}")
+            shutil.rmtree(job, ignore_errors=True)
+            os.makedirs(job)
         options = {"model": name, "prompt": text, "quality": quality, "seed": str(SEED), "count": str(seeds)}
         if kind == "image":
             size = grading.picture_size(prompt["size"], family)
@@ -184,7 +211,8 @@ class PictureBenchmarks:
             if prompt["seconds"]:
                 options["seconds"] = prompt["seconds"]
         elif not os.path.isfile(prompt["picture"] or ""):
-            shutil.rmtree(job, ignore_errors=True)
+            if not shared:
+                shutil.rmtree(job, ignore_errors=True)
             return {"files": [], "text": text, "error": f"its picture, `{os.path.basename(prompt['picture'] or '')}`, "
                                                         "is not beside the prompt note"}
         # The prompt writer (and, for the edit and video benchmarks, the vision model) leave the graphics card to
@@ -204,7 +232,7 @@ class PictureBenchmarks:
                                      on_ready=lambda s: ready.update(seconds=s), on_video=finished)
             else:
                 result = media.generate(self.media, options, job, on_ready=lambda s: ready.update(seconds=s),
-                                        on_image=finished)
+                                        on_image=finished, server=comfy)
         except media.Stopped:
             result = None
         except media.MediaError as error:
@@ -212,10 +240,12 @@ class PictureBenchmarks:
         finally:
             end_watch()
         if result is None or gave_way:
-            shutil.rmtree(job, ignore_errors=True)
+            if not shared:
+                shutil.rmtree(job, ignore_errors=True)
             return None
         if "error" in result:
-            shutil.rmtree(job, ignore_errors=True)
+            if not shared:
+                shutil.rmtree(job, ignore_errors=True)
             return {"files": [], "error": result["error"], "text": text}
         kept, shown, movement, drift = [], [], [], []
         for n, made in enumerate(result["files"], start=1):
@@ -257,7 +287,8 @@ class PictureBenchmarks:
                "latent": latent if os.path.exists(latent) else None}
         if kind == "video":
             out.update(frames=shown, movement=movement, drift=drift, length=made.get("seconds"), fps=made.get("fps"))
-        shutil.rmtree(job, ignore_errors=True)
+        if not shared:
+            shutil.rmtree(job, ignore_errors=True)
         return out
 
     def _picture_check(self, tag, picture, checks):

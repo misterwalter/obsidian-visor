@@ -69,7 +69,7 @@ models, and the job's scratch folder (`~/.local/state/visor/media/<job>/`).
   (`hands_latent_graph`): each hand's window, its box with some picture around it,
   is cropped from the latent, re-sampled there, put back, and the picture is
   decoded once, with no encode; about 20% faster on two hands, and the same
-  result. Both run against one ComfyUI start (`_comfy_server`).
+  result. Both run against one ComfyUI start (`comfy_server`).
   On a note with images already, those are improved; on a fresh note, the new ones.
 - **Decoders and saved latents.** A picture is the decode of what the sampler
   made, its latent, and the decoder is a model of its own: the model's own VAE
