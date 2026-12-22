@@ -70,6 +70,9 @@ RETAIN = (retention.LINE, "retain_logs", 0, retention.MOST,
           "in `logs/visor/`, a file a day. Visor clears what is due nightly, at its first quiet moment after "
           "3 in the morning, and says in its own log what it cleared. A note, its answers and what it made are "
           "never deleted, nor what a chat or a game carries on from.")
+# How many seeds a picture benchmark draws each prompt with (dispatcher/picture_benchmarks.py).
+SEEDS = "Benchmark seeds"
+SEEDS_LOW, SEEDS_HIGH = 1, 8
 DIRECT = "Allow non-VPN web traffic"
 OWN = "Own Ollama"
 # The Prompt writer choice that has no model rewrite appearances.
@@ -82,7 +85,7 @@ PREFERRED, PRONOUNS = "Preferred name", "Pronouns"
 KEYS = (PREFERRED.lower(), PRONOUNS.lower(), "auto-update", "update now", "pause", "restart", "default model", "review", "galleries", "reviewer",
         "prompt writer",
         "fast decoder", "full decoder", "safe search", HOUSE.lower(),
-        DIRECT.lower(), OWN.lower(), retention.KEY, latents.KEY) + tuple(line.lower() for line, *_ in TIMING)
+        DIRECT.lower(), OWN.lower(), retention.KEY, latents.KEY, SEEDS.lower()) + tuple(line.lower() for line, *_ in TIMING)
 # DuckDuckGo's levels of safe search, and what each does.
 SAFE_SEARCH = board.SAFE_SEARCH_SAYS
 # A server's on/off settings: (the box, the setting it is).
@@ -298,6 +301,10 @@ def render(said, version, health, models, problems=(), reading=({}, {}, ()), net
               "result of the slow part, which lets a picture be decoded again with a better decoder, or have its "
               "hands redrawn, without drawing it afresh. About 100 to 250 KB each, kept outside the notes. 0 keeps "
               f"none. Whole days from 0 to {latents.MOST}.", ""]
+    lines += [f"{SEEDS}: {said.get('benchmark_seeds', 2)}", "",
+              "How many seeds each picture prompt in a benchmark is drawn with: a picture model's benchmark draws "
+              f"every prompt as written, rewritten and fast, this many seeds each. More is a fairer test; fewer is "
+              f"quicker. Whole numbers from {SEEDS_LOW} to {SEEDS_HIGH}.", ""]
     lines += ["How what searches the web here searches: a character on the board, and a run given the web, "
               "which is told to search with it. A character's own note can say otherwise for them.", ""]
     if decoders:
@@ -403,6 +410,14 @@ def read(text, said, models, decoders=()):
             elif value:
                 problems.append(f"`{line}: {value}` must be a whole number of days from {low} to {high}. "
                                 f"Kept: {said.get(setting, retention.DEFAULT)}.")
+            continue
+        if key == SEEDS.lower():
+            value = written.strip()
+            if value.isdigit() and SEEDS_LOW <= int(value) <= SEEDS_HIGH:
+                found["benchmark_seeds"] = int(value)
+            elif value:
+                problems.append(f"`{SEEDS}: {value}` must be a whole number from {SEEDS_LOW} to {SEEDS_HIGH}. "
+                                f"Kept: {said.get('benchmark_seeds', 2)}.")
             continue
         if key in timing:
             line, setting, low, high = timing[key]

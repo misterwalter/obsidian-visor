@@ -10,5 +10,5 @@
     {"name": "fix", "kind": "agent"},
     {"name": "analysis", "kind": "analysis"}
   ],
-  "pictures": {"version": 1, "seeds": 2}
+  "pictures": {"version": 1}
 }

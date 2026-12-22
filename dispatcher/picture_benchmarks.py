@@ -8,8 +8,8 @@ edit is made as written, rewritten and fast, checked by the vision model, and me
 it changed (media.picture_change): an edit that changes nothing, or that redraws a picture it was asked to touch up,
 shows there. There is no Fix hands or Finish for an edit.
 
-For each picture prompt in the notes' `models/benchmarks/text to image/` (grading.picture_prompts), with the same two
-seeds for every model:
+For each picture prompt in the notes' `models/benchmarks/text to image/` (grading.picture_prompts), with the number
+of seeds `Benchmark seeds` in VISOR.md sets, for every model:
 
 1. The prompt as the owner wrote it, at full quality.
 2. The prompt as VISOR.md's Prompt writer rewrites it for the model's `Prompt guide:` (prompt_writer.rewrite_prompt),
@@ -17,11 +17,11 @@ seeds for every model:
    writer or no guide.
 3. The prompt as written in the model's fast mode, when it has one: what the speed costs.
 
-Each picture is decoded with the server's full decoder, timed stage by stage (ComfyUI's own timings), and shown to
-the vision model, which answers the prompt's `Check:` questions yes or no. On the first picture of a prompt marked
-`Improve: yes`, Fix hands and then Finish are run and timed, and checked again. Everything is kept in the run's
-folder, which its gallery shows; each prompt note gains a line under `## Samples` with this model's pictures, for
-comparing models on the same prompt by eye.
+Each picture is decoded with the server's fast decoder and timed stage by stage (ComfyUI's own timings). The image
+benchmark's pictures are not checked by a vision model: the owner reads them. On the first picture of a prompt marked
+`Improve: yes`, Fix hands and then Finish are run and timed. Everything is kept in the run's folder, which its
+gallery shows; each prompt note gains a line under `## Samples` with this model's pictures, for comparing models on
+the same prompt by eye.
 """
 
 import os
@@ -45,8 +45,8 @@ VIDEO_ROW_HEAD = ("| Date | Suite | Checks as written | Checks rewritten | Kept 
                   "| Seconds a clip | A second of video | Hours | Details |\n|---|---|---|---|---|---|---|---|---|---|---|")
 EDIT_ROW_HEAD = ("| Date | Suite | Checks as written | Checks rewritten | Checks fast | Changed, local | Changed, whole "
                  "| Seconds an edit | Hours | Details |\n|---|---|---|---|---|---|---|---|---|---|")
-ROW_HEAD = ("| Date | Suite | Checks as written | Checks rewritten | Checks fast | Seconds a picture | A step "
-            "| Fix hands | Finish | Hours | Details |\n|---|---|---|---|---|---|---|---|---|---|---|")
+ROW_HEAD = ("| Date | Suite | Seconds a picture | A step | Fix hands | Finish | Hours | Details |\n"
+            "|---|---|---|---|---|---|---|---|")
 # The versions of a prompt drawn: (key, quality, said as).
 VERSIONS = (("written", "full", "as written"), ("rewritten", "full", "rewritten"), ("fast", "fast", "as written, fast"))
 
@@ -66,14 +66,19 @@ class PictureBenchmarks:
         state as it ends (written up by _bench_end)."""
         kind = state.get("kind", "image")
         spec = {"edit": self.media.edit_models, "video": self.media.video_models}.get(kind, self.media.image_models)[name]
-        family, seeds = spec.get("kind") or spec.get("family"), grading.load()["pictures"]["seeds"]
+        family, seeds = spec.get("kind") or spec.get("family"), self.benchmark_seeds
         guide, writer = (spec.get("guide") or "").strip(), self.prompt_writer
-        seer, tag = models.vision(self.model_notes)
-        if tag and self._not_in_ollama([seer], "vision"):
-            seer, tag = None, None
+        seer = tag = None
+        if kind != "image":
+            # The edit and video benchmarks have the vision model check what was made; the image one does not.
+            seer, tag = models.vision(self.model_notes)
+            if tag and self._not_in_ollama([seer], "vision"):
+                seer, tag = None, None
         state.setdefault("seer", seer)
         state.setdefault("writer", writer if guide else None)
-        for prompt in grading.picture_prompts(self.picture_prompts_folder(kind)):
+        prompts = grading.picture_prompts(self.picture_prompts_folder(kind))
+        doing = {"edit": "editing", "video": "making"}.get(kind, "drawing")
+        for number, prompt in enumerate(prompts, start=1):
             if not prompt["prompt"] or (kind == "edit" and not prompt["picture"]):
                 continue
             key = prompt["name"]
@@ -107,8 +112,11 @@ class PictureBenchmarks:
                 if version == "fast" and not (spec.get("fast_lora") if kind == "edit" else
                                               kind == "image" and spec.get("fast") and family == "sdxl"):
                     continue
-                self._bench_doing(owner, f"{ {'edit': 'editing', 'video': 'making'}.get(kind, 'drawing')} `{key}` {said}")
-                result = self._picture_draw(name, prompt, text, quality, family, seeds, version, home, kind)
+                self._bench_doing(owner, f"{doing} `{key}` {said} — prompt {number} of {len(prompts)}")
+                result = self._picture_draw(name, prompt, text, quality, family, seeds, version, home, kind,
+                                            progress=lambda n: self._bench_doing(
+                                                owner, f"{doing} `{key}` {said} — prompt {number} of {len(prompts)}, "
+                                                       f"seed {n} of {seeds}"))
                 if result is None:
                     return None
                 if kind == "edit" and result.get("files"):
@@ -135,15 +143,17 @@ class PictureBenchmarks:
                                         for f in result["files"]]
                 state["pictures"][drawn] = result
                 self._bench_save(state)
+                self._picture_report(home, name, state)
             improving = f"{key}|improve"
             if (kind == "image" and prompt["improve"] and improving not in state["pictures"]
                     and f"{key}|written" in state["pictures"] and family in media.IMPROVES):
-                self._bench_doing(owner, f"timing Fix hands and Finish on `{key}`")
-                result = self._picture_improve(name, prompt, state["pictures"][f"{key}|written"], home, tag)
+                self._bench_doing(owner, f"timing Fix hands and Finish on `{key}` — prompt {number} of {len(prompts)}")
+                result = self._picture_improve(name, prompt, state["pictures"][f"{key}|written"], home)
                 if result is None:
                     return None
                 state["pictures"][improving] = result
                 self._bench_save(state)
+                self._picture_report(home, name, state)
         return state
 
     def _picture_watch(self, job):
@@ -159,7 +169,7 @@ class PictureBenchmarks:
         threading.Thread(target=watch, daemon=True).start()
         return gave_way, done.set
 
-    def _picture_draw(self, name, prompt, text, quality, family, seeds, version, home, kind="image"):
+    def _picture_draw(self, name, prompt, text, quality, family, seeds, version, home, kind="image", progress=None):
         """One version of a prompt, at each seed, kept in the run's `pictures/`: drawn, or for an edit model, made
         from the prompt's picture. None when it gave way."""
         job = os.path.join(self.media.work, f"bench-{slug(name)}-{slug(prompt['name'])}-{version}")
@@ -167,7 +177,6 @@ class PictureBenchmarks:
         os.makedirs(job)
         options = {"model": name, "prompt": text, "quality": quality, "seed": str(SEED), "count": str(seeds)}
         if kind == "image":
-            options["decoder"] = self.media.full_decoder
             size = grading.picture_size(prompt["size"], family)
             if size:
                 options["size"] = size
@@ -178,22 +187,24 @@ class PictureBenchmarks:
             shutil.rmtree(job, ignore_errors=True)
             return {"files": [], "text": text, "error": f"its picture, `{os.path.basename(prompt['picture'] or '')}`, "
                                                         "is not beside the prompt note"}
-        # The vision model and the prompt writer leave the graphics card to the drawing: one left loaded there
-        # beside ComfyUI ran it out of memory, and a picture failed.
+        # The prompt writer (and, for the edit and video benchmarks, the vision model) leave the graphics card to
+        # the drawing: one left loaded there beside ComfyUI ran it out of memory, and a picture failed.
         self._unload_models()
         marks, ready = [time.time()], {}
+        def finished(path, seed, n):
+            marks.append(time.time())
+            if progress:
+                progress(n)
         gave_way, end_watch = self._picture_watch(job)
         try:
             if kind == "edit":
-                result = media.edit(self.media, options, [prompt["picture"]], job,
-                                    on_image=lambda path, seed, n: marks.append(time.time()))
+                result = media.edit(self.media, options, [prompt["picture"]], job, on_image=finished)
             elif kind == "video":
                 result = media.video(self.media, options, job, start=prompt["picture"],
-                                     on_ready=lambda s: ready.update(seconds=s),
-                                     on_video=lambda path, seed, n: marks.append(time.time()))
+                                     on_ready=lambda s: ready.update(seconds=s), on_video=finished)
             else:
                 result = media.generate(self.media, options, job, on_ready=lambda s: ready.update(seconds=s),
-                                        on_image=lambda path, seed, n: marks.append(time.time()))
+                                        on_image=finished)
         except media.Stopped:
             result = None
         except media.MediaError as error:
@@ -257,8 +268,8 @@ class PictureBenchmarks:
         except vision.VisionError:
             return [None] * len(checks)
 
-    def _picture_improve(self, name, prompt, drawn, home, tag):
-        """Fix hands, then Finish, on the first picture as written, each timed on its own, and each checked."""
+    def _picture_improve(self, name, prompt, drawn, home):
+        """Fix hands, then Finish, on the first picture as written, each timed on its own."""
         if not drawn.get("files"):
             return {"error": "there was no picture to improve"}
         source = os.path.join(self.tasks, drawn["files"][0])
@@ -294,11 +305,13 @@ class PictureBenchmarks:
             shutil.copyfile(made, target)
             out[step] = {"file": os.path.relpath(target, self.tasks), "seconds": round(time.time() - began, 1),
                          "said": result["notes"][0] if result.get("notes") else ""}
-            if tag and prompt["checks"]:
-                out[step]["checks"] = self._picture_check(tag, target, prompt["checks"])
             source = target
             shutil.rmtree(job, ignore_errors=True)
         return out
+
+    def _picture_report(self, home, name, state):
+        """The run's results note, written as it goes: every picture is in it as soon as its version is done."""
+        write_file(os.path.join(home, "results.md"), self.picture_details(name, state, None))
 
     # ── Written up ──
 
@@ -334,11 +347,14 @@ class PictureBenchmarks:
             if version == "improve":
                 continue
             tests = result.get("tests") or key
-            passed, asked = found.setdefault(tests, {}).get(version, (0, 0))
+            passed = asked = 0
             for marks in (result.get("checks") or []) + (result.get("keeps") or []):
                 passed += sum(1 for m in marks if m)
                 asked += len(marks)
-            found[tests][version] = (passed, asked)
+            if asked:
+                held = found.setdefault(tests, {})
+                prior = held.get(version, (0, 0))
+                held[version] = (prior[0] + passed, prior[1] + asked)
         return found
 
     @staticmethod
@@ -401,17 +417,17 @@ class PictureBenchmarks:
                     f"| {f'{whole}%' if whole is not None else '-'} | {f'{each} s' if each else '?'} | {hours} "
                     f"| {self.link(details, 'details')} |")
         return (f"| {state['stamp']} | {state['suite']}{' (stopped)' if failed else ''}"
-                f"{f', {missing} failed' if missing else ''} | {tally('written')} "
-                f"| {tally('rewritten')} | {tally('fast')} | {f'{each} s' if each else '?'} | {step} "
+                f"{f', {missing} failed' if missing else ''} | {f'{each} s' if each else '?'} | {step} "
                 f"| {improved('hands')} | {improved('finish')} | {hours} | {self.link(details, 'details')} |")
 
     def picture_details(self, name, state, failed):
         seer, writer = state.get("seer"), state.get("writer")
+        checked = ("" if state.get("kind") == "image" else
+                   (f"The checks were answered by {self.model_link(seer)}, a vision model, which can be wrong: look "
+                    "at the pictures. " if seer else "There was no vision model, so nothing was checked. "))
         lines = [f"# Benchmark of {name}, {state['stamp']}", "",
                  f"Pictures suite version {state['suite']}, seeds {SEED} and on. The model's settings are those of its "
-                 f"note ({self.model_link(name)}), decoded with the server's full decoder. "
-                 + (f"The checks were answered by {self.model_link(seer)}, a vision model, which can be wrong: look "
-                    "at the pictures. " if seer else "There was no vision model, so nothing was checked. ")
+                 f"note ({self.model_link(name)}), decoded with the server's fast decoder. " + checked
                  + (f"Prompts were rewritten by {self.model_link(writer)}, the Prompt writer, for the model's "
                     "`Prompt guide:`. " if writer else "No prompt was rewritten: there was no Prompt writer, or the "
                     "model's note has no `Prompt guide:`. ")

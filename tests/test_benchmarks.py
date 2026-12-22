@@ -239,10 +239,10 @@ class PicturesTest(unittest.TestCase):
             self.assertEqual([p["name"] for p in found if p["improve"]], ["waving"])
 
     def test_a_run_where_some_could_not_be_made_says_so_in_its_row_and_details(self):
-        drawn = {"files": ["p/a.png", "p/b.png"], "text": "a cat", "checks": [[True, True], [True, False]],
-                 "questions": ["Cat?", "Red?"], "seconds": [40.0, 20.0], "sampling": [26.0, 26.0],
-                 "decoding": [1.0, 1.0], "steps": 26, "size": "832x1216"}
-        state = {"stamp": "2026-12-17 16.59", "suite": 1, "began": 0, "rewrites": {"cat": {"text": None, "problem": "x"}},
+        drawn = {"files": ["p/a.png", "p/b.png"], "text": "a cat", "seconds": [40.0, 20.0],
+                 "sampling": [26.0, 26.0], "decoding": [1.0, 1.0], "steps": 26, "size": "832x1216"}
+        state = {"kind": "image", "stamp": "2026-12-17 16.59", "suite": 1, "began": 0,
+                 "rewrites": {"cat": {"text": None, "problem": "x"}},
                  "pictures": {"cat|written": drawn,
                               "dog|written": {"files": [], "error": "ComfyUI failed: KSampler: OOM", "text": "a dog"},
                               "cat|improve": {"hands": {"error": "no pose tracer"}}}}
@@ -250,7 +250,7 @@ class PicturesTest(unittest.TestCase):
         for name in ("_picture_tally", "_picture_mean", "_picture_failures", "_picture_by_test", "_picture_kept"):
             setattr(me, name, getattr(PictureBenchmarks, name))
         row = PictureBenchmarks.picture_row(me, "pony", state, "d/results.md", None)
-        self.assertTrue(row.startswith("| 2026-12-17 16.59 | 1, 2 failed | 3/4 |"), row)
+        self.assertTrue(row.startswith("| 2026-12-17 16.59 | 1, 2 failed | 30.0 s | 1.0 s | could not | - |"), row)
         text = PictureBenchmarks.picture_details(me, "pony", state, None)
         self.assertIn("**2 could not be made**", text)
         self.assertIn("`dog` as written; `cat` hands", text)

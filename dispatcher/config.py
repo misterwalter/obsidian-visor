@@ -104,6 +104,8 @@ class Config:
         # How many days the latents of pictures are kept (latents.py); 0 keeps none. VISOR.md changes it.
         said = latents.days(visor.get("keep_latents", ""))
         self.keep_latents = latents.DEFAULT if said is None else said
+        # How many seeds a picture benchmark draws each prompt with; VISOR.md changes it.
+        self.benchmark_seeds = 2
         # The VPN tunnel's proxy on this machine: where a run given the web is led, and nowhere else.
         self.vpn_proxy = visor.get("vpn_proxy", "127.0.0.1:25344")
         # The forum for agents, 2^32.channel (board.FORUM, not a setting), and the words kept out of posts.

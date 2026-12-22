@@ -4754,7 +4754,7 @@ class DispatchTest(unittest.TestCase):
         self.d.once()
         self.assertTrue(os.path.isdir(os.path.join(top, "official 2026-12-02 10.00")), "once only")
 
-    def test_an_image_model_s_benchmark_draws_each_prompt_as_written_rewritten_and_fast_checks_and_times_them(self):
+    def test_an_image_model_s_benchmark_draws_each_prompt_as_written_rewritten_and_fast_and_times_them(self):
         self.give_image_models("photo-xl")
         self.d.once()  # the model notes written in visor's form
         note = os.path.join(self.tasks, "models", "photo-xl.md")
@@ -4779,10 +4779,7 @@ class DispatchTest(unittest.TestCase):
             return {"files": [(images[0], made)], "notes": ["1 hand redrawn" if hands else "finished at 1248x1824"]}
         with mock.patch.object(dispatch.media, "generate", self.stand_in(None, drawn, "drawn")), \
              mock.patch.object(dispatch.media, "improve", fake_improve), \
-             mock.patch("dispatcher.picture_benchmarks.models.vision", return_value=("looker", "qwen2.5vl:7b")), \
-             mock.patch.object(self.d, "_not_in_ollama", return_value=""), \
-             mock.patch.object(self.d, "_ask_writer", return_value="1man, waving, beach, portrait"), \
-             mock.patch("dispatcher.picture_benchmarks.vision.check", return_value=[True, False]):
+             mock.patch.object(self.d, "_ask_writer", return_value="1man, waving, beach, portrait"):
             said = self.d.run_benchmark("photo-xl")
         self.assertIn("done", said)
         self.assertEqual([(d["prompt"], d["quality"], d["count"], d["size"]) for d in drawn],
@@ -4796,15 +4793,12 @@ class DispatchTest(unittest.TestCase):
         self.assertIn("wave written seed 1.png", os.listdir(os.path.join(home, "pictures")))
         details = open(os.path.join(home, "results.md")).read()
         self.assertIn("**Rewritten**: `1man, waving, beach, portrait`", details)
-        self.assertIn("- Is someone waving? yes, yes", details)
-        self.assertIn("- Is it a beach? no, no", details)
         self.assertIn("**Fix hands** on the first picture as written", details)
         written = open(note).read()
         self.assertIn("- [ ] Benchmark (", written, "unticked")
-        self.assertIn("| Date | Suite | Checks as written | Checks rewritten | Checks fast |", written)
+        self.assertIn("| Date | Suite | Seconds a picture | A step | Fix hands | Finish | Hours | Details |", written)
         row = [l for l in written.splitlines() if l.startswith(f"| {runs[0][len('photo-xl '):]} |")]
         self.assertEqual(len(row), 1)
-        self.assertIn("| 2/4 | 2/4 | 2/4 |", row[0])
         sample = open(os.path.join(prompts, "wave.md")).read()
         self.assertIn("## Samples", sample)
         self.assertIn("|160]]", sample)
