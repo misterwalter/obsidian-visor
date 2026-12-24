@@ -195,6 +195,8 @@ mkdir -p "$OUT/harness-log" "$WORKS"
 
 say() { echo "[$(date +%H:%M:%S)] $*" | tee -a "$OUT/run.log"; }
 
+# From here on the run takes visor's signal to stop. Visor sends it once it has read the run's name, below.
+. "$HERE/stoppable.sh"
 say "run $RUN  ($ROUND round)"
 if [ -n "$BRANCH" ] && { [ "$FOLDER" = yes ] || [ "$ROUND" = chat ]; }; then
   say "a branch can be named for a repository only (--branch): a folder and a chat have none"; exit 2
@@ -366,7 +368,7 @@ elif [ "$FOLDER" = yes ]; then
     || { say "could not record the folder $REPO_SRC: $(tail -n 3 "$OUT/folder.log" | paste -sd' ' -)"; exit 1; }
   CLONE_FROM="$HISTORY"
 else
-  git -C "$REPO_SRC" pull --quiet --ff-only origin main || say "WARNING: could not update $REPO_SRC"
+  stoppable git -C "$REPO_SRC" pull --quiet --ff-only origin main || say "WARNING: could not update $REPO_SRC"
   CLONE_FROM="$REPO_SRC"
 fi
 if [ -n "$CLONE_FROM" ]; then
@@ -856,7 +858,7 @@ TOOL_APPS=()
 # kept, and one that fails does not stop the round.
 if [ -n "$TOOL_PREPARE" ]; then
   say "the tools prepare the round"
-  python3 "$HERE/tools.py" hooks "$OUT/tools" "$WORK" prepare "${TOOL_APPS[@]}" > "$OUT/tools/prepare.log" 2>&1 \
+  stoppable python3 "$HERE/tools.py" hooks "$OUT/tools" "$WORK" prepare "${TOOL_APPS[@]}" > "$OUT/tools/prepare.log" 2>&1 \
     || say "WARNING: a tool's preparing failed: $(tail -n 2 "$OUT/tools/prepare.log" | paste -sd' ' -)"
 fi
 BEFORE="n/a"
@@ -865,7 +867,7 @@ if [ "$ROUND" = build ] && [ "$TESTS" = none ]; then
   say "no tests: the project says Tests: none"
 elif [ "$TESTED" = yes ]; then
   say "baseline tests"
-  run_tests > "$OUT/tests-before.log" 2>&1; BEFORE=$?
+  stoppable run_tests > "$OUT/tests-before.log" 2>&1; BEFORE=$?
   say "baseline exit=$BEFORE"
 fi
 
@@ -887,15 +889,16 @@ runner_alive() {
   pgrep -P "$serve" > /dev/null
 }
 for _ in $(seq 1 60); do
+  [ -z "$STOPPED" ] || break
   loaded="$("$OLLAMA" ps 2>/dev/null | awk 'NR > 1 {print $1}' | grep -v "^${MODEL%:latest}\(:latest\)\?$")"
   if [ -n "$loaded" ] || { [ -z "$("$OLLAMA" ps 2>/dev/null | awk 'NR > 1')" ] && runner_alive; }; then
-    say "waiting for the previous model to unload"; sleep 5
+    say "waiting for the previous model to unload"; stoppable sleep 5
   else
     break
   fi
 done
 
-say "agent start ($HARNESS, $ROUND round)"
+[ -n "$STOPPED" ] || say "agent start ($HARNESS, $ROUND round)"
 # What the round makes or changes from here on is what a tool's final check looks at.
 [ ${#TOOLS[@]} -gt 0 ] && touch "$OUT/tools/started"
 # A part carrying on an earlier one of the same round looks back to where the round began: what the earlier parts
@@ -909,11 +912,19 @@ if [ ${#TOOLS[@]} -gt 0 ]; then
 fi
 T0=$(date +%s)
 harness_command
-# stdin must be readable: under nohup it is not, and a harness dies with EBADF.
-"${WALLED[@]}" "${COMMAND[@]}" < /dev/null > "$OUT/$HARNESS_OUTPUT" 2> "$OUT/agent.err" &
+NOT_STARTED=""
+if [ -n "$STOPPED" ]; then
+  # Stopped before the agent was started: it is not, and the run finishes as one whose agent was ended.
+  NOT_STARTED=yes
+  say "stopped before the agent was started"
+  (exit 143) > "$OUT/$HARNESS_OUTPUT" 2> "$OUT/agent.err" &
+else
+  # stdin must be readable: under nohup it is not, and a harness dies with EBADF.
+  "${WALLED[@]}" "${COMMAND[@]}" < /dev/null > "$OUT/$HARNESS_OUTPUT" 2> "$OUT/agent.err" &
+fi
 AGENT_PID=$!
 LIVE_LOG_PID=""
-if [ -n "$LIVE_LOG" ]; then
+if [ -n "$LIVE_LOG" ] && [ -z "$NOT_STARTED" ]; then
   live_note "*$(date +%H:%M) agent started*"
   if [ "${HARNESS_STREAMS:-no}" = yes ]; then
     python3 "$HERE/livelog.py" follow "$OUT/$HARNESS_OUTPUT" "$LIVE_LOG" --work "$WORK" \
@@ -977,20 +988,6 @@ if [ -n "${VISOR_FINISH_DIR:-}" ]; then
   WATCHERS="$WATCHERS $!"
 fi
 
-# Stop: the dispatcher writes $OUT/stop, saying why: the owner took the note out of working/, or an idle
-# run gives way to something that arrived in inbox/. The agent is ended and the run finishes as usual,
-# keeping what there is. By hand, `touch <results>/<run>/stop` does the same.
-(
-  while sleep 5 && kill -0 "$AGENT_PID" 2>/dev/null; do
-    [ -f "$OUT/stop" ] || continue
-    if [ -s "$OUT/stop" ]; then cat "$OUT/stop"; else echo "a stop file was put in its results folder by hand"; fi \
-      > "$OUT/stopped.txt"
-    kill "$AGENT_PID"
-    break
-  done
-) &
-WATCHERS="$WATCHERS $!"
-
 # Memory watch: one line a minute, so a run can be read afterwards as memory
 # against context size. A machine that swaps hard for three minutes running is
 # no longer doing useful work, and the run is paused: its work is committed and pushed, the model is unloaded,
@@ -1029,7 +1026,7 @@ SWAP_LIMIT="${VISOR_SWAP_LIMIT:-50}"   # MB per second, in and out together
 ) &
 WATCHERS="$WATCHERS $!"
 
-wait "$AGENT_PID"; AGENT=$?
+wait_for "$AGENT_PID" "$NOT_STARTED"; AGENT=$?
 # Ended by its own `finish`: finished, as much as one that ended with a reply.
 [ -f "$OUT/finished.txt" ] && AGENT=0
 T1=$(date +%s)
@@ -1054,8 +1051,8 @@ if [ -z "$PAUSED" ] && [ "$AGENT" = 0 ] && [ ${#TOOLS[@]} -gt 0 ] && [ "$WRITES"
   recheck_args=()
   [ -n "$APP_DOOR" ] && recheck_args+=(--apps "$WALL/apps.sock" "$WALL/apps")
   say "the tools check what the agent made, before it is done"
-  left="$(python3 "$HERE/tools.py" recheck "$OUT/tools" "$WORK" "$OUT/tools/started" "${recheck_args[@]}" \
-            2>> "$OUT/tools.log")" || { left=0; say "WARNING: the tools' check could not run: $(tail -n 2 "$OUT/tools.log" | paste -sd' ' -)"; }
+  stoppable python3 "$HERE/tools.py" recheck "$OUT/tools" "$WORK" "$OUT/tools/started" "${recheck_args[@]}" \
+    > "$OUT/tools/left" 2>> "$OUT/tools.log" && left="$(cat "$OUT/tools/left")" || { left=0; say "WARNING: the tools' check could not run: $(tail -n 2 "$OUT/tools.log" | paste -sd' ' -)"; }
   if [ "${left:-0}" -gt 0 ]; then
     TOOL_TRY=$(( TOOL_TRY + 1 )); echo "$TOOL_TRY" > "$OUT/tools/tries"
     PAUSED="the tools' checks still found something in $left file$([ "$left" = 1 ] || echo s) it made, so it carries on to fix $([ "$left" = 1 ] && echo it || echo them) (try $TOOL_TRY of ${VISOR_TOOL_TRIES:-2})"
@@ -1102,8 +1099,8 @@ if [ ${#TOOLS[@]} -gt 0 ] && [ "$WRITES" = yes ] && [ -z "$TOOLS_AGAIN" ] \
   # any kind, once its last part is done.
   [ -z "$PAUSED" ] && [ -n "${VISOR_SHOW_DIR:-}" ] && [ -d "$VISOR_SHOW_DIR" ] && final_args+=(--pictures "$VISOR_SHOW_DIR")
   [ -n "$APP_DOOR" ] && final_args+=(--apps "$WALL/apps.sock" "$WALL/apps")
-  TOOL_FINAL="$(python3 "$HERE/tools.py" final "$OUT/tools" "$WORK" "$OUT/tools/started" "${final_args[@]}" \
-                  2>> "$OUT/tools.log")" \
+  stoppable python3 "$HERE/tools.py" final "$OUT/tools" "$WORK" "$OUT/tools/started" "${final_args[@]}" \
+    > "$OUT/tools/checked" 2>> "$OUT/tools.log" && TOOL_FINAL="$(cat "$OUT/tools/checked")" \
     || { TOOL_FINAL=0; say "WARNING: the tools' check after the round did not run: $(tail -n 2 "$OUT/tools.log" | paste -sd' ' -)"; }
   say "the tools checked $TOOL_FINAL file$([ "$TOOL_FINAL" = 1 ] || echo s)"
 fi
@@ -1145,9 +1142,9 @@ elif [ "$SCRATCH" = yes ]; then
 elif [ "$WRITES" = yes ]; then
   if [ "$ROUND" = build ] && [ "$TESTS" = none ]; then
     AFTER="none"
-  elif [ "$TESTED" = yes ]; then
+  elif [ "$TESTED" = yes ] && [ -z "$NOT_STARTED" ]; then
     say "tests after"
-    run_tests > "$OUT/tests-after.log" 2>&1; AFTER=$?
+    stoppable run_tests > "$OUT/tests-after.log" 2>&1; AFTER=$?
   fi
   close_doors
   git add -A

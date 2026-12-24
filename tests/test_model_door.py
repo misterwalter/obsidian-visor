@@ -113,6 +113,40 @@ class ModelDoorTest(unittest.TestCase):
         self.assertNotIn("seed", sent, "a seed only when the run asked for one")
         self.assertTrue(0 <= call["first"] <= call["seconds"], "the wait for the first of the reply, inside the whole")
 
+    def test_an_agent_gone_while_the_model_says_nothing_has_its_request_dropped(self):
+        silent, dropped = socket.create_server(("127.0.0.1", 0)), threading.Event()
+        def serve():
+            asked, _ = silent.accept()
+            with asked:
+                while asked.recv(65536):   # loading, or reading the prompt: until the door lets go
+                    pass
+            dropped.set()
+        threading.Thread(target=serve, daemon=True).start()
+        sock, calls = os.path.join(self.tmp.name, "silent.sock"), os.path.join(self.tmp.name, "silent.jsonl")
+        door = subprocess.Popen([sys.executable, os.path.join(HERE, "doors", "model-door.py"), sock,
+                                 f"127.0.0.1:{silent.getsockname()[1]}", "official", calls], stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(100):
+                if os.path.exists(sock):
+                    break
+                time.sleep(0.05)
+            conn = _Unix(sock)
+            conn.request("POST", "/v1/chat/completions", json.dumps({"model": "official", "messages": []}),
+                         {"Content-Type": "application/json"})
+            self.assertFalse(dropped.wait(0.5), "kept while the agent waits")
+            conn.close()
+            self.assertTrue(dropped.wait(5), "and dropped once it is gone")
+            for _ in range(40):
+                if os.path.getsize(calls):
+                    break
+                time.sleep(0.05)
+            with open(calls) as f:
+                self.assertEqual(json.loads(f.readline())["status"], "closed by the harness")
+        finally:
+            door.kill()
+            door.wait()
+            silent.close()
+
     def test_a_benchmark_run_s_seed_goes_into_every_request(self):
         sock = os.path.join(self.tmp.name, "seeded.sock")
         door = subprocess.Popen([sys.executable, os.path.join(HERE, "doors", "model-door.py"), sock,

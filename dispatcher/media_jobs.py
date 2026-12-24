@@ -4,10 +4,10 @@ aloud, drawing, video, tracing a pose or a video; and keeping what they make."""
 import os
 import re
 import shutil
-import threading
 import time
 import urllib.parse
 
+import game
 import kinds
 import latents
 import livelog
@@ -16,7 +16,7 @@ import settings
 import vision
 
 from dispatcher.notes import (
-                              _stamp, append_to_note, copy_in, drop_guide, flagged, GAVE_WAY, move, note_body,
+                              _stamp, append_to_note, CANCELLED, copy_in, drop_guide, flagged, GAVE_WAY, move, note_body,
                               parse_header, prompt_words, REPLY_HEADING, slug, split_note, TAKEN_OUT, WIKILINK,
                               write_file)
 
@@ -66,24 +66,20 @@ class MediaJobs:
         started, failed, stopped = time.time(), None, False
         # What the job has made so far, as lines for the note: shown when it is cut off part way.
         self.made_so_far = []
-        # The owner stops a media job the same way as a run: by taking the note out of working/.
-        watching, why = threading.Event(), []
-        def watch():
-            while not watching.wait(5):
-                if not os.path.exists(path) or (self.idle_run and self._inbox_waiting()):
-                    why.append(TAKEN_OUT if not os.path.exists(path) else GAVE_WAY)
-                    self.log(f"{name}: {why[0]}; stopping the {kind} job")
-                    media.stop(job)
-                    return
-        threading.Thread(target=watch, daemon=True).start()
+        taken = path
         try:
-            self._unload_models()
-            section = getattr(self, f"_media_{kind.replace(' ', '_')}")(name, header, owner_text, job, earlier)
-        except media.Stopped:
-            stopped, failed = True, (why or [TAKEN_OUT])[0]
+            # Stopped the same way as a run (stopping.py).
+            with self._stops_when(lambda: self._note_stops(taken)), self.stop.ending(lambda: media.stop(job)):
+                self._unload_models()
+                section = getattr(self, f"_media_{kind.replace(' ', '_')}")(name, header, owner_text, job, earlier)
+        except (media.Stopped, game.Stopped):
+            stopped, failed = True, self.stop.why or TAKEN_OUT
+            self.log(f"{name}: {failed}; the {kind} job was stopped")
             section = (f"## Gave way, {_stamp()}\n\nSomething arrived in `inbox/`, and an idle note always steps aside "
                        f"for it, so the {kind} job was ended. It runs again the next time the server is idle.\n"
                        if failed == GAVE_WAY else
+                       f"## Stopped, {_stamp()}\n\nThe {kind} job was cancelled in `STATUS.md`.\n"
+                       if failed == CANCELLED else
                        f"## Stopped, {_stamp()}\n\nThe note was taken out of `working/`, so the {kind} job was ended.\n")
             if self.made_so_far:
                 section += "\nWhat it made before then:\n\n" + "\n".join(self.made_so_far) + "\n"
@@ -98,8 +94,6 @@ class MediaJobs:
             # after it; the note does not send the owner there.
             problem = (f"Visor could not {what}: {failed}\n\n`sample-{kind.replace(' ', '-')}.md` shows how this kind "
                        "of note works.")
-        finally:
-            watching.set()
         minutes = round((time.time() - started) / 60)
         state["running"] = None
         state["runs"].append({"run": os.path.basename(job), "model": kind, "round": kind,

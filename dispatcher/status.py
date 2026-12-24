@@ -28,6 +28,7 @@ from dispatcher.notes import (
                               parse_header, split_note, unflagged, write_file)
 import dispatcher.server
 from dispatcher.server import lock_said, visor_job
+from dispatcher.stopping import TICKED
 
 
 # Harnesses that can carry on a saved conversation (visor-run.sh --fork).
@@ -107,7 +108,8 @@ class Status:
     def work_queue(self):
         """Everything waiting to run, in the order it will (QUEUE_ORDER): the owner's notes and the game turns
         they asked for; then subjobs; then scheduled work due; then idle work. Within scheduled and idle work,
-        what ran longest ago goes first; a game's memory goes before other idle work. Each is a dict:
+        what ran longest ago goes first; a game's memory goes before other idle work, unless it was cancelled:
+        then it waits its turn as that does. Each is a dict:
         what ("note", "turn", "subjob", "memory"), class ("yours", "subjob", "scheduled", "idle"),
         target (a note's path, or a subjob), game (a game's name), how, ready, why (when not ready),
         said (how STATUS.md names it)."""
@@ -153,9 +155,12 @@ class Status:
             if class_ == IDLE:
                 later[IDLE].append(item("opera", IDLE, path, said, *open_(os.path.dirname(path)), how=IDLE, game=name,
                                         last=last, power=power))
-        memories = [item("memory", IDLE, path, f"{_link(path)}, its memory", *open_(os.path.dirname(path)), how=IDLE,
-                         game=name)
-                    for name, path in self._games_to_summarise()]
+        memories = []
+        for name, path in self._games_to_summarise():
+            cancelled = self._game_state(name).get("memory cancelled", "")
+            (later[IDLE] if cancelled else memories).append(
+                item("memory", IDLE, path, f"{_link(path)}, its memory", *open_(os.path.dirname(path)), how=IDLE,
+                     game=name, last=cancelled))
         items += sorted(later[SCHEDULED], key=lambda i: i["last"])
         idle = memories + sorted(later[IDLE], key=lambda i: i["last"])
         for asked in self.benchmarks_asked():
@@ -180,18 +185,19 @@ class Status:
         what, target = work["what"], work["target"]
         self.holding_lock, self.idle_run = True, work["class"] == IDLE
         try:
-            if what == "turn":
-                message = self.game_turn(work["game"], target, work["how"])
-            elif what == "memory":
-                message = self.summarise_game(work["game"], target)
-            elif what == "board":
-                message = self.board_visit(target, work["how"])
-            elif what == "opera":
-                message = self.opera_step(work["game"], target, work.get("power"))
-            elif what == "benchmark":
-                message = self.run_benchmark(target)
-            else:
-                message = self.run_subjob(target)
+            with self._job():
+                if what == "turn":
+                    message = self.game_turn(work["game"], target, work["how"])
+                elif what == "memory":
+                    message = self.summarise_game(work["game"], target)
+                elif what == "board":
+                    message = self.board_visit(target, work["how"])
+                elif what == "opera":
+                    message = self.opera_step(work["game"], target, work.get("power"))
+                elif what == "benchmark":
+                    message = self.run_benchmark(target)
+                else:
+                    message = self.run_subjob(target)
         except Exception:
             trace = traceback.format_exc()
             message = f"{work['said']}: FAILED:\n{trace}"
@@ -506,20 +512,25 @@ class Status:
         # A side matter: what goes wrong in it is logged, and STATUS.md is written without it.
         self._upkeep(said_upkeep)
         body = ["# Visor", ""] + needs + [
-                "## Running", ""] + (running or ["Nothing."]) + [""] + upkeep + [
+                "## Running", ""] + (running or ([] if self.holding_lock else ["Nothing."]))
+        rest = [""] + upkeep + [
                 "## Queue", "", QUEUE_ORDER, ""] + (queued or ["Nothing."]) + [""] + self._repeat_status(places) + (
                 ["## Games", ""] + games_ + [""] if games_ else []) + (
                 ["## Board time", ""] + visits + [""] if visits else []) + [
                 "## Recent", ""] + ([f"- {when}: {_link(note)}, {run['round']} on {run['model']}, exit {run['exit']}"
                                      for when, note, run in recent[:8]] or ["Nothing yet."]) + [""]
         body[1:1] = ["", time.strftime(STAMP, time.localtime(self.now()))]
-        text = "\n".join(body)
         with self.status_lock:
             old = open(path, encoding="utf-8").read() if os.path.exists(path) else None
+            # A tick made since it was last looked at is taken in here, not written over.
+            ticked = self.holding_lock and not self.stop.why and TICKED.search(old or "")
+            text = "\n".join(body + self._cancel_lines(ticked) + rest)
             # Rewritten when something changed, and at least every HEARTBEAT however little has, so that its
             # stamp tells the owner visor is still there; never only for the stamp, so sync is not kept busy.
             if old is None or STAMPED.sub("", old) != STAMPED.sub("", text) or self.status_stale(old):
                 write_file(path, text)
+        if ticked:
+            self._cancel()
 
     def status_stale(self, old=None):
         """Whether STATUS.md's stamp (STAMP) is HEARTBEAT old or more, or it has none. old: its text, read if None."""

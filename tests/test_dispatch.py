@@ -40,7 +40,9 @@ from dispatcher.notes import flagged  # noqa: E402
 FAKE_RUNNER = textwrap.dedent('''\
     #!/usr/bin/env python3
     # Stands in for visor-run.sh: records its arguments, writes a result like the real one.
-    import json, os, sys
+    import json, os, signal, sys
+    told_to_stop = []
+    signal.signal(signal.SIGUSR1, lambda *_: told_to_stop.append(True))
     results, calls = os.environ["FAKE_RESULTS"], os.environ["FAKE_CALLS"]
     args = sys.argv[1:]
     n = sum(1 for _ in open(calls)) if os.path.exists(calls) else 0
@@ -75,7 +77,7 @@ FAKE_RUNNER = textwrap.dedent('''\
         print(f"[12:00:00] run {run}  (round)", flush=True)
         end = time.time() + linger
         while time.time() < end:
-            if os.path.exists(os.path.join(out_dir, "stop")):
+            if told_to_stop:
                 stopped = True
                 break
             time.sleep(0.2)
@@ -2190,9 +2192,9 @@ class DispatchTest(unittest.TestCase):
     def test_a_run_not_from_a_note_can_have_a_time_limit_ticks_and_settings(self):
         script = os.path.join(self.tmp.name, "fake-run.sh")
         with open(script, "w") as f:
-            f.write('echo "[00:00:00] run limited1"\nmkdir -p "$VISOR_RESULTS/limited1"\n'
-                    'echo "$VISOR_SEED" > "$VISOR_RESULTS/limited1/seed"\n'
-                    'for i in $(seq 200); do [ -f "$VISOR_RESULTS/limited1/stop" ] && exit 3; sleep 0.05; done\n')
+            f.write('trap "exit 3" USR1\nmkdir -p "$VISOR_RESULTS/limited1"\n'
+                    'echo "$VISOR_SEED" > "$VISOR_RESULTS/limited1/seed"\necho "[00:00:00] run limited1"\n'
+                    'for i in $(seq 200); do sleep 0.05; done\n')
         self.d.watch_every = 0.05
         ticks = []
         name, code = self.d._run(["bash", script], limit=0.03, every=(0.01, 0.02),
@@ -2226,6 +2228,180 @@ class DispatchTest(unittest.TestCase):
         self.assertIn("Answer from official.", note, "what the run had is kept")
         self.assertFalse(os.path.exists(self.found("slow.md")), "left where the owner put it")
         self.assertTrue(any("taken out of working/" in m for m in self.logged))
+
+    # Cancel Current Job, the box in STATUS.md
+
+    def tick_cancel(self):
+        """The owner ticks the box: STATUS.md as it was before it is returned."""
+        text = self.read("", "STATUS.md")
+        self.assertIn("\n- [ ] Cancel Current Job\n", text)
+        with open(os.path.join(self.tasks, "STATUS.md"), "w") as f:
+            f.write(text.replace("- [ ] Cancel Current Job", "- [x] Cancel Current Job"))
+        return text
+
+    def cancelled(self, *_, **__):
+        """A stand-in for a model or a tool that would work for long: the owner cancels it as it does."""
+        self.tick_cancel()
+        for _ in range(100):
+            if self.d.stop.why:
+                return
+            time.sleep(0.05)
+        raise AssertionError("never told to stop")
+
+    def cancel_soon(self, seen):
+        """The owner ticks the box once the run has begun, beside the main loop, which waits on it."""
+        def tick():
+            for _ in range(200):
+                if self.calls_made() and "- [ ] Cancel Current Job" in self.read("", "STATUS.md"):
+                    break
+                time.sleep(0.05)
+            time.sleep(0.3)
+            seen.append(self.tick_cancel())
+        import threading
+        threading.Thread(target=tick, daemon=True).start()
+
+    def test_cancel_current_job_ends_the_run_and_the_note_is_handed_back_as_when_it_ends(self):
+        os.environ["FAKE_LINGER"] = "20"
+        self.d.watch_every = 0.05
+        self.d.write_status()
+        self.assertNotIn("Cancel Current Job", self.read("", "STATUS.md"), "nothing runs: nothing to cancel")
+        self.note("inbox", "slow.md", "Project: game\nModel: official\nAnalysis: why?\n")
+        seen, started = [], time.time()
+        self.cancel_soon(seen)
+        self.d.once()
+        self.assertLess(time.time() - started, 15)
+        running = seen[0].split("## Running")[1].split("\n## ")[0]
+        self.assertIn("[[slow]]: analysis round on the official model", running)
+        self.assertIn("- [ ] Cancel Current Job\n", running, "the box is under what it cancels")
+        note = self.read("output", "slow.md")
+        self.assertIn("> **Stopped:** it was cancelled in STATUS.md. Below is as far as it got.", note)
+        self.assertIn("Answer from official.", note)
+        self.assertNotIn("ancel", self.read("", "STATUS.md").split("## Running")[1].split("\n## ")[0])
+        self.assertIsNone(self.d.stop.why, "the next job is not cancelled")
+
+    def test_a_cancelled_idle_note_goes_back_to_idle_behind_the_others(self):
+        self.d.watch_every = 0.05
+        for name in ("a.md", "b.md"):
+            self.note("idle", name, "Project: game\nModel: official\nAnalysis: what next?\nRepeat: idle\n")
+        os.environ["FAKE_LINGER"] = "20"
+        self.cancel_soon([])
+        self.d.once()
+        os.environ.pop("FAKE_LINGER")
+        first = os.path.basename(self.calls_made()[0][1])
+        self.assertEqual(sorted(os.listdir(os.path.join(self.tasks, "idle"))), ["a.md", "b.md"])
+        self.assertIsNone(self.d._waiting_to_retry(os.path.join(self.tasks, "idle", first)), "not a failure")
+        self.assertEqual(os.path.basename(self.d.work_queue()[-1]["target"]), first, "the last in line")
+
+    def test_a_tick_made_as_status_is_written_again_is_not_lost(self):
+        self.d.holding_lock = True
+        self.d.write_status()
+        self.tick_cancel()
+        self.d.write_status()
+        self.assertEqual(self.d.stop.why, dispatch.CANCELLED)
+        self.assertIn("**Cancelling it**, as you asked.", self.read("", "STATUS.md"))
+        self.assertNotIn("Cancel Current Job", self.read("", "STATUS.md"))
+
+    def test_a_cancelled_media_job_says_so_in_its_note(self):
+        self.d.watch_every = 0.05
+        self.note("inbox", "pic.md", "Image: a fox\n")
+        def slow(settings, options, job, **_):
+            self.cancelled()
+            self.assertTrue(os.path.exists(os.path.join(job, "stop")), "its tool is told")
+            raise dispatch.media.Stopped("stopped")
+        with mock.patch.object(dispatch.media, "generate", slow):
+            self.d.once()
+        self.assertIn("The image job was cancelled in `STATUS.md`.", self.read("output", "pic.md"))
+
+    def test_a_cancelled_subjob_is_not_made_again_and_is_listed(self):
+        self.narrator("A quiet room.\nPICTURE: an empty room")
+        self.start("Model: writer\nPictures: 2")
+        self.clock += 1800
+        self.d.watch_every = 0.05
+        def one_then_cancelled(settings, options, job, on_image=None, **_):
+            on_image(self.made(job, "one.png"), 7, 1)
+            self.cancelled()
+            raise dispatch.media.Stopped("stopped")
+        with mock.patch.object(dispatch.media, "generate", one_then_cancelled):
+            self.assertIn("cancelled", self.d.once())
+        self.assertEqual(self.d._subjobs()["jobs"], [])
+        self.assertFalse(self.d.go_on)
+        (missing,) = self.d.subjob_failures()
+        self.assertEqual(len(missing["files"]), 1, "the one that was not made")
+        self.assertIn("could not be drawn: it was cancelled in STATUS.md", self.read("", "STATUS.md"))
+
+    def test_a_cancelled_turn_of_an_idle_or_scheduled_game_has_had_its_place_in_the_line(self):
+        self.narrator("Turn one.")
+        for name in ("Inn", "Pub"):
+            self.start("Model: writer\nRepeat: idle", name=name)
+            self.clock += 60
+        self.d.watch_every = 0.05
+        def cancelled(prompt, stop):
+            self.cancelled()
+            raise dispatch.game.Stopped()
+        self.narrator(cancelled)
+        self.assertEqual([w["game"] for w in self.d.work_queue()], ["Inn", "Pub"])
+        self.assertIn("game Inn: turn 2 stopped before anything was written (it was cancelled in STATUS.md)", self.d.once())
+        self.assertTrue(self.story().endswith("%%your turn%%\n- [ ] **Go**\n"), self.story())
+        self.assertEqual([w["game"] for w in self.d.work_queue()], ["Pub", "Inn"])
+        self.assertNotIn("repeated", self.d._game_state("Inn"))
+        def stopped(prompt, stop):
+            stop.now(dispatch.CANCELLED)
+            raise dispatch.game.Stopped()
+        self.narrator(stopped)
+        self.d.game_turn("Inn", self.story_path(), "scheduled")
+        self.assertIn("repeated", self.d._game_state("Inn"), "the next comes at its next time")
+
+    def test_a_cancelled_memory_waits_behind_the_other_idle_work(self):
+        self.narrator("Turn one.")
+        self.start("Model: writer\nRepeat: idle", name="Pub")
+        self.start()
+        turns = "".join(f"\n%%turn {n}%%\n> act {n}\n\n" + " ".join([f"t{n}"] * 400) + "\n" for n in range(2, 10))
+        self.play(lambda t: t.replace("\n%%your turn%%", turns + "\n%%your turn%%"))
+        self.d.watch_every = 0.05
+        def cancelled(prompt, stop):
+            self.cancelled()
+            raise dispatch.game.Stopped()
+        self.narrator(cancelled)
+        self.assertEqual([w["what"] for w in self.d.work_queue()], ["memory", "turn"])
+        self.assertIn("memory cancelled", self.d.once())
+        self.assertEqual([w["what"] for w in self.d.work_queue()], ["turn", "memory"])
+        self.narrator("NOTES:\n- a boat\nCHAPTER:\nThey met.")
+        self.d.summarise_game("Inn", self.story_path())
+        self.assertNotIn("memory cancelled", self.d._game_state("Inn"), "and first again, once it is done")
+
+    def test_a_cancelled_benchmark_is_unticked_and_ticked_again_carries_on(self):
+        self.give_image_models("photo-xl")
+        self.d.once()
+        path = os.path.join(self.tasks, "models", "photo-xl.md")
+        def tick():
+            with open(path) as f:
+                text = f.read()
+            self.assertIn("- [ ] Benchmark (", text)
+            with open(path, "w") as f:
+                f.write(text.replace("- [ ] Benchmark (", "- [x] Benchmark ("))
+            self.clock = max(self.clock, time.time()) + 3600
+        prompts = os.path.join(self.tasks, "models", "benchmarks", "text to image")
+        shutil.rmtree(prompts)
+        for name in ("one", "two"):
+            self.note("models/benchmarks/text to image", name + ".md", f"A picture of {name}.\n")
+        tick()
+        drawn, whole = [], self.stand_in(None, [], "drawn")
+        def draw(settings, options, job, **more):
+            drawn.append((options["prompt"], options["quality"]))
+            if len(drawn) == 2:
+                self.cancelled()
+                raise dispatch.media.Stopped("stopped")
+            return whole(settings, options, job, **more)
+        self.d.watch_every = 0.05
+        with mock.patch.object(dispatch.media, "generate", draw), \
+             mock.patch.object(dispatch.media, "comfy_server", return_value=mock.MagicMock()):
+            said = self.d.once()
+            self.assertIn("photo-xl's benchmark: cancelled while drawing `one` as written, fast", said)
+            self.assertEqual(self.d.benchmarks_asked(), [], "its box is unticked")
+            tick()
+            self.assertIn("photo-xl's benchmark: done", self.d.once())
+        self.assertEqual(drawn, [("A picture of one.", "full"), ("A picture of one.", "fast"), ("A picture of one.", "fast"),
+                                 ("A picture of two.", "full"), ("A picture of two.", "fast")], "from where it was")
 
     def test_a_media_job_stops_when_its_note_leaves_working(self):
         self.note("inbox", "pic.md", "Image: a fox\n")
@@ -4870,7 +5046,7 @@ class DispatchTest(unittest.TestCase):
                     "spec": {"steps": 8, "width": 768, "height": 512, "seconds": 2.96, "fps": 24}}
         changes = iter([5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 30.0] * 4)
         asked = []
-        def fake_check(address, model, picture, items):
+        def fake_check(address, model, picture, items, stop):
             asked.append((os.path.basename(picture), tuple(items)))
             return [True] * len(items) if "middle" not in picture else [False] * len(items)
         with mock.patch.object(dispatch.media, "video", fake_video), \

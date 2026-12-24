@@ -53,6 +53,8 @@ import http.server
 import json
 import os
 import re
+import select
+import socket
 import socketserver
 import subprocess
 import sys
@@ -258,6 +260,19 @@ class Door(http.server.BaseHTTPRequestHandler):
                                                         "follows has got to."})
         return "put in a message asking the model to carry on: the conversation had none from the user"
 
+    def wait_for_the_model(self, answer):
+        """Until the model server begins to answer. It says nothing while it loads the model and reads the prompt, for
+        minutes on a processor; an agent that is ended meanwhile is noticed here, by its end of the connection closing,
+        and the request dropped, on which the model server stops too."""
+        waited_on = [answer, self.connection]
+        while True:
+            ready = select.select(waited_on, [], [])[0]
+            if answer in ready:
+                return
+            if not self.connection.recv(1, socket.MSG_PEEK):
+                raise ConnectionResetError("the harness is gone")
+            waited_on = [answer]  # it sent something more, and is there
+
     def do_POST(self):
         if self.path != ALLOWED_PATH:
             return self.refuse()
@@ -288,7 +303,7 @@ class Door(http.server.BaseHTTPRequestHandler):
         if added or fixed or self.seed is not None:
             body = json.dumps(request).encode()
 
-        started = time.time()
+        started = time.monotonic()
         entry = {"time": time.strftime("%H:%M:%S"), "messages": messages, "tools": tools,
                  "repeats": repeats, "request_bytes": len(body), "status": None,
                  "prompt_tokens": None, "completion_tokens": None, "seconds": None}
@@ -318,6 +333,7 @@ class Door(http.server.BaseHTTPRequestHandler):
         try:
             headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP_HEADERS | {"host"}}
             upstream.request("POST", ALLOWED_PATH, body, headers)
+            self.wait_for_the_model(upstream.sock)
             reply = upstream.getresponse()
             entry["status"] = reply.status
             self.send_response(reply.status)
@@ -335,7 +351,7 @@ class Door(http.server.BaseHTTPRequestHandler):
                     break
                 if "first" not in entry:
                     # The wait before anything came back: the model reading the prompt (and loading, the first time).
-                    entry["first"] = round(time.time() - started, 2)
+                    entry["first"] = round(time.monotonic() - started, 2)
                 tail = (tail + chunk)[-TAIL_BYTES:]
                 self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
                 self.wfile.flush()
@@ -358,7 +374,7 @@ class Door(http.server.BaseHTTPRequestHandler):
         finally:
             upstream.close()  # also tells the model server to stop generating
             self.close_connection = True
-            entry["seconds"] = round(time.time() - started, 2)
+            entry["seconds"] = round(time.monotonic() - started, 2)
             self.record(entry)
 
 

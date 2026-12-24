@@ -21,10 +21,12 @@ This module is the parts with no side effects, and the asking; dispatch.py runs 
 `game.py context ADDRESS MODEL` says how long a context a model is loaded with, for visor-run.sh.
 """
 
+import contextlib
+import http.client
 import json
 import re
+import socket
 import sys
-import time
 import urllib.request
 
 import settings
@@ -64,7 +66,7 @@ class GameError(Exception):
 
 
 class Stopped(Exception):
-    """The turn was stopped: the owner took out the writing line, or something arrived for an idle one."""
+    """The job was stopped while it asked a model (dispatcher/stopping.py says why)."""
 
 
 # ── The note ──────────────────────────────────────────────────────────────────
@@ -510,9 +512,43 @@ def summary(text):
 
 # ── Asking the model ──────────────────────────────────────────────────────────
 
+def stream(address, body, stop=None, timeout=900):
+    """Ollama's answer to a chat request, piece by piece as it comes. stop: the job's Stop (dispatcher/stopping.py),
+    which ends it by closing the connection: Ollama then drops the request, also while it loads the model or reads the
+    prompt, when nothing comes and it may take minutes. Stopped is raised then, and GameError when the model cannot be
+    asked."""
+    model, line = body["model"], None
+    connection = http.client.HTTPConnection(address, timeout=timeout)
+    def end():
+        try:
+            line.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass  # over already
+    try:
+        connection.request("POST", "/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
+        line = connection.sock
+        with stop.ending(end) if stop else contextlib.nullcontext():
+            answer = connection.getresponse()
+            if answer.status >= 400:
+                raise OSError(f"HTTP {answer.status}: {answer.read(400).decode(errors='replace').strip()}")
+            for piece in answer:
+                if piece.strip():
+                    piece = json.loads(piece)
+                    if piece.get("error"):
+                        raise GameError(f"the model `{model}` said: {piece['error']}")
+                    yield piece
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        if not (stop and stop.why):
+            raise GameError(f"the model `{model}` could not be asked: {error}")
+    finally:
+        connection.close()
+    if stop and stop.why:
+        raise Stopped()
+
+
 def ask(address, model, prompt, options=None, think=None, stop=None, keep=None, timeout=900, fmt=None, thinking=None):
-    """The model's answer to a prompt, through Ollama, streamed so that stop() is asked every
-    few seconds while it comes; when stop() says so, Stopped is raised. keep: how many seconds
+    """The model's answer to a prompt, through Ollama. stop: the job's Stop, which ends it, and Stopped
+    is raised (stream). keep: how many seconds
     Ollama keeps the model loaded afterwards (None: its own default, five minutes). fmt: a JSON
     schema the answer must fit, which Ollama holds the model to. thinking: a list that the model's
     thinking is added to, piece by piece, as it comes (Ollama's own, and any `<think>` block in the
@@ -526,29 +562,14 @@ def ask(address, model, prompt, options=None, think=None, stop=None, keep=None, 
         body["think"] = think
     if keep is not None:
         body["keep_alive"] = keep
-    request = urllib.request.Request(f"http://{address}/api/chat", data=json.dumps(body).encode(),
-                                     headers={"Content-Type": "application/json"})
-    parts, checked = [], time.monotonic()
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as answer:
-            for line in answer:
-                if not line.strip():
-                    continue
-                chunk = json.loads(line)
-                if chunk.get("error"):
-                    raise GameError(f"the model `{model}` said: {chunk['error']}")
-                message = chunk.get("message") or {}
-                parts.append(message.get("content", ""))
-                if thinking is not None and message.get("thinking"):
-                    thinking.append(message["thinking"])
-                if stop and time.monotonic() - checked > 2:
-                    checked = time.monotonic()
-                    if stop():
-                        raise Stopped()
-                if chunk.get("done"):
-                    break
-    except (OSError, ValueError) as error:
-        raise GameError(f"the model `{model}` could not be asked: {error}")
+    parts = []
+    for piece in stream(address, body, stop, timeout):
+        message = piece.get("message") or {}
+        parts.append(message.get("content", ""))
+        if thinking is not None and message.get("thinking"):
+            thinking.append(message["thinking"])
+        if piece.get("done"):
+            break
     answer = "".join(parts)
     if thinking is not None:
         thinking.extend("\n\n" + block.strip() for block in re.findall(r"<think>(.*?)</think>", answer, re.DOTALL)

@@ -680,7 +680,7 @@ class Chats:
             spoken += 1
             path = self._add_turns(path, name, [(who, said_)], {who: own["speak"]})
             self._chat_seen(state, path, who)
-            if failed:
+            if failed or self.stop.why:
                 break
         return spoken
 
@@ -729,7 +729,8 @@ class Chats:
         os.makedirs(job, exist_ok=True)
         try:
             voice = media.one_voice(voice, self._voices())
-            result = media.speak(self.media, media.speech_text(reply), job, voice, "1.0", media.language_of(voice))
+            with self.stop.ending(lambda: media.stop(job)):
+                result = media.speak(self.media, media.speech_text(reply), job, voice, "1.0", media.language_of(voice))
             (saved,) = self._keep(name, "audio", result["files"])
             shutil.rmtree(job, ignore_errors=True)
             return f"\n![[{saved}]]\n"

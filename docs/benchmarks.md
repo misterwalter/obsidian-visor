@@ -3,7 +3,8 @@
 A language model's note has a `Benchmark` box. Tick it and visor tests that model when the server is idle,
 then adds a row to the table under `## Benchmarks` at the end of the note (date, suite version, results, a
 link to the details) and unticks the box. It takes about an hour or more on a processor, with the model to
-itself; it gives way to your own notes, and a step stopped for that is run again from its start.
+itself; it gives way to your own notes, and a step stopped for that is run again from its start. Cancelled in
+`STATUS.md`, its box is unticked, and ticked again it carries on from the step it was on.
 
 It measures on several axes at once, because none says enough: tests passed, tokens read and written, time,
 how the score grows with time, and speed. Nothing is turned into one number.

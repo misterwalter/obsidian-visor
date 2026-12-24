@@ -15,12 +15,16 @@ import notefiles
 import schedule
 
 from dispatcher.notes import (
-                              _changed, _link, _stamp, CANON, flagged, IDLE, move, note_body, parse_header,
+                              _changed, _link, _stamp, CANCELLED, CANON, flagged, IDLE, move, note_body, parse_header,
                               SCHEDULED, slug, SUMMARY, SUMMARY_HINT, unflagged, write_file)
 
 
 # Said in a game's note below Go while its first turn waits in the queue: a comment, so not read as the player's.
 FIRST_TURN = "%%Started: the first turn waits its place in the queue, behind the notes already there.%%"
+
+
+# Why a turn was stopped, when the player took out the line it was being written at.
+LINE_GONE = "the line saying it was being written was taken out"
 
 
 class Games:
@@ -261,20 +265,17 @@ class Games:
         state["running"] = {"model": plan["model"], "round": "game", "started": _stamp(), "log": log}
         self.save_state(state)
         self.write_status()
-        why = []
-        def stop():
+        def reason():
             try:
                 with open(path, encoding="utf-8") as f:
                     gone = game.WRITING not in f.read()
             except OSError:
                 gone = True
-            if gone:
-                why[:] = ["the line saying it was being written was taken out"]
-            elif self.idle_run and self._inbox_waiting():
-                why[:] = ["something arrived in inbox/, and an idle turn gives way to it"]
-            elif self.idle_run and self._games_asked():
-                why[:] = ["a turn you asked for, in a game, goes first"]
-            return bool(why)
+            return (LINE_GONE if gone else
+                    "something arrived in inbox/, and an idle turn gives way to it"
+                    if self.idle_run and self._inbox_waiting() else
+                    "a turn you asked for, in a game, goes first" if self.idle_run and self._games_asked() else None)
+        self.stop.when = reason
         written, answer, extras_asked = [], None, False
         failure, stopped = None, False
         try:
@@ -294,7 +295,7 @@ class Games:
                 history = "\n\n".join([opening] + game.fitted(texts, max(budget, 200)))
                 prompt = game.messages(rules, history, pages, present, so_far, asked)
                 answer = game.reply(self.narrate_into(log, self.ollama, self.models[plan["model"]], prompt, options,
-                                                      think, stop, keep=self._keep_loaded()))
+                                                      think, self.stop, keep=self._keep_loaded()))
                 if not answer["story"]:
                     if written:
                         break
@@ -317,12 +318,14 @@ class Games:
                 prompt = game.messages(rules, "\n\n".join([opening] + game.fitted(texts, 1500) + written[-1:]),
                                        pages, present, "", asked)
                 extra = game.reply(self.narrate_into(log, self.ollama, self.models[plan["model"]], prompt, options,
-                                                     think, stop, keep=self._keep_loaded()))
+                                                     think, self.stop, keep=self._keep_loaded()))
                 answer = dict(answer, suggestions=extra["suggestions"], picture=extra["picture"])
         except game.Stopped:
             stopped = True
         except game.GameError as error:
             failure = str(error)
+        self.stop.when = None
+        why = self.stop.why or LINE_GONE  # when it was stopped
         state["running"] = None
         state["runs"].append({"run": f"game-{number}", "model": plan["model"], "round": "game",
                               "exit": 1 if failure else 0, "finished": _stamp(), "pull_request": "none"})
@@ -331,13 +334,21 @@ class Games:
             current = f.read()
         if failure or (stopped and not written):
             livelog.append(log, f"*{time.strftime('%H:%M')}* " + (f"**Failed**: {failure}\n" if failure else
-                                                                   f"**Stopped**: {(why or ['by the narrator'])[0]}\n"))
+                                                                   f"**Stopped**: {why}\n"))
             current = game.undo(current, number, action)
             if failure:
                 return self._game_failed(name, path, f"the narrator could not take turn {number}: {failure}. Your "
                                                      "action is back at the bottom: tick Go to try again.", current)
             write_file(path, current)
-            return f"game {name}: turn {number} stopped before anything was written ({(why or ['?'])[0]})"
+            if self.stop.why == CANCELLED:
+                # It had its turn in the line, as one that was written has: the next comes at its next time, or after
+                # the rest of the idle work.
+                game_state = self._game_state(name)
+                game_state["cancelled"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.now()))
+                if how == SCHEDULED:
+                    game_state["repeated"] = game_state["cancelled"]
+                self._game_save(name, game_state)
+            return f"game {name}: turn {number} stopped before anything was written ({why})"
         stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(self.now()))
         under, jobs = [], []
         if plan["voice"] and not stopped:
@@ -367,9 +378,9 @@ class Games:
             self.add_subjob(dict(job, owner=note, folder=os.path.join(self.games_folder, name, game.MEDIA),
                                  quiet=f"game:{name}"))
         livelog.append(log, f"*{time.strftime('%H:%M')}* "
-                       + (f"**Stopped**: {(why or ['by the narrator'])[0]}" if stopped else "**Finished**") + "\n")
+                       + (f"**Stopped**: {why}" if stopped else "**Finished**") + "\n")
         return (f"game {name}: turn {number} ({how}), {sum(game.words(w) for w in written)} words"
-                + (f", stopped ({(why or ['?'])[0]})" if stopped else "") + (f", {len(jobs)} media job{'s' if len(jobs) != 1 else ''} queued" if jobs else ""))
+                + (f", stopped ({why})" if stopped else "") + (f", {len(jobs)} media job{'s' if len(jobs) != 1 else ''} queued" if jobs else ""))
 
     def _game_memory(self, name):
         try:
@@ -409,7 +420,7 @@ class Games:
             state = self._game_state(name)
             if state.get("failed") == _changed(path) or not self._due(header["repeat"], self._repeated(state)):
                 continue
-            found.append((state.get("last", ""), name, path))
+            found.append((max(state.get("last", ""), state.get("cancelled", "")), name, path))
         return sorted(found)
 
     def _games_to_summarise(self):
@@ -460,11 +471,18 @@ class Games:
         self.save_state(state)
         self.write_status()
         try:
-            answer = self.narrate_into(self.live_log(os.path.basename(path), "narrator"), self.ollama,
-                                       self.models[plan["model"]], prompt, None, think, self._owner_waiting,
-                                       keep=self._keep_loaded())
+            with self._stops_when(self._gives_way):
+                answer = self.narrate_into(self.live_log(os.path.basename(path), "narrator"), self.ollama,
+                                           self.models[plan["model"]], prompt, None, think, self.stop,
+                                           keep=self._keep_loaded())
         except game.Stopped:
-            return f"game {name}: memory stopped for other work"
+            if self.stop.why != CANCELLED:
+                return f"game {name}: memory stopped for other work"
+            # No longer ahead of the other idle work (work_queue), until it is done.
+            game_state = self._game_state(name)
+            game_state["memory cancelled"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.now()))
+            self._game_save(name, game_state)
+            return f"game {name}: memory cancelled"
         except game.GameError as error:
             return f"game {name}: memory not kept up: {error}"
         finally:
@@ -476,6 +494,9 @@ class Games:
             return f"game {name}: memory not kept up: the model wrote no chapter"
         write_file(os.path.join(self.games_folder, name, game.MEMORY),
                    game.render_memory(new_notes or notes, chapters + [(first, last, chapter)]))
+        game_state = self._game_state(name)
+        if game_state.pop("memory cancelled", None):
+            self._game_save(name, game_state)
         return f"game {name}: memory now covers turns 1 to {last}"
 
     def sync_games(self):

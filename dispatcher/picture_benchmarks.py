@@ -26,7 +26,6 @@ the same prompt by eye.
 
 import os
 import shutil
-import threading
 import time
 
 import grading
@@ -62,8 +61,8 @@ class PictureBenchmarks:
         return self.benchmark_kind_folder(kind)
 
     def _picture_go(self, name, state, home, owner):
-        """Draw (or edit), check and time everything still to do; None when the owner's work came first, else the
-        state as it ends (written up by _bench_end)."""
+        """Draw (or edit), check and time everything still to do, into the state (written up by _bench_end). Stopped,
+        media.Stopped or game.Stopped is raised, and what it was at is done again when it carries on."""
         kind = state.get("kind", "image")
         spec = {"edit": self.media.edit_models, "video": self.media.video_models}.get(kind, self.media.image_models)[name]
         family, seeds = spec.get("kind") or spec.get("family"), self.benchmark_seeds
@@ -86,10 +85,11 @@ class PictureBenchmarks:
             os.makedirs(bench_job)
             base = media.image_spec({"model": name, "prompt": "-", "quality": "full"},
                                     self.media.image_models, self.media.default_image)
-            comfy = media.comfy_server(self.media, bench_job, base).__enter__()
+            with self.stop.ending(lambda: media.stop(bench_job)):
+                comfy = media.comfy_server(self.media, bench_job, base).__enter__()
         try:
-            return self._picture_run(name, kind, state, home, owner, prompts, doing, spec, family, seeds, guide,
-                                     writer, seer, tag, comfy, bench_job)
+            self._picture_run(name, kind, state, home, owner, prompts, doing, spec, family, seeds, guide,
+                              writer, seer, tag, comfy, bench_job)
         finally:
             if comfy is not None:
                 comfy.__exit__(None, None, None)
@@ -99,7 +99,7 @@ class PictureBenchmarks:
     def _picture_run(self, name, kind, state, home, owner, prompts, doing, spec, family, seeds, guide, writer,
                      seer, tag, comfy, bench_job):
         """Every prompt still to do, drawn against `comfy` when one is kept warm (an image benchmark), else each
-        version on a ComfyUI of its own. None when the owner's work came first."""
+        version on a ComfyUI of its own."""
         for number, prompt in enumerate(prompts, start=1):
             if not prompt["prompt"] or (kind == "edit" and not prompt["picture"]):
                 continue
@@ -140,8 +140,6 @@ class PictureBenchmarks:
                                                 owner, f"{doing} `{key}` {said} — prompt {number} of {len(prompts)}, "
                                                        f"seed {n} of {seeds}"),
                                             comfy=comfy, job=bench_job)
-                if result is None:
-                    return None
                 if kind == "edit" and result.get("files"):
                     result["changed"] = [media.picture_change(self.media, prompt["picture"],
                                                               os.path.join(self.tasks, f)) for f in result["files"]]
@@ -172,31 +170,15 @@ class PictureBenchmarks:
                     and f"{key}|written" in state["pictures"] and family in media.IMPROVES):
                 self._bench_doing(owner, f"timing Fix hands and Finish on `{key}` — prompt {number} of {len(prompts)}")
                 result = self._picture_improve(name, prompt, state["pictures"][f"{key}|written"], home)
-                if result is None:
-                    return None
                 state["pictures"][improving] = result
                 self._bench_save(state)
                 self._picture_report(home, name, state)
-        return state
-
-    def _picture_watch(self, job):
-        """Stop the job when the owner's own work is waiting: the picture is drawn again after it. Returns
-        (a flag it sets when it did, and a function that ends the watch)."""
-        gave_way, done = [], threading.Event()
-        def watch():
-            while not done.wait(self.watch_every):
-                if self._owner_waiting():
-                    gave_way.append(True)
-                    media.stop(job)
-                    return
-        threading.Thread(target=watch, daemon=True).start()
-        return gave_way, done.set
 
     def _picture_draw(self, name, prompt, text, quality, family, seeds, version, home, kind="image", progress=None,
                       comfy=None, job=None):
         """One version of a prompt, at each seed, kept in the run's `pictures/`: drawn, or for an edit model, made
-        from the prompt's picture. None when it gave way. comfy: a server kept warm to draw against; job: its
-        folder, shared by every version."""
+        from the prompt's picture. comfy: a server kept warm to draw against; job: its folder, shared by every
+        version."""
         shared = job is not None
         if job is None:
             job = os.path.join(self.media.work, f"bench-{slug(name)}-{slug(prompt['name'])}-{version}")
@@ -223,26 +205,22 @@ class PictureBenchmarks:
             marks.append(time.time())
             if progress:
                 progress(n)
-        gave_way, end_watch = self._picture_watch(job)
         try:
-            if kind == "edit":
-                result = media.edit(self.media, options, [prompt["picture"]], job, on_image=finished)
-            elif kind == "video":
-                result = media.video(self.media, options, job, start=prompt["picture"],
-                                     on_ready=lambda s: ready.update(seconds=s), on_video=finished)
-            else:
-                result = media.generate(self.media, options, job, on_ready=lambda s: ready.update(seconds=s),
-                                        on_image=finished, server=comfy)
-        except media.Stopped:
-            result = None
-        except media.MediaError as error:
+            with self.stop.ending(lambda: media.stop(job)):
+                if kind == "edit":
+                    result = media.edit(self.media, options, [prompt["picture"]], job, on_image=finished)
+                elif kind == "video":
+                    result = media.video(self.media, options, job, start=prompt["picture"],
+                                         on_ready=lambda s: ready.update(seconds=s), on_video=finished)
+                else:
+                    result = media.generate(self.media, options, job, on_ready=lambda s: ready.update(seconds=s),
+                                            on_image=finished, server=comfy)
+        except media.MediaError as error:  # media.Stopped among them
             result = {"error": str(error)}
-        finally:
-            end_watch()
-        if result is None or gave_way:
+        if self.stop.why:
             if not shared:
                 shutil.rmtree(job, ignore_errors=True)
-            return None
+            raise media.Stopped("stopped")
         if "error" in result:
             if not shared:
                 shutil.rmtree(job, ignore_errors=True)
@@ -295,7 +273,7 @@ class PictureBenchmarks:
         """The vision model's yes or no to each of a prompt's questions about a picture; None for each when it could
         not be asked."""
         try:
-            return vision.check(self.ollama, tag, picture, checks)
+            return vision.check(self.ollama, tag, picture, checks, self.stop)
         except vision.VisionError:
             return [None] * len(checks)
 
@@ -313,20 +291,16 @@ class PictureBenchmarks:
                                                  "height": int(drawn["size"].split("x")[1])})}
                     if hands and drawn.get("latent") else None)
             self._unload_models()
-            gave_way, end_watch = self._picture_watch(job)
             began = time.time()
             try:
-                result = media.improve(self.media, {"model": name, "prompt": drawn["text"], "seed": str(SEED)},
-                                       [source], job, hands=hands, finish=finish, latents=kept)
-            except media.Stopped:
-                result = None
-            except media.MediaError as error:
+                with self.stop.ending(lambda: media.stop(job)):
+                    result = media.improve(self.media, {"model": name, "prompt": drawn["text"], "seed": str(SEED)},
+                                           [source], job, hands=hands, finish=finish, latents=kept)
+            except media.MediaError as error:  # media.Stopped among them
                 result = {"error": str(error)}
-            finally:
-                end_watch()
-            if result is None or gave_way:
+            if self.stop.why:
                 shutil.rmtree(job, ignore_errors=True)
-                return None
+                raise media.Stopped("stopped")
             if "error" in result:
                 out[step] = {"error": result["error"]}
                 shutil.rmtree(job, ignore_errors=True)

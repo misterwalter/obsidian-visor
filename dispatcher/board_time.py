@@ -174,14 +174,16 @@ class BoardTime:
             ollama = self.models[model]
             spec = self.language.get(model) or {}
             think = False if (spec.get("thinks") or "no").lower() in models.YES else None
-            stop = (lambda: self._inbox_waiting()) if self.idle_run else None
+            if self.idle_run:
+                self.stop.when = lambda: ("something arrived in inbox/, and an idle visit gives way to it"
+                                          if self._inbox_waiting() else None)
             seen_threads = {}
             for step in range(board.MOST_STEPS):
-                if stop and stop():
+                if self.stop():
                     raise game.Stopped()
                 answer = self.narrate_into(log, self.ollama, ollama,
                                            board.step_prompt(rules, steps, board.MOST_STEPS - step),
-                                           {"num_predict": 1200}, think, stop, keep=self._keep_loaded())
+                                           {"num_predict": 1200}, think, self.stop, keep=self._keep_loaded())
                 verb, argument, body = board.action(answer)
                 livelog.append(log, f"*{time.strftime('%H:%M')}* {(verb or 'unreadable')} {argument}\n\n")
                 if verb == "DONE":
@@ -215,18 +217,19 @@ class BoardTime:
                     steps.append(("You started a thread", f"/{argument[0]}/ >>{made.get('no')} \"{subject}\":\n\n{text}",
                                   f"you started /{argument[0]}/ >>{made.get('no')}"))
                 elif verb == "SEARCH" and may_search and argument:
-                    names, said = self._board_search(home, rules, argument, started, ollama, think, stop,
+                    names, said = self._board_search(home, rules, argument, started, ollama, think, self.stop,
                                                      self.safe_search_of(character), log=log)
                     searched.append((argument, names))
                     steps.append((f"You searched the web for: {argument}", said, f"you searched for {argument}"))
                 else:
                     steps.append(("That could not be done", "Answer with one of the forms in your instructions, "
                                   "and nothing else.", "a step that could not be read"))
-            # What they took from it, in their own words.
+            # What they took from it, in their own words: once it comes to that, only a cancel stops it.
+            self.stop.when = None
             visit = "\n".join(f"- {line}" for _, _, line in steps[1:]) or "- You looked around, and did nothing more."
             visit += "".join(f"\n\nYour post, /{b}/ >>{n}:\n{t}" for b, n, _, _, t in posted)
             answer = self.narrate_into(log, self.ollama, ollama, board.reflect_prompt(rules, notes, visit),
-                                       {"num_predict": 1600}, think, None, keep=self._keep_loaded())
+                                       {"num_predict": 1600}, think, self.stop, keep=self._keep_loaded())
             write_file(notes_path, board.notes_page(name, answer))
             for (b, t), text in seen_threads.items():
                 try:
@@ -239,7 +242,7 @@ class BoardTime:
             state["posts"] = ((state.get("posts") or []) + [t for _, _, _, _, t in posted])[-8:]
             state.pop("failed_at", None)
         except game.Stopped:
-            problem = "something arrived in inbox/, and an idle visit gives way to it"
+            problem = self.stop.why
         except (board.BoardError, game.GameError, OSError, TypeError, KeyError) as error:
             problem = str(error) or error.__class__.__name__
             state["failed_at"] = self.now()

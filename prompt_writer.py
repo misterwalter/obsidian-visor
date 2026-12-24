@@ -20,6 +20,8 @@ from it are said (dropped), for the owner to see beside it.
 
 import re
 
+import game
+
 INSTRUCTION = (
     "You rewrite one character's appearance, to go into an image model's prompt beside other parts that are "
     "written elsewhere. The owner describes how the model takes a whole prompt; follow only its style (tags or "
@@ -86,6 +88,8 @@ def rewrite(ask, guide, appearance):
     why."""
     try:
         answer = (ask(messages(guide, appearance)) or "").strip()
+    except game.Stopped:
+        raise
     except Exception as error:  # the writer could not be asked: the appearance goes in as written
         return {"text": appearance, "dropped": [], "problem": f"the prompt writer could not be asked: {error}"}
     answer = strip_leaks(answer.strip().strip('"'), guide, appearance)
@@ -116,6 +120,8 @@ def rewrite_prompt(ask, guide, prompt):
     gain the words the guide asks every prompt to have, so it may grow more than an appearance does."""
     try:
         answer = (ask(prompt_messages(guide, prompt)) or "").strip().strip('"')
+    except game.Stopped:
+        raise
     except Exception as error:  # the writer could not be asked
         return {"text": prompt, "dropped": [], "problem": f"the prompt writer could not be asked: {error}"}
     why = problem(answer, prompt) if not answer.strip() or "\n" in answer.strip() else None

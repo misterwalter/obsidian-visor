@@ -58,8 +58,8 @@ systemctl --user stop visor-dispatch
 - Stops the dispatcher, and with it any run in progress. It starts again at
   the next boot.
 - To let a run finish first, wait until `STATUS.md` says nothing is running.
-  To stop one run and keep what it has so far, drag its note out of
-  `working/`.
+  To stop one job and keep what it has so far, tick `Cancel Current Job` in
+  `STATUS.md`, or drag its note out of `working/`.
 
 ```bash
 systemctl --user disable --now visor-dispatch visor-vpn
@@ -141,7 +141,7 @@ Environment variables:
 
 A run has no cap on calls, parts or time: a job goes on for as long as it is
 getting somewhere, days if need be. What ends one is the agent finishing, the
-owner taking its note out of `working/`, the same tool call made `VISOR_MAX_REPEATS`
+owner cancelling it or taking its note out of `working/`, the same tool call made `VISOR_MAX_REPEATS`
 times in a row, or the machine running out of memory. That last one pauses the run
 instead of failing it: it commits and pushes its work but opens no pull request, and
 exits with status 75, and the dispatcher carries it on by itself, as many parts as it

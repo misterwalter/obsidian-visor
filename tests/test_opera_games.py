@@ -113,6 +113,9 @@ class OperaGamesTest(unittest.TestCase):
             turn = json.load(f)
         self.asked.append((who, turn["kind"], told, cmd))
         died = self.play(who, turn)   # a run that dies: (its exit, why the stuck watcher stopped it, or None)
+        if self.d.stop.why:
+            with open(os.path.join(out, "stopped.txt"), "w") as f:
+                f.write(self.d.stop.why)
         with open(turn_file, "w") as f:
             json.dump(turn, f)
         if died:
@@ -255,6 +258,35 @@ class OperaGamesTest(unittest.TestCase):
         self.d.now = lambda: time.time() + 3600
         self.run_until(lambda: self.state_of()["view"]["phase"] == "F1901M")
         self.assertEqual(sum(1 for who, kind, _, _ in self.asked if who == "Mara"), 2, "taken again")
+
+    def test_a_cancelled_turn_counts_if_they_had_played_and_else_is_taken_again_last_in_line(self):
+        plain, cancelled = self.play, []
+        def play(who, turn):
+            if who == "Mara" and len(cancelled) < 2:
+                cancelled.append(who)
+                if len(cancelled) == 2:
+                    plain(who, turn)
+                    turn["outcome"]["ended"] = None   # cut off before they ended it
+                self.d.stop.now(dispatch.CANCELLED)
+                return 143, None
+            return plain(who, turn)
+        self.play = play
+        self.start("Opera:\nCharacters: " + ", ".join(CAST) + "\nCommunication: Silence\n")
+        said = []
+        while len(cancelled) < 1:
+            self.clock += 60
+            said.append(self.d.once())
+        self.assertIn("cancelled before it was played; it is taken again, last in line", said[-1])
+        state = self.state_of()
+        self.assertNotIn("problem", state, "not a failure")
+        self.assertEqual(state["due"]["since"], state["last"])
+        while len(cancelled) < 2:
+            self.clock += 60
+            said.append(self.d.once())
+        self.assertIn("Mara", said[-1])
+        self.assertIn("the run ended it (it was cancelled in STATUS.md)", said[-1])
+        self.run_until(lambda: self.state_of()["view"]["phase"] == "F1901M")
+        self.assertEqual(sum(1 for who, _, _, _ in self.asked if who == "Mara"), 2)
 
     def test_a_game_only_characters_play_runs_by_itself_to_its_end_and_they_remember_it(self):
         said, page = self.start("Opera: a quick one\nCharacters: " + ", ".join(CAST) + "\nCommunication: Silence\nEnds: 1901\n")

@@ -110,9 +110,9 @@ project gets it; a line in the note itself still wins, for that note."""
 
 AFTERWARDS = """**What happens next.**
 
-1. Visor moves the note to `working/` while it runs. To stop it, drag the note out of `working/` (to
-   `output/`, say): the run ends within a few seconds and what it had so far is added to the note,
-   wherever you put it. To watch it work, open `STATUS.md`: it links the live log, in `logs/`, where the
+1. Visor moves the note to `working/` while it runs. To stop it, tick `Cancel Current Job` in `STATUS.md`:
+   the run ends within a few seconds and the note goes to `output/` with what it had so far. Or drag the
+   note out of `working/`: the same, and it stays wherever you put it. To watch it work, open `STATUS.md`: it links the live log, in `logs/`, where the
    model's writing and each command it runs appear about once a minute. Each note keeps one log per
    model, every round of it in order.
    To talk with the agent while it works, open the note in `working/`: at its end is `## To the agent`.

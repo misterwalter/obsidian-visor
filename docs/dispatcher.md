@@ -238,7 +238,8 @@ and at least every half hour however little has: its second line, `Last updated 
 in the server's time zone (`STAMP` and `HEARTBEAT` in `dispatcher/status.py`), says when. A long job keeps
 the main loop waiting on it, so a thread of its own (`heartbeat` in `dispatch.py`) looks at the stamp once
 a minute and writes the file again when it is half an hour old. A stamp much older than that means visor,
-the server or sync has stopped. The stamp alone never makes a rewrite, so sync is not kept busy.
+the server or sync has stopped. The stamp alone never makes a rewrite, so sync is not kept busy. While a job
+of visor's runs, a **Cancel Current Job** box is under it ("Stopping a job", below).
 
 ## The queue
 
@@ -272,7 +273,8 @@ waits:
 3. **Scheduled:** repeating notes due, scheduled games, characters' scheduled
    board time; what ran longest ago first.
 4. **Idle:** a game's memory first, then idle notes, idle games and idle board
-   time, what ran longest ago first.
+   time, what ran longest ago first. One you cancelled has had its place: it
+   goes behind the others, a game's memory too.
 
 An update or a restart (`VISOR.md`) happens between any two jobs, never during
 one: a server with idle work has no quiet pass to wait for.
@@ -335,19 +337,45 @@ once the harness has summarised the conversation shorter than that, it is not
 put back. Nothing more crosses the
 wall than before: text going in, and a folder of messages coming out.
 
-## Stopping a run
+## Stopping a job
 
-A run is stopped by taking its note out of `working/`. The dispatcher watches
-the note every five seconds while the runner goes; when it is gone, it writes
-`stop` into the run's results folder, the runner's stop watcher ends the agent,
-and the run finishes as it does for any stop: commits pushed, drafts delivered,
-a report, and a section in the note saying why it stopped, with what there is.
+Tick **Cancel Current Job** in `STATUS.md`, under Running, and the job running
+now stops, whatever it is. It is then handled as when it ends by itself, with
+what it has so far:
+
+- a note goes to `output/`, or back to `scheduled/` or `idle/`, saying it was
+  cancelled;
+- scheduled work waits for its next time, and idle work goes to the end of the
+  line (with nothing else waiting, that is at once);
+- pictures or a voice for a game or a chat that were not made yet are not made,
+  and are listed under Needs you;
+- a turn you asked for in a game keeps what was written, or with nothing
+  written yet, gives your action back; a turn in Opera counts if the character
+  had played, and else is taken again;
+- a benchmark's box is unticked. Ticked again, it carries on from where it was,
+  unless another model's benchmark was begun meanwhile.
+
+Downloads are not jobs, and go on. A run also stops when its note is taken out
+of `working/`, and an idle one when anything arrives in `inbox/`.
+
+All of these work the same way (`dispatcher/stopping.py`). A thread looks for a
+reason to stop every two seconds while a job runs, and then ends at once what
+the job is waiting on: a model's answer, by closing its connection; a tool, by
+killing it (`media.stop`); a run, by writing why to `stop` in its results folder
+and sending it a signal. Ollama drops a request whose connection closes. While
+it loads the model that takes a moment; while it reads the prompt, it first
+finishes the part it is on, which can take a while on a processor. An agent
+that is ended has its request dropped the same way, by the model door.
+
+The signal ends what the run is at (`stoppable.sh`): the agent, or a step that
+can take long, such as the project's tests. Before the agent has started, it is
+not started. The run then finishes as any other: tests, commits pushed, drafts
+delivered, a report, and a section in the note saying why it stopped.
 An idle run stops the same way when anything arrives in `inbox/`, and its reply
 says "Gave way to your inbox", never that you stopped it. While a note is in
 `inbox/`, settling or not, no idle work starts: it would only be stopped again.
 The note stays wherever the owner put it; deleted outright, it comes back to
-`output/`. Media jobs are stopped the same way (`media.stop`). By hand,
-`touch /srv/code/results/<run>/stop` does the same.
+`output/`. By hand, `kill -USR1` to the run's `visor-run.sh` does the same.
 
 ## The live log
 

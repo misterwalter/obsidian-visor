@@ -5,13 +5,12 @@ import json
 import os
 import re
 import shutil
-import threading
 import time
 
 import game
 import media
 
-from dispatcher.notes import _link, _stamp, copy_in, IDLE, parse_header, SCHEDULED, slug, unflagged, write_file
+from dispatcher.notes import _link, _stamp, CANCELLED, copy_in, IDLE, parse_header, SCHEDULED, slug, unflagged, write_file
 
 
 # A chat's or a game's pictures and voice that fit in memory beside its loaded model start this long
@@ -22,6 +21,8 @@ READING_PAUSE = 60
 # what it is stopped, to be made later with the model unloaded. In bytes.
 HEADROOM = 2 * 1024 ** 3
 FLOOR = 1024 ** 3
+# Why a subjob was stopped, when that was it.
+SHORT = "memory ran short beside the loaded model"
 
 
 class Subjobs:
@@ -35,7 +36,7 @@ class Subjobs:
 
     def _make_media(self, job, folder, name, work=None):
         """A voice or pictures, made into the files job["files"] names in folder: (how many were
-        made, what went wrong or None). A stop (media.stop on work) is raised as media.Stopped."""
+        made, what went wrong or None). A stop is raised as media.Stopped or game.Stopped."""
         if not os.path.isdir(folder):
             os.makedirs(folder)
             os.chmod(folder, 0o2775)
@@ -75,7 +76,7 @@ class Subjobs:
                     if lora:
                         options["loras"] = options.get("loras", []) + [lora]
                 made = self._draw_into(job, folder, options, work)
-        except media.Stopped:
+        except (media.Stopped, game.Stopped):
             shutil.rmtree(work, ignore_errors=True)
             raise
         except media.MediaError as error:
@@ -283,35 +284,31 @@ class Subjobs:
         if not alongside:
             self._unload_models()
         before = self.available()
-        lowest, watching, gave_way, short = [before], threading.Event(), [], []
-        def watch():
-            while not watching.wait(self.watch_every):
-                free = self.available()
-                if free is not None and lowest[0] is not None:
-                    lowest[0] = min(lowest[0], free)
-                if alongside and free is not None and free < FLOOR:
-                    short.append(True)
-                    media.stop(work)
-                    return
-                if self._owner_waiting():
-                    gave_way.append(True)
-                    media.stop(work)
-                    return
-        threading.Thread(target=watch, daemon=True).start()
+        lowest = [before]
+        def reason():
+            free = self.available()
+            if free is not None and lowest[0] is not None:
+                lowest[0] = min(lowest[0], free)
+            return SHORT if alongside and free is not None and free < FLOOR else self._gives_way()
         try:
-            made, problem = self._make_media(job, job["folder"], owner, work)
-        except media.Stopped:
+            with self._stops_when(reason), self.stop.ending(lambda: media.stop(work)):
+                made, problem = self._make_media(job, job["folder"], owner, work)
+        except (media.Stopped, game.Stopped):
             made, problem = None, None
         finally:
-            watching.set()
             state = self.load_state(owner)
             state["running"] = None
             self.save_state(state)
+        short = self.stop.why == SHORT
         if short:
             # It took all there was: next time it waits for the model to be unloaded.
             self._remember_footprint(job, before)
         elif made and before is not None and lowest[0] is not None:
             self._remember_footprint(job, before - lowest[0])
+        if self.stop.why == CANCELLED and (made is None or made < len(job["files"])):
+            # Over, like one that failed: what is missing of it is said in STATUS.md, and not made again.
+            there = [os.path.exists(os.path.join(job["folder"], file)) for file in job["files"]]
+            made, problem = (there + [False]).index(False), CANCELLED
         if made is None:
             # Not a failure: it is made again, whole, once the owner's work is done.
             kept = self._subjobs()
@@ -331,7 +328,7 @@ class Subjobs:
                                    "files": job["files"][made:], "said": self._media_missing(job, made, problem),
                                    "when": _stamp()})
         self._subjobs_save(kept)
-        return f"{self._subjob_said(job)}: {'FAILED' if problem else 'done'}"
+        return f"{self._subjob_said(job)}: {'cancelled' if problem == CANCELLED else 'FAILED' if problem else 'done'}"
 
     def subjob_failures(self):
         """The subjobs that failed and still matter: [{"owner", "folder", "files", "said", "when"}]. One

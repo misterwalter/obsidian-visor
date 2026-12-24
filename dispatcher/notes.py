@@ -181,6 +181,7 @@ EARLIER = "Earlier replies"
 # Why a run or a job was stopped, as the stop file and the reply say it.
 GAVE_WAY = "something arrived in inbox/, and an idle note gives way to it"
 TAKEN_OUT = "its note was taken out of working/"
+CANCELLED = "it was cancelled in STATUS.md"
 
 
 def keep_replies(text, keep):

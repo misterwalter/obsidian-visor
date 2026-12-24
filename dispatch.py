@@ -75,13 +75,14 @@ from dispatcher.operas import Operas  # noqa: E402
 from dispatcher.own_ollama import OwnOllama  # noqa: E402
 from dispatcher.picture_benchmarks import PictureBenchmarks  # noqa: E402
 from dispatcher.notes import (  # noqa: E402
-                              _changed, append_to_note, copy_in, drop_guide, error_said, FLAG, FOLDERS, HERE, IDLE,
+                              _changed, append_to_note, CANCELLED, copy_in, drop_guide, error_said, FLAG, FOLDERS, HERE, IDLE,
                               MAX_NAME, note_body, parse_header, REPLY_HEADING, SCHEDULED, slug,
                               split_note, SUMMARY_HINT, unflagged, write_file)
 from dispatcher.repeats import FOLDER_REPEATS, Repeats  # noqa: E402
 from dispatcher.rounds import Rounds  # noqa: E402
 from dispatcher.server import RUNNABLE, Server  # noqa: E402
 from dispatcher.status import Status  # noqa: E402
+from dispatcher.stopping import Stop, Stopping  # noqa: E402
 from dispatcher.subjobs import READING_PAUSE, Subjobs  # noqa: E402
 from dispatcher.tool_notes import ToolNotes  # noqa: E402
 
@@ -105,7 +106,7 @@ SHARED_UMASK = 0o002
 PAUSED = "waiting: paused in VISOR.md, taking no new notes"
 
 
-class Dispatcher(Config, ModelNotes, OwnOllama, ToolNotes, Benchmarks, PictureBenchmarks, Galleries, Rounds, Chats, Games, Operas, BoardTime, Subjobs, MediaJobs, Looks,
+class Dispatcher(Config, Stopping, ModelNotes, OwnOllama, ToolNotes, Benchmarks, PictureBenchmarks, Galleries, Rounds, Chats, Games, Operas, BoardTime, Subjobs, MediaJobs, Looks,
                  Repeats, Status, Server, Logs):
     """Visor: one of these takes the notes and runs what they ask, one at a time (once, serve). Each
     part is a class of its own in dispatcher/; their methods share this object's settings and state."""
@@ -123,6 +124,7 @@ class Dispatcher(Config, ModelNotes, OwnOllama, ToolNotes, Benchmarks, PictureBe
         self.holding_lock = False  # true while this dispatcher's own job has the run lock
         self.repeat_run = False     # true while a repeating note runs: it starts from the owner's text alone
         self.idle_run = False       # true while an idle note runs: anything new in inbox/ stops it
+        self.stop = Stop()          # what the job running now is stopped by (dispatcher/stopping.py)
         self._read_config(config_path)
         # VISOR.md: what the owner set there, kept over visor.conf's values; what they asked for once.
         self.paused, self.timing = False, {}
@@ -259,7 +261,8 @@ class Dispatcher(Config, ModelNotes, OwnOllama, ToolNotes, Benchmarks, PictureBe
         self.repeat_run, self.idle_run = bool(repeat), repeat == IDLE
         try:
             try:
-                message = self.process(path)
+                with self._job():
+                    message = self.process(path)
             except Exception:
                 trace = traceback.format_exc()
                 message = f"FAILED on {os.path.basename(path)}:\n{trace}"

@@ -444,6 +444,19 @@ class MediaTest(unittest.TestCase):
         self.assertGreaterEqual(ready[0], 0)
         self.assertEqual(steps, [(2, 3, 8)], "how far picture 2 had got, as ComfyUI said it")
 
+    def test_a_stop_reaches_the_tool_of_a_step_in_a_folder_inside_the_job_s(self):
+        step = os.path.join(self.job, "step 1", "trace")
+        os.makedirs(step)
+        threading.Timer(0.3, lambda: media.stop(self.job)).start()
+        started = time.time()
+        with self.assertRaises(media.Stopped):
+            media.walled(self.settings, step, [], ["sleep", "20"])
+        self.assertLess(time.time() - started, 10)
+        with self.assertRaises(media.Stopped):
+            media.walled(self.settings, step, [], ["sleep", "20"])
+        self.assertLess(time.time() - started, 10, "and one begun after is ended as it begins")
+        media.stop(os.path.join(self.job, "gone"))   # a job that is over, its folder with it
+
     def test_comfyui_draws_on_the_card_its_pytorch_reaches_and_else_keeps_to_the_processor(self):
         media.generate(self.settings, {"prompt": "a boat", "model": "photo-xl"}, self.job)
         self.assertIn("--cpu", json.load(open(os.path.join(self.job, "comfy-args.json"))),

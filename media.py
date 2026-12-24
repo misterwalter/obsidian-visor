@@ -149,13 +149,15 @@ def walled(settings, job, readable, command, timeout=None, background=False, log
                                stdin=subprocess.DEVNULL, text=True, start_new_session=True)
     _running[job] = process
     try:
+        if stopped(job):
+            _end(process)  # told to stop before this tool was there to be ended
         outs, errs = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         _end(process)
         raise MediaError(f"`{tool}` did not finish within {timeout // 60} minutes and was stopped.")
     finally:
         _running.pop(job, None)
-    if os.path.exists(os.path.join(job, "stop")):
+    if stopped(job):
         raise Stopped("stopped")
     done = subprocess.CompletedProcess(command, process.returncode, outs, errs)
     if done.returncode != 0:
@@ -269,13 +271,21 @@ def _end(process):
 
 
 def stop(job):
-    """End whatever tool is running for this job, and mark the job stopped. Safe to call
-    from another thread; the tool's caller then gets Stopped."""
-    with open(os.path.join(job, "stop"), "w") as f:
-        f.write("stopped")
-    process = _running.get(job)
-    if process is not None:
-        _end(process)
+    """End whatever tool is running for this job, or for a step of it, in a folder inside the job's; and mark the job
+    stopped. Safe to call from another thread, also once the job is over; the tool's caller then gets Stopped."""
+    try:
+        with open(os.path.join(job, "stop"), "w") as f:
+            f.write("stopped")
+    except FileNotFoundError:
+        return  # the job is over, and its folder gone
+    for running, process in list(_running.items()):
+        if running == job or running.startswith(job + os.sep):
+            _end(process)
+
+
+def stopped(job):
+    """Whether a job was told to stop: itself, or the job it is a step of, one or two folders up."""
+    return any(os.path.exists(os.path.join(job, *up, "stop")) for up in ((), ("..",), ("..", "..")))
 
 
 def _require(*paths, what):
@@ -975,7 +985,7 @@ def generate(settings, options, job, on_progress=None, on_image=None, on_unfinis
         if on_ready:
             on_ready(comfy.started_in)
         for i in range(spec["count"]):
-            if i and os.path.exists(os.path.join(job, "stop")):
+            if i and stopped(job):
                 break
             this = dict(spec, seed=(spec["seed"] + i) % 2**32)
             had = set(_files_under(os.path.join(job, "out", "latents")))
@@ -1329,7 +1339,21 @@ class comfy_server:
         self.server = walled(settings, job, readable, serve, background=True, log=os.path.join(job, "comfy.log"))
         began = time.time()
         self.deadline = began + settings.minutes * 60
+        try:
+            self._until_it_answers()
+        except MediaError:
+            self.__exit__()  # stopped, or it never answered: not left running
+            raise
+        self.previews = _Previews(self.sock)
+        self.previews.start()
+        self.started_in = time.time() - began
+        return self
+
+    def _until_it_answers(self):
+        job = self.job
         for _ in range(600):  # starting ComfyUI loads Python and PyTorch: up to a few minutes
+            if stopped(job):
+                raise Stopped("stopped")
             if self.server.poll() is not None:
                 raise MediaError("ComfyUI stopped while starting:\n\n```\n" + _tail(job) + "\n```")
             try:
@@ -1340,10 +1364,6 @@ class comfy_server:
             time.sleep(0.5)
         else:
             raise MediaError("ComfyUI did not start within five minutes:\n\n```\n" + _tail(job) + "\n```")
-        self.previews = _Previews(self.sock)
-        self.previews.start()
-        self.started_in = time.time() - began
-        return self
 
     def run(self, graph, on_progress=None, saved=None):
         """Send one workflow; returns the pictures it saved, or with saved set, the paths of
@@ -1361,7 +1381,7 @@ class comfy_server:
         prompt_id = reply["prompt_id"]
         last = None
         while True:
-            if os.path.exists(os.path.join(job, "stop")):
+            if stopped(job):
                 raise Stopped("stopped")
             if time.time() > self.deadline:
                 raise MediaError(f"the images were not finished within {self.settings.minutes} minutes.")
@@ -1449,7 +1469,7 @@ def motion(settings, video, job, fps=8, parts="body", on_frame=None):
     os.makedirs(os.path.join(job, "skeletons"), exist_ok=True)
     keypoints, found = [], 0
     for n, frame in enumerate(frames, start=1):
-        if os.path.exists(os.path.join(job, "stop")):
+        if stopped(job):
             raise Stopped("stopped")
         out = os.path.join("skeletons", frame)
         walled(settings, job, [_venv_root(settings.pose_python), os.path.dirname(settings.pose_detector),
@@ -1673,7 +1693,7 @@ def video(settings, options, job, start=None, on_video=None, on_unfinished=None,
         if on_ready:
             on_ready(comfy.started_in)
         for i in range(spec["count"]):
-            if i and os.path.exists(os.path.join(job, "stop")):
+            if i and stopped(job):
                 break
             this = dict(spec, seed=(spec["seed"] + i) % 2**32)
             try:
@@ -1874,7 +1894,7 @@ def edit(settings, options, pictures, job, on_image=None, each=None, plan=None):
                         copied[picture] = f"source{len(copied) + 1}{os.path.splitext(picture)[1].lower()}"
                         shutil.copyfile(picture, os.path.join(job, "input", copied[picture]))
                 yield prompt, spec["seed"] + n - 1, [copied[p] for p in these[:3]]
-                if os.path.exists(os.path.join(job, "stop")):
+                if stopped(job):
                     return  # not asked for the next when stopped
                 n += 1
                 this = plan(n)
@@ -1891,7 +1911,7 @@ def edit(settings, options, pictures, job, on_image=None, each=None, plan=None):
     files, seeds = [], []
     with comfy_server(settings, job, dict(spec, weights=_edit_weights(settings, spec))) as comfy:
         for n, (prompt, seed, these) in enumerate(jobs, start=1):
-            if n > 1 and os.path.exists(os.path.join(job, "stop")):
+            if n > 1 and stopped(job):
                 break
             (made,) = comfy.run(edit_graph(dict(spec, prompt=prompt, seed=seed % 2**32), these))
             files.append(made)

@@ -4,7 +4,7 @@
 |---|---|
 | `install.sh` | Enables the dispatcher and the VPN tunnel. Run it after every `git pull`. |
 | `dispatch.py` | The dispatcher: takes task notes, runs them, replies in them. Runs as a service. It puts together the parts in `dispatcher/` and runs the loop. |
-| `dispatcher/` | The dispatcher's parts, a module each, each a class the Dispatcher inherits: `config` (visor.conf, the notes folder's layout and timing, projects), `model_notes`, `tool_notes`, `rounds` (agent rounds: Plan, Analysis, Build, Write, and Agent errands), `chats`, `games`, `board_time`, `subjobs`, `media_jobs`, `looks` (characters in pictures), `repeats`, `status` (the queue and STATUS.md), `server` (VISOR.md, health, self-update); and `notes`, what they share. |
+| `dispatcher/` | The dispatcher's parts, a module each, each a class the Dispatcher inherits: `config` (visor.conf, the notes folder's layout and timing, projects), `model_notes`, `tool_notes`, `rounds` (agent rounds: Plan, Analysis, Build, Write, and Agent errands), `chats`, `games`, `board_time`, `subjobs`, `media_jobs`, `looks` (characters in pictures), `repeats`, `status` (the queue and STATUS.md), `stopping` (Cancel Current Job, and every other reason a job stops), `server` (VISOR.md, health, self-update); and `notes`, what they share. |
 | `tests/` | The tests, a file for each part, `test_<part>.py`; `test_dispatch.py` is the dispatcher's, `python3 tests/test_dispatch.py`. No model or Godot needed. `test_wall.py` and `test_model_door.py` test the wall and the model door from inside and out. |
 | `checks.py` | Reads a build's diff for what a reviewer should look at; its findings go in the report. |
 | `tripcodes.py` | The secrets behind stable handles on the forum for agents, one per model and one per character, kept in `chan_tripcodes`, outside every wall; a character's is shown in their own note, as `Tripcode:`. Tests: `test_tripcodes.py`. |
@@ -42,6 +42,7 @@
 | `server_note.py` | `VISOR.md`, the server's own note: version, settings, timing and health. |
 | `samples.py` | The sample notes kept in the notes folder, one for each kind of job, each with its guide folded beneath it. |
 | `visor-run.sh` | One run: fresh clone (or for an errand with no project, an empty folder), new branch, baseline tests, agent, tests again, report. |
+| `stoppable.sh` | The part of `visor-run.sh` that takes visor's signal to stop, and ends the agent or the step it is at. Tests: `test_stopping.py`. |
 | `watch_run.sh` | Prints one status line a minute until a run finishes. |
 | `take_branch.sh` | Puts a run's workspace on its branch: one of its own, or the one the note names. Locks the workspace against a push to any other. Tests: `test_branches.py`. |
 | `push_result.sh` | Pushes a run's branch to the project's home. Refuses `main`, and never forces. |

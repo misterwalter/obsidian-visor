@@ -34,7 +34,7 @@ import notefiles
 import opera
 import runs
 
-from dispatcher.notes import (_stamp, copy_in, HARNESS, HERE, IDLE, move, slug, split_note, THINKING, unflagged,
+from dispatcher.notes import (_stamp, CANCELLED, copy_in, HARNESS, HERE, IDLE, move, slug, split_note, THINKING, unflagged,
                               write_file)
 
 ENGINE = os.path.join(HERE, "opera_engine.py")
@@ -549,7 +549,14 @@ class Operas:
             else:
                 return None, False
         except game.Stopped:
-            return f"opera {name}: gave way to a note in inbox/", False
+            if self.stop.why != CANCELLED:
+                return f"opera {name}: gave way to a note in inbox/", False
+            # Cancelled before the player had played: taken again, from the end of the line.
+            kept = self._opera_load(name)
+            if kept:
+                kept.update(last=state["last"], due=dict(state["due"], since=state["last"]))
+                self._opera_save(name, kept)
+            return f"opera {name}: a turn was cancelled before it was played; it is taken again, last in line", False
         except GameGone:
             return self._opera_gone(name), False
         except (game.GameError, media.MediaError, OSError, ValueError) as error:
@@ -778,14 +785,15 @@ class Operas:
                 turn = json.load(f)
         except (OSError, ValueError):
             pass
-        if os.path.exists(os.path.join(self.results, run_name or "", "stopped.txt")):
-            raise game.Stopped("gave way")   # taken again, from where their last turn ended
+        if (os.path.exists(os.path.join(self.results, run_name or "", "stopped.txt"))
+                and not (self.stop.why == CANCELLED and turn and turn.get("commands"))):
+            raise game.Stopped()   # taken again, from where their last turn ended
         if turn is None and kind != "recap":
             raise game.GameError(f"{who}'s turn left nothing behind: the opera door's turn.json is gone")
         ended = bool(turn and turn["outcome"]["ended"])
         failed = None
         if exit_code != 0 and not ended:
-            # A run that died once the player had played (stopped as stuck, or crashed) still counts, as the door
+            # A run that died once the player had played (stopped as stuck, cancelled, or crashed) still counts, as the door
             # kept it: what they wrote goes out, the orders they last checked stand. One that never got that far is
             # taken again, so that a model or server down does not play their turn for them.
             failed = self._opera_failed_why(run_name, result, exit_code)
@@ -828,8 +836,10 @@ class Operas:
         return f"{who} ({opera.country(power)}) took a turn" + (": " + ", ".join(done) if done else "")
 
     def _opera_failed_why(self, run_name, result, exit_code):
-        """Why a turn's run ended without the player ending their turn, in a line: the stuck watcher's reason when it
-        stopped them, else the last thing the run's log said before it wrapped up."""
+        """Why a turn's run ended without the player ending their turn, in a line: that it was cancelled, the stuck
+        watcher's reason when it stopped them, else the last thing the run's log said before it wrapped up."""
+        if self.stop.why == CANCELLED:
+            return CANCELLED
         try:
             with open(os.path.join(self.results, run_name or "", "stopped-as-stuck.txt"), encoding="utf-8") as f:
                 return "stopped as stuck: " + " ".join(f.read().split())[:300]

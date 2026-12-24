@@ -7,9 +7,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 import board
@@ -30,7 +32,7 @@ import tools
 from dispatcher.notes import (
                               _link, _stamp, append_to_note, CANON, CHAN, copy_in, drop_guide, FLAG_RE,
                               GAVE_WAY, HARNESS, HERE, IDLE, last_lines, last_said, MEDIA_ROUNDS, move, parse_header,
-                              PAUSED_EXIT, REPLY_HEADING, SCHEDULED, slug, split_note, TAKEN_OUT, THINKING, WEB,
+                              PAUSED_EXIT, REPLY_HEADING, SCHEDULED, slug, split_note, THINKING, WEB,
                               write_file, YES)
 
 
@@ -465,7 +467,7 @@ class Rounds:
                     retried_for_memory = True
                     self.log(f"{name}: paused for memory before the model answered; trying once more "
                              f"in {self.wait('memory_retry')} seconds")
-                    time.sleep(self.wait("memory_retry"))
+                    self.stop.wait(self.wait("memory_retry"))
                     continue
                 why = ("the machine was short of memory both times visor tried" if memory else
                        "the model never answered, and a further part would stop the same way")
@@ -675,6 +677,8 @@ class Rounds:
             return "\n".join(lines + [f"The review did not start (exit {exit_code}).", ""])
         lines += [f"`{run_name}`" + (f" · {result['summary']}" if result["summary"] else "")
                   + (f" · live log: {_link(log)}" if log else ""), ""]
+        if result["stopped"]:
+            lines += [f"> **Stopped:** {result['stopped']}. Below is as far as it got.", ""]
         lines += [result["message"] or "(The reviewer left no answer.)", ""]
         return "\n".join(lines)
 
@@ -757,7 +761,7 @@ class Rounds:
 
     def _run(self, cmd, note_path=None, talk_log=None, limit=None, every=(), on_tick=None, give_way=False, env=None):
         """Start one run. Returns its name (None if it never started) and its exit status.
-        While it runs, the note is watched: taken out of working/, the run is told to stop. With
+        It is stopped as any job is (stopping.py), its note taken out of working/ among the reasons. With
         talk_log, the owner can talk with the agent in the note (_talk), and the live log says so.
         For work that is not a note (a benchmark's step): `limit`, minutes after which the run is told to stop;
         `every`, minutes at which on_tick(minute, run name) is called once, while it runs; `give_way`, to stop
@@ -778,41 +782,46 @@ class Rounds:
                                                 VISOR_OWNER_NAME=self.owner_name,
                                                 VISOR_OWNER_PRONOUNS=self.owner_pronouns,
                                                 **(env or {})))
-            run_name, told, heard = None, False, {"told": set(), "read": set()}
+            heard = {"told": set(), "read": set()}
             began, ticks = time.time(), sorted(every)
-            while True:
-                try:
-                    exit_code = process.wait(timeout=self.watch_every)
-                    break
-                except subprocess.TimeoutExpired:
-                    pass
-                if (talk_log and note_path or limit or ticks or give_way) and run_name is None:
+            run, ending = {"name": None, "told": False}, threading.Lock()
+            def named():
+                """The run's name, once the runner has said it: from then on it takes the signal to stop."""
+                if run["name"] is None:
                     with open(log_path, encoding="utf-8", errors="replace") as f:
                         match = re.search(r"\] run (\S+)", f.read())
-                    run_name = match.group(1) if match else None
-                minutes = (time.time() - began) / 60
-                while run_name and ticks and minutes >= ticks[0]:
-                    on_tick(ticks.pop(0), run_name)
-                if run_name and not told and ((limit and minutes >= limit) or (give_way and self._inbox_waiting())):
-                    why = ("the time limit of %g minutes" % limit) if limit and minutes >= limit else GAVE_WAY
-                    with open(os.path.join(self.results, run_name, "stop"), "w") as f:
+                    run["name"] = match.group(1) if match else None
+                return run["name"]
+            def end(why=None):
+                """Tell the run to stop, once: why, in its folder, then the signal (stoppable.sh)."""
+                why = why or self.stop.why
+                with ending:
+                    if run["told"] or not named():
+                        return  # told; or it cannot be yet, and the loop below tells it
+                    run["told"] = True
+                    with open(os.path.join(self.results, run["name"], "stop"), "w") as f:
                         f.write(why)
-                    self.log(f"{run_name}: {why}; stopping it")
-                    told = True
-                if talk_log and note_path and run_name:
-                    self._upkeep(lambda: self._talk(note_path, os.path.join(self.results, run_name), heard, talk_log))
-                if note_path and not told and (not os.path.exists(note_path)
-                                               or (self.idle_run and self._inbox_waiting())):
-                    if run_name is None:
-                        with open(log_path, encoding="utf-8", errors="replace") as f:
-                            match = re.search(r"\] run (\S+)", f.read())
-                        run_name = match.group(1) if match else None
-                    if run_name:
-                        why = GAVE_WAY if self.idle_run and os.path.exists(note_path) else TAKEN_OUT
-                        with open(os.path.join(self.results, run_name, "stop"), "w") as f:
-                            f.write(why)
-                        self.log(f"{os.path.basename(note_path)}: {why}; stopping {run_name}")
-                        told = True
+                    process.send_signal(signal.SIGUSR1)
+                self.log(f"{os.path.basename(note_path) + ': ' if note_path else ''}{why}; stopping {run['name']}")
+            reason = ((lambda: self._note_stops(note_path)) if note_path else
+                      (lambda: GAVE_WAY if self._inbox_waiting() else None) if give_way else self.stop.when)
+            with self._stops_when(reason), self.stop.ending(end):
+                while True:
+                    try:
+                        exit_code = process.wait(timeout=self.watch_every)
+                        break
+                    except subprocess.TimeoutExpired:
+                        pass
+                    run_name = named()
+                    minutes = (time.time() - began) / 60
+                    while run_name and ticks and minutes >= ticks[0]:
+                        on_tick(ticks.pop(0), run_name)
+                    if self.stop():
+                        end()
+                    elif limit and minutes >= limit:
+                        end("the time limit of %g minutes" % limit)
+                    if talk_log and note_path and run_name:
+                        self._upkeep(lambda: self._talk(note_path, os.path.join(self.results, run_name), heard, talk_log))
         with open(log_path, encoding="utf-8", errors="replace") as f:
             log = f.read()
         match = re.search(r"\] run (\S+)", log)

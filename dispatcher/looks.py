@@ -9,9 +9,9 @@ import random
 import re
 import shutil
 import time
-import urllib.request
 
 import characters
+import game
 import kinds
 import livelog
 import media
@@ -112,10 +112,8 @@ class Looks:
                 "options": {"temperature": 0, "num_predict": 400}}
         if self.can_think(writer):
             body["think"] = False
-        request = urllib.request.Request(f"http://{self.ollama}/api/chat", data=json.dumps(body).encode(),
-                                         headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(request, timeout=600) as reply:
-            return json.load(reply)["message"]["content"]
+        (reply,) = game.stream(self.ollama, body, self.stop, timeout=600)
+        return reply["message"]["content"]
 
     def _dress(self, options, cast):
         """Put the characters into an image job's options: each one's LoRA and trigger word, and
@@ -419,7 +417,7 @@ class Looks:
                 with open(beside, encoding="utf-8", errors="replace") as f:
                     captions.append(f.read().strip())
                 continue
-            caption = (vision.caption(self.ollama, tag, picture, trigger) if tag else
+            caption = (vision.caption(self.ollama, tag, picture, trigger, self.stop) if tag else
                        f"{trigger}, {character.get('looks') or who}")
             write_file(beside, caption + "\n")  # beside the picture, for the owner to correct before the next
             captions.append(caption)
@@ -483,7 +481,7 @@ class Looks:
         written = re.split(r"^Checklist:\s*$", note_body(owner_text), maxsplit=1, flags=re.MULTILINE)
         items = ([re.sub(r"^\s*[-*]\s*", "", l).strip() for l in written[1].splitlines() if re.match(r"^\s*[-*]\s+\S", l)]
                  if len(written) > 1 else [])
-        items = items or vision.checklist(self.ollama, tag, description)
+        items = items or vision.checklist(self.ollama, tag, description, self.stop)
         def number(key, default, low, high):
             value = (header.get(key) or "").strip() or str(default)
             if not value.isdigit() or not low <= int(value) <= high:
@@ -525,7 +523,7 @@ class Looks:
                            on_image=self._arrived(name, f"round {r}", saved, log, model))
                 lines += [f"Round {r} edits the best so far, to show: {'; '.join(failing)}.", ""]
             for kept, _ in saved:
-                marks = vision.check(self.ollama, tag, os.path.join(self.media_home(name), kept), items)
+                marks = vision.check(self.ollama, tag, os.path.join(self.media_home(name), kept), items, self.stop)
                 lines.append(f"![[{kept}]] round {r}, by {model}: shows {sum(marks)} of {len(items)}")
                 if best is None or sum(marks) > sum(best[2]):
                     best = (kept, r, marks, model)

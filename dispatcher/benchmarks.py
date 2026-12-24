@@ -25,12 +25,13 @@ import re
 import shutil
 import threading
 import time
-import urllib.request
 
+import game
 import grading
+import media
 import models
 from dispatcher import picture_benchmarks
-from dispatcher.notes import GAVE_WAY, HARNESS, slug, write_file
+from dispatcher.notes import CANCELLED, HARNESS, slug, write_file
 
 SEED = 20261130
 # How often the runs' code notes are looked for: those of runs from before code notes, written once.
@@ -225,7 +226,10 @@ class Benchmarks:
         self.save_state(running)
         try:
             self._unload_models()
-            said = self._bench_go(name, model, suite, state, home, owner)
+            with self._stops_when(self._gives_way):
+                said = self._bench_go(name, model, suite, state, home, owner)
+        except game.Stopped:
+            said = self._bench_stopped(name, owner)
         finally:
             running = self.load_state(owner)
             running["running"] = None
@@ -247,18 +251,34 @@ class Benchmarks:
         running = self.load_state(owner)
         running["running"] = {"model": name, "round": "benchmark", "started": _stamp(), "doing": "benchmarking"}
         self.save_state(running)
+        said = None
         try:
             self._unload_models()
-            done = self._picture_go(name, state, home, owner)
+            with self._stops_when(self._gives_way):
+                self._picture_go(name, state, home, owner)
+        except (game.Stopped, media.Stopped):
+            said = self._bench_stopped(name, owner)
         finally:
             running = self.load_state(owner)
             running["running"] = None
             self.save_state(running)
         self._upkeep(self.write_status)
-        if done is None:
+        return said or self._bench_end(name, self.model_notes[name][0], None, state, home, owner)
+
+    def _bench_stopped(self, name, owner):
+        """A benchmark stopped part way: what it did is kept (_bench_state), and what it was doing is done again when it
+        carries on. That is after the owner's work, when it gave way to that; cancelled, its box is unticked, and it
+        carries on when that is ticked again, unless another model's benchmark was begun meanwhile."""
+        doing = (self.load_state(owner).get("running") or {}).get("doing", "benchmarking")
+        if self.stop.why != CANCELLED:
             self.go_on = True
-            return f"{name}'s benchmark: gave way to your work; the picture it was drawing is drawn again after"
-        return self._bench_end(name, self.model_notes[name][0], None, state, home, owner)
+            return f"{name}'s benchmark: gave way to your work while {doing}; that is done again after"
+        found = self.model_notes.get(name)
+        if found and found[0]:
+            note, problems, path = found
+            self._write_model_note(name, dict(note, benchmark="no"), problems, path)
+            self.load_models()
+        return f"{name}'s benchmark: cancelled while {doing}, and its box unticked; ticked again, it carries on there"
 
     def _bench_doing(self, owner, said):
         state = self.load_state(owner)
@@ -277,20 +297,13 @@ class Benchmarks:
             if prompt["name"] in state["stories"]:
                 continue
             self._bench_doing(owner, f"writing the story `{prompt['name']}`")
-            done = self._bench_story(name, model, prompt, home)
-            if done is None:
-                self.go_on = True
-                return f"{name}'s benchmark: gave way to your work while writing `{prompt['name']}`; it is written again after"
-            state["stories"][prompt["name"]] = done
+            state["stories"][prompt["name"]] = self._bench_story(name, model, prompt, home)
             self._bench_save(state)
         for step in suite["steps"]:
             if step["name"] in state["steps"]:
                 continue
-            self._bench_doing(owner, f"step `{step['name']}`")
+            self._bench_doing(owner, f"on step `{step['name']}`")
             result = self._bench_step(name, suite, step, state, home)
-            if result is None:
-                self.go_on = True
-                return f"{name}'s benchmark: gave way to your work during step `{step['name']}`; it is run again after"
             if result.get("failed"):
                 return self._bench_end(name, model, suite, state, home, owner, failed=result["failed"])
             state["steps"][step["name"]] = result
@@ -319,10 +332,7 @@ class Benchmarks:
             request = {"model": model["ollama"], "stream": False, "think": False,
                        "messages": [{"role": "user", "content": f"{lead}\n\n{body}\n\nIn three sentences, say what this code does."}],
                        "options": {"seed": SEED, "num_predict": 200}}
-            http = urllib.request.Request(f"http://{self.ollama}/api/chat", json.dumps(request).encode(),
-                                          {"Content-Type": "application/json"})
-            with urllib.request.urlopen(http, timeout=1800) as reply:
-                done = json.load(reply)
+            (done,) = game.stream(self.ollama, request, self.stop, timeout=1800)
             s = 1e9
             read_s, write_s = (done.get("prompt_eval_duration") or 0) / s, (done.get("eval_duration") or 0) / s
             return {"load_s": round((done.get("load_duration") or 0) / s, 2), "read_tokens": done.get("prompt_eval_count"),
@@ -336,28 +346,17 @@ class Benchmarks:
 
     def _bench_story(self, name, model, prompt, home):
         """Write one story with the model, through Ollama's own API, and keep it, with what the model thought before
-        it in `thinking/`, apart from the stories, which the reader's steps read. Returns what was found, or None
-        when the owner's work came first."""
+        it in `thinking/`, apart from the stories, which the reader's steps read. Returns what was found."""
         request = {"model": model["ollama"], "stream": True,
                    "messages": [{"role": "user", "content": grading.story_message(prompt)}],
                    "options": {"seed": SEED, "num_predict": int(model.get("max tokens") or 8192)}}
-        http = urllib.request.Request(f"http://{self.ollama}/api/chat", json.dumps(request).encode(),
-                                      {"Content-Type": "application/json"})
-        text, thought, last, checked = [], [], {}, time.time()
-        with urllib.request.urlopen(http, timeout=900) as reply:
-            for line in reply:
-                if not line.strip():
-                    continue
-                piece = json.loads(line)
-                message = piece.get("message") or {}
-                text.append(message.get("content") or "")
-                thought.append(message.get("thinking") or "")
-                if piece.get("done"):
-                    last = piece
-                if time.time() - checked > 5:
-                    checked = time.time()
-                    if self._owner_waiting():
-                        return None
+        text, thought, last = [], [], {}
+        for piece in game.stream(self.ollama, request, self.stop):
+            message = piece.get("message") or {}
+            text.append(message.get("content") or "")
+            thought.append(message.get("thinking") or "")
+            if piece.get("done"):
+                last = piece
         story = "".join(text)
         # A model that thinks in its answer, between <think> tags, rather than apart from it.
         thought.extend("\n\n" + block for block in re.findall(r"<think>(.*?)</think>", story, re.DOTALL))
@@ -383,8 +382,8 @@ class Benchmarks:
     # ── Steps ──
 
     def _bench_step(self, name, suite, step, state, home):
-        """One step: prepare its folder, run the round with a limit and snapshots, grade. Returns what was found,
-        None when the owner's work came first, or a dict with `failed` when the round could not start."""
+        """One step: prepare its folder, run the round with a limit and snapshots, grade. Returns what was found, or
+        a dict with `failed` when the round could not start."""
         work = os.path.join(self.work, f"bench-{slug(name)}-{step['name']}")
         stories = os.path.join(home, "stories")
         grading.prepare(step["name"], state["last"], stories, work)
@@ -420,9 +419,9 @@ class Benchmarks:
         except OSError:
             pass
         shutil.rmtree(work, ignore_errors=True)
-        if stop == GAVE_WAY:
+        if self.stop.why:
             shutil.rmtree(os.path.join(out, "workspace"), ignore_errors=True)
-            return None
+            raise game.Stopped()
         if not run or not os.path.isdir(out):
             return {"failed": f"step `{step['name']}` never started: see the dispatcher's log"}
         if not grading.calls(os.path.join(out, "model-calls.jsonl")):
