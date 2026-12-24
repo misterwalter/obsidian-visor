@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# What visor's opera commands (message, check, confirm, end-turn, draw, where, near, path, situation) share: one
+# What visor's opera commands (message, check, confirm, end-turn, where, near, path, situation) share: one
 # request to the opera door (doors/opera-door.py), and its answer printed.
 #
 #   opera-ask COMMAND [ARGS...]

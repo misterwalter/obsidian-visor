@@ -7,6 +7,7 @@ use the one VISOR_OPERA_PYTHON names, or ~/opera-venv, and are skipped without i
     VISOR_OPERA_PYTHON=~/opera-venv/bin/python python3 tests/test_opera_games.py
 """
 
+import hashlib
 import json
 import os
 import re
@@ -15,6 +16,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
@@ -64,7 +66,7 @@ class OperaGamesTest(unittest.TestCase):
         self.d.context_of = lambda address, model: (8192, None)
         self.d.vpn_up = lambda: True
         self.d._opera_run = self.run_turn
-        self.asked, self.propose, self.accept, self.runs = [], False, False, 0
+        self.asked, self.runs = [], 0
         self.play = self.plain_turn
         for name in CAST:
             self.d.sync_character(name)
@@ -125,10 +127,6 @@ class OperaGamesTest(unittest.TestCase):
         do = lambda *args: opera.turn_command(turn, args[0], list(args[1:]), self.settle)
         for to in turn["recipients"][:2]:
             do("message", opera.country(to), f"{who} says hello")
-        if self.propose:
-            do("draw", "propose")
-        if turn["vote"]:
-            do("draw", "accept" if self.accept else "refuse")
         mine = turn["powers"][turn["power"]]
         orders = [legal[0] for legal in mine["orderable"].values() if legal and legal[0] != "WAIVE"]
         if turn["type"] == "A":
@@ -167,6 +165,14 @@ class OperaGamesTest(unittest.TestCase):
         default = os.path.join(guides, opera.DEFAULT_GUIDE_NAME)
         self.d.once()
         self.assertTrue(os.path.exists(default), "there before any game is played")
+        # Visor's guide of before, as it wrote it, becomes the one of now; one the owner changed stays theirs.
+        with open(default, "w") as f:
+            f.write("# Before\n")
+        self.d.once()
+        self.assertEqual(self.page(default), "# Before\n", "changed by the owner")
+        with mock.patch.object(opera, "OLD_GUIDES", (hashlib.sha1(b"# Before\n").hexdigest(),)):
+            self.d.once()
+        self.assertEqual(self.page(default), opera.DEFAULT_GUIDE)
         os.remove(default)
         with open(os.path.join(guides, "Mine.md"), "w") as f:
             f.write("# My guide\n")
@@ -259,10 +265,15 @@ class OperaGamesTest(unittest.TestCase):
         self.run_until(lambda: self.state_of()["over"] and not self.state_of()["recap_due"])
         state = self.state_of()
         self.assertEqual(state["over"]["how"], "end")
-        self.assertEqual(len(state["over"]["winners"]), 7)
+        held = {p: len(mine["centers"]) for p, mine in state["view"]["powers"].items()}
+        most = [p for p in opera.POWERS if held[p] == max(held.values())]
+        self.assertGreater(len(most), 1, "played alike, they end level")
+        self.assertEqual((state["over"]["first"], state["over"]["winners"]), (most, []), "a tie is a win for nobody")
         text = self.page(page)
         self.assertTrue(text.startswith("Opera: a quick one\n"), "the owner's lines stay at the top")
-        self.assertIn("**The end year came:** the win is shared 7 ways.", text)
+        self.assertRegex(text, r"\*\*Nobody won, as .+ tied for the most supply centres at the end year, \d each\.\*\* "
+                               r"Everyone lost\.")
+        self.assertIn("The first with 18 supply centres wins", self.asked[0][2])
         with open(os.path.join(self.tasks, "opera", "Grand", "maps", "Grand 1901a Spring.svg")) as f:
             spring = f.read()
         self.assertIn("Spring 1901", spring, "the map says the phase as the game shows it")
@@ -281,7 +292,7 @@ class OperaGamesTest(unittest.TestCase):
             home = os.path.join(self.tasks, "characters", name)
             with open(os.path.join(home, "memory", "Opera - Grand.md")) as f:
                 kept = f.read()
-            self.assertIn("*A game of Opera I played as", kept)
+            self.assertRegex(kept, r"\*A game of Opera I played as .+: you lost: nobody won, as ")
             self.assertIn("It was a game.*", kept)
             self.assertIn(f"I am {name}, and I remember the game.", kept)
             with open(os.path.join(home, "memory.md")) as f:
@@ -376,15 +387,6 @@ class OperaGamesTest(unittest.TestCase):
         text = self.page(page)
         self.assertIn("**Spring 1901: everyone's orders.**\n\n![[Grand 1901a Spring.svg]]", text)
         self.assertLess(text.index("everyone's orders"), text.index("the board now"))
-
-    def test_a_draw_proposed_and_accepted_by_everyone_left_ends_the_game_shared(self):
-        self.propose = self.accept = True
-        _, page = self.start("Opera:\nCharacters: " + ", ".join(CAST) + "\nCommunication: Silence\n")
-        self.run_until(lambda: self.state_of()["over"] is not None)
-        state = self.state_of()
-        self.assertEqual(state["over"]["how"], "draw")
-        self.assertEqual(state["over"]["phase"], "F1901M", "proposed in Spring, accepted at the next moves")
-        self.assertIn("**A draw, agreed by everyone left:** the win is shared 7 ways.", self.page(page))
 
     def test_open_talk_goes_on_while_anyone_has_something_to_answer(self):
         answered = set()

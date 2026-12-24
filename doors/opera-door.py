@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The opera door: the one way from a character's turn in a game of Opera (inside the wall) to the game.
 
-Inside the wall, a player runs visor's opera commands (inside/opera): message, check, confirm, end-turn, draw,
-where, near, path, situation. Each sends one request here. The door keeps the turn as the dispatcher wrote it
+Inside the wall, a player runs visor's opera commands (inside/opera): message, check, confirm, end-turn, where,
+near, path, situation. Each sends one request here. The door keeps the turn as the dispatcher wrote it
 (turn.json, opera.turn_for), does what was asked (opera.turn_command) and writes the turn back, with what the
 player has done in it so far. Nothing of the game itself changes here: the dispatcher takes the finished turn
 into the game when the run ends (opera.apply_turn). What would happen with some orders is asked of the rules
@@ -33,7 +33,7 @@ import media  # noqa: E402
 import opera  # noqa: E402
 
 ENGINE = os.path.join(HERE, "opera_engine.py")
-COMMANDS = ("message", "check", "confirm", "end-turn", "draw", "where", "near", "path", "situation")
+COMMANDS = ("message", "check", "confirm", "end-turn", "where", "near", "path", "situation")
 
 
 def log(text):

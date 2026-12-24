@@ -14,7 +14,6 @@ game.json in the same folder is the game, in the package's own saved form. Comma
               Before resolving, the board with these orders on it is drawn to orders_map
     draw      the map as it stands: {"out": file, "said": text, "orders": {power: [orders]}}, with the
               orders given drawn on it, if any (the owner's, before the phase resolves); not saved
-    end       the game declared over, as a draw among those left
     map       where each place leads: {"army": {place: [places]}, "fleet": {...}, "kind": {place: "LAND",
               "COAST" or "WATER"}}, for a player's questions about the map (opera.py)
     try       what would happen if the phase resolved with these orders: {"orders": {power: [orders]}},
@@ -177,11 +176,6 @@ def main(command):
             if orders:
                 game.set_orders(power, orders)
         draw(game, asked["out"], asked.get("said", ""), orders=bool(asked.get("orders")))
-    elif command == "end":
-        game = load()
-        game.draw()
-        save(game)
-        reply = view(game)
     elif command == "map":
         reply = graph(load())
     elif command == "try":

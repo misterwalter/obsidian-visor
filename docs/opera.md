@@ -7,12 +7,19 @@ is the owner's (`You:` names one, or a list to be dealt one of). A country in
 brackets after a name, `Characters: Mara (France), Tom`, gives that character
 that country; the rest are dealt at random.
 `Start:` (1901) is the year shown at the start, `Ends:` (this year) the year
-after whose New Years Eve everyone left shares the win, and `Communication:` how
+after whose New Years Eve the game ends, and `Communication:` how
 the players talk: `Set` (two rounds in Spring, in Fall and on New Years Eve, one
 message to each country and one to everyone a round, delivered together), `Free`
 (a message goes at once, and anyone may answer anyone, until everyone has had
 their say) or `Silence` (none). Every line's name is fixed, so a character may be called
 anything, `Start` or `Press` included. `sample-opera.md` has every line.
+
+**Winning.** One country wins, and every other loses: there are no draws and no
+shared wins, so that nobody plays for a quiet end. The first with 18 supply
+centres wins, or the last one left; if the end year comes first, whoever has the
+most supply centres, and a tie for the most is a win for nobody
+(`opera.verdict`). Every player is told so in their instructions, and again each
+turn: losing last is as bad as losing first.
 
 **The rules.** The board, the legal orders and the adjudication are the
 `diplomacy` package's (AGPL), in a Python environment of its own that
@@ -40,9 +47,9 @@ game's `.visor/sessions/`, copied into each turn's run (`--carry`) and moved bac
 when the turn ends, so there is one copy of it, and it goes with the game. Its
 instructions are who they are, the game's rules, how to play it well (the basics:
 supply centres, support and cutting it, holding centres in Fall, talking in
-orders, draws), how talk goes in this game, and how a turn goes. Each turn's
+orders, playing to win), how talk goes in this game, and how a turn goes. Each turn's
 first message says what is new since their last: the board, every order of each
-phase resolved since, the messages that came, a draw to answer, where their
+phase resolved since, the messages that came, where their
 orders stand, and what this turn is for. They act with commands, through the
 opera door (`doors/opera-door.py`, `opera.turn_command`), which keeps the turn
 (`turn.json`) and changes nothing of the game; the dispatcher takes the finished
@@ -60,8 +67,6 @@ turn in (`opera.apply_turn`):
 - `confirm [ORDERS...]`: the orders as last checked, or these, confirmed; the
   turn ends;
 - `end-turn`: the turn ends unconfirmed;
-- `draw propose|accept|refuse`: a draw proposed must be answered before the turn
-  can end; a turn that ends without an answer refuses it;
 - `where PLACE`, `near PLACE [MOVES]`, `path FROM TO [army|fleet]`: the map,
   from the engine's own (`opera_engine.py map`, kept in the game's state);
 - `situation`: the turn's first message again, and what they have done in it.
@@ -72,7 +77,7 @@ in the same turn, and answered the same, says so and points at `confirm` and
 
 **A turn whose run dies** (stopped as stuck, or crashed) once the player has run a
 command still counts, as the door kept it: what they wrote goes out, the orders
-they last checked stand, a draw is not accepted, their conversation is kept, and
+they last checked stand, their conversation is kept, and
 the game's log says why the run ended. A run that dies before they ran anything
 (a model or server down) is the game's problem instead, and the turn is taken
 again after half an hour, as any step that fails is.
@@ -94,7 +99,8 @@ A turn shows them, read-only at `/run/opera`: `guides/`, the guides in
 `opera/guides/` and folders in it at any depth, written by people for people,
 for every game, each listed by its path in the turn's instructions (while that
 folder has none, visor writes its own short one there, `Opera basics.md`, on its
-next pass, and writes it again whenever no guide is left in it); `map.md`, every place and where it leads;
+next pass, and writes it again whenever no guide is left in it, or when visor's
+own guide has changed and the one there never was); `map.md`, every place and where it leads;
 and `game/`, the history and the conversations they were in. Each character has
 a folder for the whole game (`--keep`), for notes in any files they like.
 
@@ -103,7 +109,7 @@ from the boxes of a turn. While a game runs it has **End the game early**: the
 game stops where it is, nobody wins, nobody writes what they remember of it, and
 in a game the owner plays every conversation, every player's folder and the logs
 of their turns are shown. A game ended early has **Continue the game**, which
-carries it on from there and hides the others' talk and folders again. Any game that is over (a win, a draw, the end
+carries it on from there and hides the others' talk and folders again. Any game that is over (a win, the end
 year, or ended early) has **Delete this game**, which deletes its folder and
 everything in it. A game whose page is gone is forgotten: its `.visor/` is taken
 away, and the folder with it once nothing else is in it. So deleting the folder

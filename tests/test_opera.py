@@ -226,26 +226,57 @@ class TurnsTest(unittest.TestCase):
         state["orders"]["AUSTRIA"] = []
         self.assertEqual(opera.next_step(state), ("resolve",))
 
-    def test_a_draw_proposed_is_voted_on_at_the_next_moves(self):
-        state = a_game(press="gunboat", you=None)
-        state["proposals"] = ["FRANCE"]
+    def test_one_country_wins_and_a_tie_at_the_end_year_is_a_win_for_nobody(self):
+        state = a_game(you=None)
+        self.assertIsNone(opera.verdict(state), "it goes on")
+        state["view"] = a_view("S1911M")   # the year after the last
+        self.assertEqual(opera.verdict(state), {"how": "end", "winners": ["AUSTRIA"], "first": ["AUSTRIA"], "centres": 3})
+        state["view"]["powers"]["TURKEY"]["centers"] = ["CON", "ANK", "SMY"]
+        tied = opera.verdict(state)
+        self.assertEqual((tied["winners"], tied["first"]), ([], ["AUSTRIA", "TURKEY"]))
+        state["over"] = tied
+        self.assertEqual(opera.standing(state, "TURKEY"),
+                         "you lost: nobody won, as Austria and you tied for the most supply centres at the end year, 3 each")
+        self.assertIn("**Nobody won, as Austria (Mara) and Turkey (Sable) tied for the most supply centres at the end year, "
+                      "3 each.** Everyone lost.", opera.page(state, PLACES, "m.svg"))
+        state["out"] = [p for p in opera.POWERS if p != "ITALY"]
+        self.assertEqual(opera.verdict(state), {"how": "solo", "winners": ["ITALY"]}, "the last one left")
+        state["out"], state["view"] = [], dict(a_view(), winner=["FRANCE"])
+        self.assertEqual(opera.verdict(state), {"how": "solo", "winners": ["FRANCE"]}, "18 supply centres, any year")
+
+    def test_losing_last_is_losing_as_losing_first_is(self):
+        state = a_game(you=None)
+        state["out"], state["out_when"] = ["ITALY"], {"ITALY": "Fall 1902"}
+        self.assertEqual(opera.standing(state, "ITALY"), "you lost: you were knocked out in Fall 1902")
+        state["over"] = {"how": "end", "winners": ["FRANCE"], "first": ["FRANCE"], "centres": 9, "phase": "W1910A"}
+        self.assertEqual(opera.standing(state, "FRANCE"),
+                         "you won, with the most supply centres at the end year: 9")
+        self.assertEqual(opera.standing(state, "TURKEY"),
+                         "you lost: France won, with the most supply centres at the end year: 9")
+        self.assertIn("**France (Ines) won, with the most supply centres at the end year: 9.** Everyone else lost.",
+                      opera.page(state, PLACES, "m.svg"))
+
+    def test_a_game_from_before_draws_went_plays_on_and_one_that_ended_shared_still_says_so(self):
+        state = a_game(press="gunboat")
+        state["proposals"], state["vote"] = ["FRANCE"], {"by": ["ENGLAND"], "accepts": {}}
+        state["view"]["powers"]["FRANCE"]["orderable"] = {}
+        self.assertNotIn("FRANCE", opera.next_step(state)[1], "nothing to order, and no vote to give")
+        self.assertNotIn("draw is proposed", opera.turn_prompt(state, "ENGLAND", "orders", PLACES))
+        self.assertNotIn("draw", opera.page(state, PLACES, "m.svg").replace("draws them on the map", ""))
         opera.begin_phase(state, a_view("F1901M"))
-        self.assertEqual(state["vote"], {"by": ["FRANCE"], "accepts": {}})
-        self.assertIn("# A draw is proposed, by France", opera.turn_prompt(state, "ENGLAND", "orders", PLACES))
-        self.assertIn("Answer it, with `draw accept` or `draw refuse`, before you end this turn.",
-                      opera.turn_prompt(state, "ENGLAND", "orders", PLACES))
-        opera.begin_phase(state, a_view("S1902M"))
-        self.assertIsNone(state["vote"], "one vote a proposal")
+        state["over"] = {"how": "draw", "winners": ["AUSTRIA", "FRANCE"], "phase": "F1901M"}
+        self.assertIn("**Austria (you) and France (Ines) shared the win.**\n", opera.page(state, PLACES, "m.svg"))
 
 
 class PromptsTest(unittest.TestCase):
-    def test_every_player_is_told_the_end_year_how_a_win_is_shared_and_how_to_play(self):
+    def test_every_player_is_told_the_end_year_that_one_wins_and_how_to_play(self):
         state = a_game()
         said = opera.rules(state, "FRANCE", "Ines")
         self.assertIn("You play France", said)
         self.assertIn("Austria: the owner", said)
-        self.assertIn("ends after New Years Eve 1910", said)
-        self.assertIn("three left win a third each", said)
+        self.assertIn("ends after New Years Eve 1910, and the country with the most supply centres wins", said)
+        self.assertIn("Only one country can win, and every other loses. There are no draws and no shared wins.", said)
+        self.assertIn("Losing last is just as bad as losing first", said)
         self.assertIn("You must be aggressive to win.", said)
         self.assertIn("Support is cut when the supporting unit is attacked", said)
         self.assertIn("/run/opera/guides", said)
@@ -260,7 +291,8 @@ class PromptsTest(unittest.TestCase):
         self.assertIn("the game's commands are gone", last)
         self.assertNotIn("`check`", last)
         now = opera.turn_prompt(state, "FRANCE", "talk", PLACES)
-        self.assertIn("The game ends after New Years Eve 1910: 9 years after this one.", now)
+        self.assertIn("The game ends after New Years Eve 1910: 9 years after this one. The first with 18 supply centres "
+                      "wins, or else whoever has the most then; everyone else loses.", now)
         self.assertIn("This is your first turn of the game.", now)
         self.assertIn("Talk, round 1 of 2", now)
 
@@ -276,9 +308,9 @@ class PromptsTest(unittest.TestCase):
 
     def test_looking_back_on_a_game_points_at_all_of_it(self):
         state = a_game(you=None)
-        state["over"] = {"how": "end", "winners": list(opera.POWERS), "phase": "W1910A"}
+        state["over"] = {"how": "solo", "winners": ["ENGLAND"], "phase": "W1910A"}
         said = opera.reflect_prompt(state, "FRANCE")
-        self.assertIn("shared the win 7 ways", said)
+        self.assertIn("is over for you: you lost: England won it outright.", said)
         self.assertIn("/run/opera/game", said)
         self.assertIn("even the whole game's moves and talk", said)
 
@@ -391,8 +423,9 @@ class CommandsTest(unittest.TestCase):
         self.assertNotIn(opera.SAME_AGAIN, do("check", "A VIE - GAL"))
         self.assertNotIn(opera.SAME_AGAIN, do("check", "A VIE - TRI"), "other orders")
         self.assertIn(opera.SAME_AGAIN, do("check", "A VIE - TRI"))
-        self.assertNotIn(opera.SAME_AGAIN, do("draw"), "only looks")
-        self.assertEqual(turn["commands"], 7)
+        self.assertNotIn(opera.SAME_AGAIN, do("message", "England", "Hi"))
+        self.assertNotIn(opera.SAME_AGAIN, do("message", "England", "Hi"), "only looks")
+        self.assertEqual(turn["commands"], 8)
         json.dumps(turn)   # the door writes it back
 
     def test_check_reads_your_orders_keeps_each_unit_s_latest_and_takes_others_as_guesses(self):
@@ -413,23 +446,16 @@ class CommandsTest(unittest.TestCase):
         self.assertIn("- ✓ Russia, your guess: A Warsaw holds", said)
         self.assertIn("Assumed, your guesses: Russia: A Warsaw holds. Every other unit holds.", said)
 
-    def test_a_draw_must_be_answered_before_the_turn_can_end(self):
+    def test_a_turn_ends_with_its_orders_confirmed_and_there_is_no_draw_to_call(self):
         state = a_game(press="gunboat", you=None)
-        state["proposals"] = ["FRANCE"]
-        opera.begin_phase(state, a_view("F1901M"))
         turn = a_turn(state, "AUSTRIA", "orders")
-        for command in ("confirm", "end-turn"):
-            said, ended = opera.turn_command(turn, command, [], Settle())
-            self.assertFalse(ended)
-            self.assertIn("A draw is proposed, by France, and you have not answered it.", said)
-        opera.turn_command(turn, "draw", ["refuse"], Settle())
+        self.assertEqual(opera.turn_command(turn, "draw", ["propose"], Settle()), ("opera: no such command: draw", False))
         said, ended = opera.turn_command(turn, "confirm", ["A VIE H"], Settle())
         self.assertTrue(ended)
         self.assertIn("Confirmed: A Vienna holds. Your turn ends.", said)
         self.assertEqual(opera.turn_command(turn, "check", ["A VIE H"], Settle())[0],
                          "Your turn is over: nothing more can be done in it.")
         opera.apply_turn(state, "AUSTRIA", turn)
-        self.assertEqual(state["vote"]["accepts"], {"AUSTRIA": False})
         self.assertEqual(state["orders"]["AUSTRIA"], ["A VIE H"])
 
     def test_orders_never_confirmed_stand_as_last_checked_and_a_message_after_confirming_brings_another_turn(self):
@@ -481,7 +507,7 @@ class PageTest(unittest.TestCase):
         self.assertIn("### To England", text)
         self.assertIn("- [ ] Ready: send these", text)
         written = text.replace("### To England\n\n", "### To England\n\nShall we?\n").replace("- [ ] Ready", "- [x] Ready")
-        form, ready, _, _ = opera.read_form(written)
+        form, ready = opera.read_form(written)
         self.assertTrue(ready)
         self.assertEqual(form["to"]["England"], "Shall we?")
         state["talk"] = None
@@ -489,7 +515,7 @@ class PageTest(unittest.TestCase):
         self.assertIn("A Vienna:", text)
         self.assertIn("> [!note]- What each can do", text)
         filled = text.replace("A Vienna:", "A Vienna: to galcia").replace("A Budapest:", "A Budapest: to Rome")
-        form, ready, propose, _ = opera.read_form(filled)
+        form, ready = opera.read_form(filled)
         self.assertEqual(form["orders"]["A Vienna"], "to galcia")
         state["form"] = form
         shown = opera.page(state, PLACES, "m.svg")

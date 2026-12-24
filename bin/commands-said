@@ -4,7 +4,7 @@
 # inside the wall (inside/), run through the harness's bash tool. Each says more with --help.
 #
 # Usage: commands-said COMMAND...    any of: show tell finish browse chan image remember journal search, and a turn
-#        of Opera's: message check confirm end-turn draw where near path situation
+#        of Opera's: message check confirm end-turn where near path situation
 set -u
 [ $# -gt 0 ] || exit 0
 echo "# Your commands"
@@ -29,8 +29,6 @@ for command in "$@"; do
                 "their units), every other unit holding. Each of your units keeps the last order you gave it." ;;
     confirm) echo "- \`confirm [\"ORDER\"...]\`: confirm your orders (as last checked, or these), and end your turn." ;;
     end-turn) echo "- \`end-turn\`: end your turn without confirming your orders." ;;
-    draw) echo "- \`draw propose|accept|refuse\`: propose a draw, or answer one; one proposed must be answered before" \
-               "your turn can end." ;;
     where) echo "- \`where PLACE\`: a place, whose it is, who stands there, where armies and fleets go from it, and what" \
                 "your unit there may do." ;;
     near) echo "- \`near PLACE [MOVES]\`: what is within a few moves of a place, and who could strike it next move." ;;

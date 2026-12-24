@@ -15,6 +15,7 @@ rest once the game is over. A game whose page is gone is forgotten (tidy_operas)
 it, or moved it out of opera/ to keep what they can see of it.
 """
 
+import hashlib
 import json
 import os
 import random
@@ -386,7 +387,7 @@ class Operas:
 
     def _opera_take(self, name, state, text):
         """What the owner wrote, taken into the game. Returns what was done, or None."""
-        form, ready, propose, accept = opera.read_form(split_note(unflagged(text))[1])
+        form, ready = opera.read_form(split_note(unflagged(text))[1])
         state["form"] = {"to": form["to"], "orders": form["orders"]}
         you, talk = state["you"], state["talk"]
         if you in state["out"]:
@@ -415,10 +416,6 @@ class Operas:
                 state["orders"][you] = [order for _, _, order, _ in read if order and order != "WAIVE"]
                 state["read"][you] = [f"{label}: {written_} → {opera.places_of(state['view']).order_said(order)}"
                                       for label, written_, order, _ in read if order and written_.strip()]
-                if propose:
-                    state["proposals"].append(you)
-                if state["vote"] and state["view"]["type"] == "M":
-                    state["vote"]["accepts"][you] = accept
                 done.append("your orders are in")
             state["ready"] = True
             state["news_seen"] = len(opera.heard(state, you))
@@ -595,12 +592,20 @@ class Operas:
 
     def _opera_guides(self):
         """The guides every game's players may read (opera/guides/): written by people for people, put there by the
-        owner. While there are none, visor's own short one is there (opera.DEFAULT_GUIDE)."""
+        owner. While there are none, visor's own short one is there (opera.DEFAULT_GUIDE); one of visor's from before,
+        never changed, becomes the one of now."""
         folder = os.path.join(self.opera_folder, GUIDES)
         os.makedirs(folder, exist_ok=True)
+        own = os.path.join(folder, opera.DEFAULT_GUIDE_NAME)
         if not self._opera_guide_names(folder):
-            write_file(os.path.join(folder, opera.DEFAULT_GUIDE_NAME), opera.DEFAULT_GUIDE)
+            write_file(own, opera.DEFAULT_GUIDE)
             self.log(f"wrote {GUIDES}/{opera.DEFAULT_GUIDE_NAME} for the Opera players: there were no guides")
+        elif os.path.isfile(own):
+            with open(own, "rb") as f:
+                before = hashlib.sha1(f.read()).hexdigest()
+            if before in opera.OLD_GUIDES:
+                write_file(own, opera.DEFAULT_GUIDE)
+                self.log(f"wrote {GUIDES}/{opera.DEFAULT_GUIDE_NAME} again: visor's guide has changed")
         return folder
 
     @staticmethod
@@ -820,10 +825,6 @@ class Operas:
             done.append("orders confirmed")
         elif kind == "orders":
             done.append("orders left as they stood")
-        if turn["outcome"]["draw"] is not None:
-            done.append("accepted the draw" if turn["outcome"]["draw"] else "refused the draw")
-        if turn["outcome"]["propose"]:
-            done.append("proposed a draw")
         return f"{who} ({opera.country(power)}) took a turn" + (": " + ", ".join(done) if done else "")
 
     def _opera_failed_why(self, run_name, result, exit_code):
@@ -851,8 +852,6 @@ class Operas:
         state["view"] = view
         state["history"].append(opera.history_entry(state, resolved, reply["orders"], reply["results"], places))
         said = [f"{opera.phase_said(resolved, start)} resolved"]
-        vote = state["vote"]
-        agreed = bool(vote) and resolved.endswith("M") and all(vote["accepts"].get(p) for p in living)
         for power in opera.POWERS:
             if view["powers"][power]["out"] and power not in state["out"]:
                 state["out"].append(power)
@@ -860,22 +859,12 @@ class Operas:
                 said.append(f"{opera.country(power)} is out")
                 if state["players"][power]:
                     state["recap_due"].append(power)
-        living = opera.alive(state)
-        over = None
-        if view["winner"]:
-            over = {"how": "solo", "winners": view["winner"]}
-        elif len(living) == 1:
-            over = {"how": "solo", "winners": living}
-        elif agreed:
-            over = {"how": "draw", "winners": living}
-        elif opera.past_the_end(view["phase"], state["ends"], start):
-            over = {"how": "end", "winners": living}
+        over = opera.verdict(state)
         if over:
             over["phase"] = resolved
             state["over"] = over
-            state["recap_due"] += [p for p in living if state["players"][p] and p not in state["recap_due"]]
-            said.append({"solo": f"{opera.country(over['winners'][0])} won it outright",
-                         "draw": "a draw, agreed by everyone left", "end": "the end year came"}[over["how"]])
+            state["recap_due"] += [p for p in opera.alive(state) if state["players"][p] and p not in state["recap_due"]]
+            said.append(opera.outcome_said(over))
             return "; ".join(said)
         opera.begin_phase(state, view)
         self._opera_draw(name, state)

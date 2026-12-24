@@ -786,9 +786,9 @@ def opera_note(ctx):
         "country. | At random. |\n"
         "| `Start: 1901` | The year the game starts in, as it is shown. The board and the rules are the same. "
         "| 1901. |\n"
-        "| `Ends: <year>` | The game ends after New Years Eve of this year, and whoever is left shares the win: three "
-        "left win a third each. 18 supply centres before then is a win of one's own. | This year: in effect, no "
-        "end but a win or a draw. |\n"
+        "| `Ends: <year>` | The first country with 18 supply centres wins. If nobody has them, the game ends after New "
+        "Years Eve of this year and the country with the most centres wins; a tie for the most is a win for nobody. "
+        "One country wins, every other loses: there are no draws. | This year: in effect, no end but a win. |\n"
         "| `Communication: Set` | `Set`: talk in Spring, in Fall and on New Years Eve, two rounds, at most one message to each "
         "country and one to everyone a round, all delivered together. `Free`: a message goes at once, and anyone "
         "may answer anyone. `Silence`: no talk at all; the moves say everything. | Set. |",
@@ -797,9 +797,8 @@ def opera_note(ctx):
         "**Ready**. For orders, change what follows each unit's colon, in your own words (`to Galicia`, `support "
         "Vienna to Galicia`, `s vie gal`, `convoy Naples to Tunis`, `hold`): visor reads each against what the "
         "rules allow, forgiving spelling, and writes beside it how it read it, ✓ or ✗ with what is possible. "
-        "Tick **Ready** to lock them in. **Propose a draw** beside it asks everyone left; if all accept at the "
-        "next moves, the game ends then, shared. Your conversations are in `talk/`, the maps in `maps/` (one a "
-        "phase, redrawn with the orders once it is resolved), and every phase in `history.md`.",
+        "Tick **Ready** to lock them in. Your conversations are in `talk/`, the maps in `maps/` (one a phase, "
+        "redrawn with the orders once it is resolved), and every phase in `history.md`.",
         "**The characters** take their turns when the server is free, one at a time, each as themselves, in one "
         "conversation for the whole game: they talk, look at the map, try their orders against the rules and "
         "against what they guess the others will do, and confirm them, and keep notes in a folder of their own. "

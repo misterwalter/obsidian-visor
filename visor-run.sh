@@ -455,7 +455,7 @@ COMMANDS=()
 [ -n "$CHARACTER" ] && [ "$ROUND" != opera ] && COMMANDS+=(remember search journal)
 if [ "$ROUND" = opera ]; then
   # Their moves in the game, through the opera door; the game's last turn, looking back on it, has none.
-  [ -f "$OPERA/turn.json" ] && COMMANDS+=($([ "$(jq -r '.press' "$OPERA/turn.json")" = gunboat ] || echo message) check confirm end-turn draw where near path situation)
+  [ -f "$OPERA/turn.json" ] && COMMANDS+=($([ "$(jq -r '.press' "$OPERA/turn.json")" = gunboat ] || echo message) check confirm end-turn where near path situation)
   COMMANDS+=(remember search)
 fi
 [ "$ROUND" = chat ] && COMMANDS+=(remember)

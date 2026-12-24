@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-INSIDE = ("show", "tell", "finish", "chan", "image", "message", "check", "confirm", "end-turn", "draw", "where", "near",
+INSIDE = ("show", "tell", "finish", "chan", "image", "message", "check", "confirm", "end-turn", "where", "near",
           "path", "situation")
 
 

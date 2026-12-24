@@ -107,10 +107,19 @@ The first year decides a great deal. Common aims for each country:
 - Be wary of a neighbour who has nowhere to grow but into you.
 - A betrayal works best when it gains several centres at once and leaves the victim unable to answer.
 
-## Draws
+## Winning
 
-A draw shares the win among everyone left. Accept one when you cannot gain more; refuse while you are still growing.
+The first to 18 supply centres wins. If nobody has them by the end year, the country with the most centres wins, and a
+tie for the most is a win for nobody. One country wins and every other loses: there are no draws, and second place is
+worth no more than being the first one out.
+
+- Safety wins nothing. When you stop growing, find somebody to take from.
+- An ally is a means to your own win, as you are to theirs. One of you turns in the end.
+- When another country pulls ahead, stop it, with others if need be, before it is too big to stop.
 """
+# Visor's guides from before, each by its sha1: one still there just as visor wrote it becomes the guide of now.
+# The first told players that a draw shares the win.
+OLD_GUIDES = ("2bb1c132591820164faf3bf8dde4fc78759c7236",)
 
 
 def country(power):
@@ -255,7 +264,7 @@ def new_state(name, setup, players, view):
     state = {"name": name, "title": setup["title"], "press": setup["press"], "start": setup["start"],
              "ends": setup["ends"], "players": players, "you": you, "view": view, "messages": [], "pending": [],
              "notebooks": {}, "read": {}, "out": [], "recap_due": [], "recapped": [], "over": None,
-             "history": [], "proposals": [], "vote": None, "form": {}, "last_model": None, "calls": 0,
+             "history": [], "form": {}, "last_model": None, "calls": 0,
              "checked": {}, "confirmed": {}, "seen": {}}
     begin_phase(state, view)
     return state
@@ -279,20 +288,13 @@ def begin_phase(state, view):
     # A character's orders as they last tried them, and how much they had heard from the others when they
     # confirmed theirs: written to after that, they have one more turn to settle them.
     state["checked"], state["confirmed"] = {}, {}
-    if kind == "M" and state["proposals"]:
-        state["vote"] = {"by": list(state["proposals"]), "accepts": {}}
-    elif kind == "M":
-        state["vote"] = None
-    if kind == "M":
-        state["proposals"] = []
     state["form"] = {}
 
 
 def to_order(state, power):
-    """Whether a power has anything to order this phase: units to move or retreat, builds or
-    disbands, or, in a phase with a draw to vote on, its vote."""
+    """Whether a power has anything to order this phase: units to move or retreat, builds or disbands."""
     mine = state["view"]["powers"][power]
-    return bool(mine["orderable"]) or mine["adjust"] != 0 or (state["vote"] is not None and state["view"]["type"] == "M")
+    return bool(mine["orderable"]) or mine["adjust"] != 0
 
 
 def owes_orders(state, power):
@@ -667,11 +669,11 @@ def rules(state, power, who, looking_back=False, guides=()):
         "and nobody moves. A unit attacked by a stronger move is dislodged, and must retreat or disband. Support is "
         "cut when the supporting unit is attacked, except by the unit it is supporting a move against. No unit can "
         "dislodge one of its own country's.",
-        f"{WIN} supply centres is a win of your own, and ends the game. Otherwise the game ends after New Years Eve "
-        f"{state['ends']}, and every country still in it then shares the win equally: three left win a third each, "
-        "five a fifth, so fewer survivors means a bigger share. Anyone may propose a draw; if everyone left accepts it "
-        "at the next moves, the game ends then, shared the same way. A country with no units and no supply centres "
-        "is out.",
+        f"The first country with {WIN} supply centres wins, and the game ends. If nobody has them, the game ends after "
+        f"New Years Eve {state['ends']}, and the country with the most supply centres wins; if two or more tie for the "
+        "most, nobody does. A country with no units and no supply centres is out.",
+        "Only one country can win, and every other loses. There are no draws and no shared wins. Losing last is just as "
+        "bad as losing first: to survive to the end, or to come second, is to lose, the same as the first one out.",
         "",
         "## Playing well",
         "- You must be aggressive to win. You must take territory to win. Playing passive is almost never a good idea, "
@@ -687,8 +689,10 @@ def rules(state, power, who, looking_back=False, guides=()):
         "- Talk in orders: say who moves where and who supports whom (\"your A Munich supports my A Ruhr to "
         "Belgium\"). Vague friendliness costs nothing and promises nothing. Every order is shown to everyone after "
         "the phase resolves, so check each promise against what was really done, and remember who kept theirs.",
-        "- A draw shares the win among everyone left. Accepting one while you are growing gives away a bigger "
-        "share later; proposing one while you are losing ground can save you.",
+        "- No alliance can win, only one of its members. An ally is worth having while it brings your own win closer; "
+        "know when it no longer does, and expect the same of them.",
+        "- Playing it safe wins nothing: a quiet game that somebody else wins is a loss like any other. If another "
+        "country pulls ahead, stop it, with others if need be, before it is too big to stop.",
         "",
         "## Talk",
         press,
@@ -714,7 +718,6 @@ def rules(state, power, who, looking_back=False, guides=()):
         "Burgundy`, `Ruhr supports Munich to Burgundy`). A unit you give no order holds.",
         "Your orders can be changed until the phase resolves, on any turn you have before it. If you never confirm "
         "them, the ones you last checked stand; if you never checked any, your units hold.",
-        "When a draw is proposed, answer it with `draw accept` or `draw refuse` before you end your turn.",
         "",
         "Strategy guides, written by people for people, are in /run/opera/guides, some in folders of their own: "
         "read them if they help you." + "".join(f"\n- /run/opera/guides/{g}" for g in guides),
@@ -752,13 +755,14 @@ def heard_from_others(state, power):
 
 def turn_prompt(state, power, kind, places):
     """What a player is told at the start of a turn: the phase, the board, what happened and was said since their
-    last turn, a draw to answer, where their orders stand, and what this turn is for."""
+    last turn, where their orders stand, and what this turn is for."""
     view, start = state["view"], state["start"]
     phase = view["phase"]
     seen = (state.get("seen") or {}).get(power) or {"history": 0, "messages": 0}
     left = years_left(phase, state["ends"], start)
     lines = [f"# Now: {phase_said(phase, start)}",
-             f"The game ends after New Years Eve {state['ends']}: {left} year{'s' if left != 1 else ''} after this one."]
+             f"The game ends after New Years Eve {state['ends']}: {left} year{'s' if left != 1 else ''} after this one. "
+             f"The first with {WIN} supply centres wins, or else whoever has the most then; everyone else loses."]
     if not state.get("seen", {}).get(power):
         lines += ["This is your first turn of the game."]
     lines += ["", "# The board", position(state, places, power)]
@@ -771,13 +775,6 @@ def turn_prompt(state, power, kind, places):
     said = [m for m in said if m["from"] != power]
     lines += ["", "# Messages since your last turn", _messages_said(said, power) if said else "None."]
     mine = view["powers"][power]
-    if state["vote"] and view["type"] == "M":
-        answer = state["vote"]["accepts"].get(power)
-        lines += ["", f"# A draw is proposed, by {', '.join(country(p) for p in state['vote']['by'])}",
-                  "If everyone left accepts it, the game ends when this phase resolves, as a win shared by everyone "
-                  "still in it. " + ("Answer it, with `draw accept` or `draw refuse`, before you end this turn."
-                                      if answer is None else f"You have {'accepted' if answer else 'refused'} it; "
-                                      "you may change your answer.")]
     if power in state["orders"]:
         given = "; ".join(places.order_said(o) for o in state["orders"][power]) or "every unit holds"
         lines += ["", "# Your orders", f"Confirmed: {given}. You may change them."]
@@ -823,9 +820,6 @@ def turn_for(state, power, kind, places):
     recipients = []
     if kind == "talk":
         recipients = [p for p in alive(state) if p != power] + [EVERYONE]
-    vote = None
-    if state["vote"] and view["type"] == "M" and to_order(state, power):
-        vote = {"by": state["vote"]["by"], "answer": state["vote"]["accepts"].get(power)}
     checked = (state.get("checked") or {}).get(power)
     confirmed = state["orders"].get(power)
     return {
@@ -836,11 +830,11 @@ def turn_for(state, power, kind, places):
         "players": {p: state["players"][p] or "the owner" for p in POWERS},
         "powers": {p: {k: view["powers"][p][k] for k in ("units", "centers", "homes", "orderable", "adjust", "retreats")}
                    | {"out": p in state["out"]} for p in POWERS},
-        "orders_due": to_order(state, power), "vote": vote,
+        "orders_due": to_order(state, power),
         "prompt": turn_prompt(state, power, kind, places),
         "seen": {"history": len(state["history"]), "messages": len(heard(state, power))},
         "outcome": {"messages": [], "orders": list(checked if checked is not None else confirmed or []),
-                    "guesses": {}, "confirmed": None, "draw": None, "propose": False, "ended": None, "report": ""},
+                    "guesses": {}, "confirmed": None, "ended": None, "report": ""},
         "before": {"confirmed": confirmed},
     }
 
@@ -1197,14 +1191,6 @@ def _check(turn, args, settle):
     return "\n".join(lines + [report]), problems
 
 
-def _draw_owed(turn):
-    return bool(turn["vote"]) and turn["vote"].get("answer") is None and turn["outcome"]["draw"] is None
-
-
-DRAW_OWED = ("A draw is proposed, by {by}, and you have not answered it. Answer it first: `draw accept` or "
-             "`draw refuse`.")
-
-
 # The commands that only look (they change nothing but the orders last checked), and what is said when a player asks
 # one again just as before and is told the same: a model can go round and round them instead of ending its turn.
 LOOKS = ("where", "near", "path", "situation", "check")
@@ -1281,30 +1267,11 @@ def _turn_command(turn, command, args, settle):
                 + "everyone has written. " + ("This is the last round, so they can read it and settle their orders, "
                                               "but cannot answer before the phase resolves." if last else
                                               f"They read it in round {turn['round'] + 1}, and can answer then.")), False
-    if command == "draw":
-        word = (args[0].lower() if args else "")
-        if word == "propose":
-            out["propose"] = True
-            return ("Proposed. Everyone left is asked at the next moves, and if all of them accept, the game ends then "
-                    "as a win shared by everyone still in it."), False
-        if word in ("accept", "refuse"):
-            if not turn["vote"]:
-                return "No draw is proposed for you to answer now. `draw propose` proposes one.", False
-            out["draw"] = word == "accept"
-            return (f"You {'accept' if word == 'accept' else 'refuse'} the draw proposed by "
-                    f"{', '.join(country(p) for p in turn['vote']['by'])}. You may change your answer until the phase "
-                    "resolves."), False
-        if turn["vote"]:
-            return (f"A draw is proposed, by {', '.join(country(p) for p in turn['vote']['by'])}: `draw accept` or "
-                    "`draw refuse`."), False
-        return "draw propose | accept | refuse", False
     if command == "check":
         if not args:
             return 'check ORDERS...: give orders in quotes, one each: check "A MUN - BUR" "Ruhr supports Munich to Burgundy"', False
         return _check(turn, args, settle)[0], False
     if command == "confirm":
-        if _draw_owed(turn):
-            return DRAW_OWED.format(by=", ".join(country(p) for p in turn["vote"]["by"])), False
         if not turn["orders_due"]:
             out["ended"] = "end-turn"
             return "You have nothing to order this phase. Your turn ends.", True
@@ -1325,8 +1292,6 @@ def _turn_command(turn, command, args, settle):
                 if turn["kind"] == "talk" else "")
         return f"Confirmed: {given}. Your turn ends.{more}\n\nAs you last tried it:\n{said}", True
     if command == "end-turn":
-        if _draw_owed(turn):
-            return DRAW_OWED.format(by=", ".join(country(p) for p in turn["vote"]["by"])), False
         out["ended"] = "end-turn"
         if not turn["orders_due"]:
             return "Your turn ends.", True
@@ -1341,15 +1306,11 @@ def _turn_command(turn, command, args, settle):
 
 
 def apply_turn(state, power, turn):
-    """A player's finished turn, taken into the game: what they wrote, their orders, their word on a draw."""
+    """A player's finished turn, taken into the game: what they wrote, and their orders."""
     out = turn["outcome"]
     kind = turn["kind"]
     if kind == "talk" and state["talk"]:
         send(state, power, [(to, text) for to, text in out["messages"]])
-    if out["propose"] and power not in state["proposals"]:
-        state["proposals"].append(power)
-    if out["draw"] is not None and state["vote"] and state["view"]["type"] == "M":
-        state["vote"]["accepts"][power] = out["draw"]
     orders = _orders_now(turn)
     state.setdefault("checked", {})
     if orders:
@@ -1367,21 +1328,42 @@ def apply_turn(state, power, turn):
 
 # ── Recaps: a character leaving the table ───────────────────────────────────────────────────
 
+def verdict(state):
+    """Whether the game is over as its view stands, and who won it: one country, or nobody. None while it goes on."""
+    view, living = state["view"], alive(state)
+    winners = view["winner"] or (living if len(living) == 1 else [])
+    if winners:
+        return {"how": "solo", "winners": winners}
+    if not past_the_end(view["phase"], state["ends"], state["start"]):
+        return None
+    centres = {p: len(view["powers"][p]["centers"]) for p in living}
+    most = max(centres.values(), default=0)
+    first = [p for p in living if centres[p] == most]
+    return {"how": "end", "winners": first if len(first) == 1 else [], "first": first, "centres": most}
+
+
+def outcome_said(over, name=country):
+    """How a finished game ended, in words: who won it, and how. name: how a country is said."""
+    winners = over.get("winners") or []
+    named = [name(p) for p in winners or over.get("first") or []]
+    listed = " and ".join([", ".join(named[:-1])] * (len(named) > 1) + named[-1:])
+    if len(winners) > 1:   # a game that ended while a win could still be shared
+        return f"{listed} shared the win"
+    if winners and over.get("how") == "solo":
+        return f"{listed} won it outright"
+    if winners:
+        return f"{listed} won, with the most supply centres at the end year: {over['centres']}"
+    return f"nobody won, as {listed} tied for the most supply centres at the end year, {over.get('centres')} each"
+
+
 def standing(state, power):
     """How the game ended for a player, in a line."""
     over = state["over"] or {}
-    if power in state["out"] and power not in over.get("winners", []):
-        return f"you were knocked out in {state.get('out_when', {}).get(power, 'the game')}"
     winners = over.get("winners") or []
-    if over.get("how") == "solo" and winners == [power]:
-        return "you won it outright"
-    if power in winners:
-        others = [country(p) for p in winners if p != power]
-        return (f"you survived to the end and shared the win {len(winners)} ways, with {', '.join(others)}"
-                if others else "you won it outright")
-    if over.get("how") == "solo":
-        return f"{country(winners[0])} won it outright"
-    return "the game ended"
+    if power in state["out"] and power not in winners:
+        return f"you lost: you were knocked out in {state.get('out_when', {}).get(power, 'the game')}"
+    said = outcome_said(over, lambda p: "you" if p == power else country(p))
+    return said if power in winners else f"you lost: {said}"
 
 
 def reflect_prompt(state, power):
@@ -1411,8 +1393,6 @@ def recap_page(state, power, who, text):
 
 YOUR_MOVE = "## Your move"
 READY = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s+Ready\b", re.MULTILINE)
-PROPOSE = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s+Propose a draw\b", re.MULTILINE)
-ACCEPT = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s+Accept the draw\b", re.MULTILINE)
 # The page's last section, apart from the boxes of a normal turn.
 ENDING = "## Ending the game"
 END_EARLY = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s+End the game early\b", re.MULTILINE)
@@ -1450,11 +1430,10 @@ def form_lines(state, places):
 
 
 def read_form(text):
-    """What the owner wrote in the page's Your move: ({"to": {country: text}, "orders": {label: text}},
-    ready, propose, accept)."""
+    """What the owner wrote in the page's Your move: ({"to": {country: text}, "orders": {label: text}}, ready)."""
     section = re.search(r"^## Your move[ \t]*\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
     if not section:
-        return {"to": {}, "orders": {}}, False, False, False
+        return {"to": {}, "orders": {}}, False
     body = section.group(1)
     said, orders, to, buffer = {}, {}, None, []
     def close():
@@ -1477,8 +1456,8 @@ def read_form(text):
         if to is not None:
             buffer.append(line)
     close()
-    ticked = lambda pattern: bool((m := pattern.search(body)) and m.group(1) != " ")
-    return {"to": said, "orders": orders}, ticked(READY), ticked(PROPOSE), ticked(ACCEPT)
+    box = READY.search(body)
+    return {"to": said, "orders": orders}, bool(box and box.group(1) != " ")
 
 
 def read_ending(text):
@@ -1548,24 +1527,21 @@ def page(state, places, map_file, waiting_on=(), news=(), link=str, last_map=Non
     lines = [f"## Opera, {phase_said(phase, start) if not state['over'] else 'the end'}", ""]
     if state["over"]:
         over = state["over"]
-        winners = over.get("winners") or []
-        how = over.get("how")
-        if how == "early":
+        if over.get("how") == "early":
             lines += [f"**Ended early, in {phase_said(over['phase'], start)}:** nobody won, and the characters "
                       "will not remember it.", ""]
         else:
-            lines += [{"solo": f"**{country(winners[0])} won it outright** ({link(state['players'][winners[0]]) if state['players'][winners[0]] else 'you'}).",
-                       "draw": f"**A draw, agreed by everyone left:** the win is shared {len(winners)} ways.",
-                       "end": f"**The end year came:** the win is shared {len(winners)} ways."}.get(how, ""), "",
-                      "Sharing the win: " + ", ".join(f"{country(p)} ({link(state['players'][p]) if state['players'][p] else 'you'})"
-                                                      for p in winners), ""]
+            said = outcome_said(over, lambda p: f"{country(p)} ({link(state['players'][p]) if state['players'][p] else 'you'})")
+            lost = {0: " Everyone lost.", 1: " Everyone else lost."}.get(len(over.get("winners") or []), "")
+            lines += [f"**{said[0].upper()}{said[1:]}.**{lost}", ""]
     else:
         left = years_left(phase, state["ends"], start)
         who = f"**You play {country(you)}.** " if you else "**Seven characters play this one by themselves.** "
         if you and you in state["out"]:
             who = f"**You played {country(you)}, and are out of the game.** It goes on without you. "
         lines += [who + f"The game ends after New Years Eve {state['ends']} ({left} year{'s' if left != 1 else ''} after "
-                  f"this one); whoever is left then shares the win. {WIN} supply centres is a win of one's own. "
+                  f"this one). The first with {WIN} supply centres wins, or else whoever has the most then; everyone "
+                  "else loses. "
                   f"Communication: {SAID[state['press']].capitalize()}.", ""]
     if last_map and state["history"]:
         lines += [f"**{state['history'][-1]['said']}: everyone's orders.**", "", f"![[{last_map}]]", ""]
@@ -1634,10 +1610,7 @@ def page(state, places, map_file, waiting_on=(), news=(), link=str, last_map=Non
     lines += ["", "> [!note]- What each can do"]
     for loc, legal in mine["orderable"].items():
         lines.append(f"> - **{places.said(loc)}:** " + "; ".join(places.order_said(o) for o in legal))
-    lines += ["", "- [ ] Ready: lock these orders in" + (" (and I have said what I have to say)" if talk else ""),
-              "", "- [ ] Propose a draw"]
-    if state["vote"] and view["type"] == "M":
-        lines += ["", f"- [ ] Accept the draw ({', '.join(country(p) for p in state['vote']['by'])} proposed it)"]
+    lines += ["", "- [ ] Ready: lock these orders in" + (" (and I have said what I have to say)" if talk else "")]
     return done()
 
 def talk_note(a, b, messages, start):

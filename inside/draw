@@ -1,9 +1,0 @@
-#!/usr/bin/env bash
-# Propose a draw, or answer one: if everyone left accepts, the game ends as a win shared by all still in it.
-#
-#   draw propose        asked of everyone at the next moves
-#   draw accept
-#   draw refuse
-#   draw                what is proposed now
-[ "${1:-}" = --help ] && { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0; }  # its header, above, says how
-exec python3 "$(dirname "$0")/opera-ask" draw "$@"

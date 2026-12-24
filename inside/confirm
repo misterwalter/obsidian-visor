@@ -5,7 +5,6 @@
 #   confirm
 #   confirm "A MUN - BUR" "A RUH S A MUN - BUR"
 #
-# If a draw is proposed, answer it first (`draw accept` or `draw refuse`). You may change your orders on any later
-# turn you get before the phase resolves.
+# You may change your orders on any later turn you get before the phase resolves.
 [ "${1:-}" = --help ] && { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0; }  # its header, above, says how
 exec python3 "$(dirname "$0")/opera-ask" confirm "$@"
