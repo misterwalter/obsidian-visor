@@ -2,7 +2,7 @@
 """A character's appearance, rewritten for an image or edit model's prompt.
 
 A character's note says how they look in the owner's words (`## Appearance`), and an image
-or edit model's note may say how that model takes a prompt (`Prompt guide:`): tags or
+or edit model's note may say how that model takes a prompt (`## Prompt guide`): tags or
 sentences, in what order. Wherever visor adds a character's appearance to a prompt itself,
 the model chosen as Prompt writer in VISOR.md rewrites it in the style the guide asks for, so
 that a tag model is given tags and a prose model sentences, whichever the owner wrote. Visor

@@ -127,7 +127,7 @@ models, and the job's scratch folder (`~/.local/state/visor/media/<job>/`).
 - **Appearances and prompt guides** (`prompt_writer.py`). Wherever visor adds a
   character's `## Appearance` to a prompt (an Image note's `Characters:`, an edit,
   a character set), the model chosen as `Prompt writer` in `VISOR.md` rewrites it in
-  the style the drawing model's `Prompt guide:` asks for (image and edit model
+  the style the drawing model's `## Prompt guide` asks for (image and edit model
   notes both have one): tags for a tag model, sentences for a prose one. Once for
   each appearance, guide and writer, kept in `state/appearances.json`; the reply
   shows it the first time, with any words of the appearance missing from it. Tags

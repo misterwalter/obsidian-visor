@@ -122,11 +122,18 @@ deleted from it.
   otherwise widen a drawing model to 32 bits whenever it fits, four times the
   size of an 8-bit one, and an 8-bit text encoder to 16. Training is the one
   exception: it sets the sizes it trains at itself.
-- An image model's `Prompt guide:` says how to write a prompt for it, in the
-  owner's words: tags or sentences, in what order, with an example. A game's
+- An image, edit or video model's note has a `## Prompt guide` section: how to
+  write a prompt for it, in the owner's words, as long as they like, with lists
+  and headings if they want them: tags or sentences, in what order, with an
+  example. It ends at the next of visor's own headings (`## About`, usually). An
+  older note's `Prompt guide:` line is moved there, with whatever was written on
+  below it, up to the next setting. A game's
   narrator is given the guide of the model that draws the game when it writes a
   picture's line, and a chat's characters, and its narrator, that of the model
   each draws with; with no guide, they write a plain sentence.
+- Visor writes each model note back in a standard form. What it cannot read among
+  the settings, a plain sentence, a name it does not know, a value given a line
+  that is set again further down, it keeps and marks `UNUSED`.
 - Harness settings need no installing. The sandbox hands pi this repo's
   settings files every time it starts it, with the list of models made
   from the model notes, so a run cannot pick up a copy that has drifted.

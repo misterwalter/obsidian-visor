@@ -8,13 +8,17 @@ edit is made as written, rewritten and fast, checked by the vision model, and me
 it changed (media.picture_change): an edit that changes nothing, or that redraws a picture it was asked to touch up,
 shows there. There is no Fix hands or Finish for an edit.
 
+A picture, edit or clip that could not be made is tried again when a benchmark that was stopped carries on
+(_picture_again).
+
 For each picture prompt in the notes' `models/benchmarks/text to image/` (grading.picture_prompts), with the number
 of seeds `Benchmark seeds` in VISOR.md sets, for every model:
 
 1. The prompt as the owner wrote it, at full quality.
-2. The prompt as VISOR.md's Prompt writer rewrites it for the model's `Prompt guide:` (prompt_writer.rewrite_prompt),
+2. The prompt as VISOR.md's Prompt writer rewrites it for the model's `## Prompt guide` (prompt_writer.rewrite_prompt),
    at full quality: whether the rewrite helps this model follow prompts. Every prompt is rewritten first, before
-   anything is drawn. Left out, and said, when there is no writer or no guide.
+   anything is drawn. Left out, and said, when there is no writer or no guide, or the writer failed; tried again when
+   a benchmark that was stopped carries on. The results show the guide as the writer was given it.
 3. The prompt as written in the model's fast mode, when it has one: what the speed costs.
 
 Each picture is decoded with the server's fast decoder and timed stage by stage (ComfyUI's own timings). The image
@@ -35,6 +39,8 @@ import prompt_writer
 import vision
 from dispatcher.notes import copy_in, slug, write_file
 
+NO_WRITER = "no Prompt writer is chosen in VISOR.md"
+NO_GUIDE = "the model's note has nothing under `## Prompt guide`"
 GAP = "…"  # what a benchmark's results show, while it runs, where something is still to come
 SEED = 20261130
 WRITER_KEPT = 300  # seconds the Prompt writer stays loaded after a rewrite: until the next, which comes straight after
@@ -120,42 +126,76 @@ class PictureBenchmarks:
             if tag and self._not_in_ollama([seer], "vision"):
                 seer, tag = None, None
         state.setdefault("seer", seer)
-        state.setdefault("writer", writer if guide else None)
+        # The guide and the writer are those of now, whatever they were when it began, and what could not be rewritten
+        # then is tried again.
+        state.update(writer=writer if guide else None, guide=guide)
+        state["rewrites"] = {key: r for key, r in state["rewrites"].items() if not r.get("problem")}
         prompts = [p for p in grading.picture_prompts(self.picture_prompts_folder(kind))
                    if p["prompt"] and (p["picture"] or kind != "edit")]
         fast = spec.get("fast_lora") if kind == "edit" else kind == "image" and spec.get("fast") and family == "sdxl"
         state["plan"] = self._picture_plan(home, kind, prompts, seeds, family, fast, bool(tag))
+        state["again"] = self._picture_again(state)
         self._bench_progress(state)
         self._picture_rewrites(state, owner, prompts, guide, writer)
         doing = {"edit": "editing", "video": "making"}.get(kind, "drawing")
-        # An image benchmark's one ComfyUI server: PyTorch and the checkpoint load once, not once a version.
-        comfy = bench_job = None
-        if kind == "image":
-            bench_job = os.path.join(self.media.work, f"bench-{slug(name)}")
-            shutil.rmtree(bench_job, ignore_errors=True)
-            os.makedirs(bench_job)
-            base = media.image_spec({"model": name, "prompt": "-", "quality": "full"},
-                                    self.media.image_models, self.media.default_image)
-            with self.stop.ending(lambda: media.stop(bench_job)):
-                comfy = media.comfy_server(self.media, bench_job, base).__enter__()
-        try:
-            self._picture_run(name, kind, state, home, owner, prompts, doing, family, seeds, seer, tag, comfy, bench_job)
-        finally:
-            if comfy is not None:
-                comfy.__exit__(None, None, None)
-            if bench_job:
+        for trying_again in (False, True):
+            if trying_again and not self._picture_forget_failed(state):
+                break
+            # An image benchmark's one ComfyUI server: PyTorch and the checkpoint load once, not once a version. What
+            # failed is tried again with another, as the first may be what failed.
+            comfy = bench_job = None
+            if kind == "image":
+                bench_job = os.path.join(self.media.work, f"bench-{slug(name)}")
                 shutil.rmtree(bench_job, ignore_errors=True)
+                os.makedirs(bench_job)
+                base = media.image_spec({"model": name, "prompt": "-", "quality": "full"},
+                                        self.media.image_models, self.media.default_image)
+                with self.stop.ending(lambda: media.stop(bench_job)):
+                    comfy = media.comfy_server(self.media, bench_job, base).__enter__()
+            try:
+                self._picture_run(name, kind, state, home, owner, prompts, doing, family, seeds, seer, tag, comfy,
+                                  bench_job)
+            finally:
+                if comfy is not None:
+                    comfy.__exit__(None, None, None)
+                if bench_job:
+                    shutil.rmtree(bench_job, ignore_errors=True)
+
+    @staticmethod
+    def _picture_failed(result):
+        """Whether what a run made of a version failed, or, of Fix hands and Finish, either of them."""
+        return bool(result.get("error")) or any(isinstance(r, dict) and r.get("error") for r in result.values())
+
+    def _picture_again(self, state):
+        """What failed before a benchmark carried on, to be tried again: after everything new, as a clip can take an
+        hour to fail, and once (the state's `retried`), so that one that always fails does not take up every stretch
+        between the owner's own work. Cancelled and ticked again, it is tried once more (_bench_stopped)."""
+        planned = {f"{p['name']}|{version}" for p in state["plan"]
+                   for version in (*p["files"], *(["improve"] if p["improve"] else []))}
+        return [drawn for drawn, result in state["pictures"].items() if self._picture_failed(result)
+                and drawn in planned and drawn not in state.get("retried", [])]
+
+    def _picture_forget_failed(self, state):
+        """What failed before, put back among what is still to do. Returns whether there is any."""
+        again, state["again"] = state["again"], []
+        for drawn in again:
+            state["pictures"].pop(drawn, None)
+            key, version = drawn.split("|")
+            if version == "written" and self._picture_failed(state["pictures"].get(f"{key}|improve") or {}):
+                del state["pictures"][f"{key}|improve"]  # there was no picture to improve
+        state["retried"] = state.get("retried", []) + again
+        if again:
+            self._bench_progress(state)
+        return bool(again)
 
     def _picture_rewrites(self, state, owner, prompts, guide, writer):
-        """Every prompt not rewritten yet, rewritten for the model's `Prompt guide:`, before anything is drawn: the
+        """Every prompt not rewritten yet, rewritten for the model's prompt guide, before anything is drawn: the
         Prompt writer is loaded once for them all, and has the memory to itself, as the drawing has after it."""
         left = [p for p in prompts if p["name"] not in state["rewrites"]]
         for number, prompt in enumerate(left, start=1):
             key = prompt["name"]
             if not writer or not guide:
-                state["rewrites"][key] = {"text": None, "problem": ("no Prompt writer is chosen in VISOR.md"
-                                                                     if not writer else "the model's note has no "
-                                                                     "`Prompt guide:`")}
+                state["rewrites"][key] = {"text": None, "problem": NO_GUIDE if writer else NO_WRITER}
                 self._bench_progress(state)
                 continue
             self._bench_doing(owner, f"rewriting the prompt `{key}` — {number} of {len(left)}")
@@ -164,6 +204,7 @@ class PictureBenchmarks:
                                                 prompt["prompt"])
             state["rewrites"][key] = {"text": None if done["problem"] else done["text"],
                                       "problem": done["problem"], "dropped": done["dropped"],
+                                      "writer": writer, "guide": guide,
                                       "seconds": round(time.time() - began, 1)}
             self._bench_progress(state)
         if left:
@@ -467,6 +508,25 @@ class PictureBenchmarks:
                 f"{f', {missing} failed' if missing else ''} | {f'{each} s' if each else '?'} | {step} "
                 f"| {improved('hands')} | {improved('finish')} | {hours} | {self.link(details, 'details')} |")
 
+    @staticmethod
+    def _picture_guides(state, plan):
+        """The model's prompt guide, folded, exactly as the Prompt writer was given it. More than one only when the note's
+        guide changed while the benchmark was stopped: then each says which prompts it was given with."""
+        given = {}
+        for key, rewrite in state["rewrites"].items():
+            if rewrite.get("guide"):
+                given.setdefault(rewrite["guide"], []).append(key)
+        if state.get("writer") and state.get("guide"):
+            for prompt in plan:
+                if "rewritten" in prompt["files"] and prompt["name"] not in state["rewrites"]:
+                    given.setdefault(state["guide"], []).append(prompt["name"])
+        lines = []
+        for guide, keys in given.items():
+            which = f", for {', '.join(f'`{key}`' for key in keys)}" if len(given) > 1 else ""
+            lines += [f"> [!quote]- The prompt guide, as the Prompt writer was given it{which}",
+                      *(f"> {line}".rstrip() for line in guide.splitlines()), ""]
+        return lines
+
     def picture_details(self, name, state, failed, now=None):
         plan = (state.get("plan") if now else None) or []
         def to_come(prompt, version):
@@ -475,17 +535,22 @@ class PictureBenchmarks:
                     and not (version == "rewritten" and (state["rewrites"].get(prompt["name"]) or {}).get("problem")))
         def awaited(version="written", having=None):
             return any(to_come(p, version) and (not having or p[having]) for p in plan)
-        seer, writer = state.get("seer"), state.get("writer")
+        def trying_again(drawn):
+            return ["It is tried again after everything else.", ""] if now and drawn in state.get("again", []) else []
+        seer = state.get("seer")
+        writers = list(dict.fromkeys(r["writer"] for r in state["rewrites"].values() if r.get("writer")))
+        writers = writers or [w for w in [state.get("writer")] if w]
         checked = ("" if state.get("kind") == "image" else
                    (f"The checks were answered by {self.model_link(seer)}, a vision model, which can be wrong: look "
                     "at the pictures. " if seer else "There was no vision model, so nothing was checked. "))
         lines = [f"# Benchmark of {name}, {state['stamp']}", "", *([now, ""] if now else []),
                  f"Pictures suite version {state['suite']}, seeds {SEED} and on. The model's settings are those of its "
                  f"note ({self.model_link(name)}), decoded with the server's fast decoder. " + checked
-                 + (f"Prompts were rewritten by {self.model_link(writer)}, the Prompt writer, for the model's "
-                    "`Prompt guide:`. " if writer else "No prompt was rewritten: there was no Prompt writer, or the "
-                    "model's note has no `Prompt guide:`. ")
-                 + (f"**Stopped early: {failed}.**" if failed else ""), "", "## In all", ""]
+                 + (f"Prompts were rewritten by {' and '.join(map(self.model_link, writers))}, the Prompt writer, for "
+                    "the model's prompt guide. " if writers else
+                    f"No prompt was rewritten: {NO_WRITER if state.get('guide') else NO_GUIDE}. ")
+                 + (f"**Stopped early: {failed}.**" if failed else ""), "",
+                 *self._picture_guides(state, plan), "## In all", ""]
         missing = self._picture_failures(state)
         if missing:
             lines.append(f"- **{len(missing)} could not be made**, so the checks passed are out of fewer pictures "
@@ -567,7 +632,7 @@ class PictureBenchmarks:
                 if result.get("error"):
                     if result.get("before"):
                         lines += [" ".join(f"![[{f}|300]]" for f in result["before"]), "", "The rest could not be made:", ""]
-                    lines += [f"It could not be drawn: {result['error']}", ""]
+                    lines += [f"It could not be drawn: {result['error']}", "", *trying_again(f"{key}|{version}")]
                     continue
                 lines.append(" ".join(f"![[{f}|300]]" for f in result["files"]))
                 for n, three in enumerate(result.get("frames") or [], start=1):
@@ -605,7 +670,7 @@ class PictureBenchmarks:
                     if not r:
                         continue
                     if r.get("error"):
-                        lines += [f"{said} could not run: {r['error']}", ""]
+                        lines += [f"{said} could not run: {r['error']}", "", *trying_again(f"{key}|improve")]
                         continue
                     passed = sum(1 for m in r.get("checks") or [] if m)
                     lines += [f"**{said}** on the first picture as written, {r['seconds']} s"

@@ -689,7 +689,7 @@ def video_note(ctx):
         "what moves and how, in order, and what the camera does: \"She lifts the cup and drinks; steam curls "
         "up; the camera slowly pushes in.\" Set the scene up in the picture: whoever reacts should be in it, "
         "and whatever is thrown should be in a hand. Each video model's note can say how to write for it, "
-        "under `Prompt guide:`, as the table below shows.",
+        "under `## Prompt guide`, as the table below shows.",
         "**How long it takes.** On a machine without a graphics card, video is the slowest job there is: an "
         "LTX-Video clip of a few seconds takes the better part of an hour, and a Wan clip of two seconds "
         "several hours. Good as a scheduled or idle job, overnight. A clip cut off part way still shows in the "

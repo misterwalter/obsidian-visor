@@ -38,6 +38,11 @@ def _ticked(model, box):
     return (model.get(box) or "").lower() in models.YES
 
 
+def _in_a_cell(guide):
+    """A model's prompt guide, however many lines it is, on the one line a table's cell has."""
+    return " Prompts: " + " ".join(guide.split()).replace("|", "\\|") if guide else ""
+
+
 def _both(model):
     """Whether a note asks for its model to be fetched and deleted at once: then visor does neither."""
     return _ticked(model, "delete") and _ticked(model, "fetch")
@@ -848,7 +853,7 @@ class ModelNotes:
         for name, spec in sorted(self.media.image_models.items()):
             default = " (default)" if name == self.media.default_image else ""
             have = not models.on_disk(spec, self.media.comfy_models)
-            guide = f" Prompts: {spec['guide']}" if spec.get("guide") else ""
+            guide = _in_a_cell(spec.get("guide"))
             improves = "yes" if spec["kind"] in media.IMPROVES else f"no: a {spec['kind']} model"
             lines.append(f"| `{name}`{default} | {self._about(name, 'image')}{guide} | {improves} | "
                          f"{'yes' if have else 'not downloaded'} |")
@@ -863,7 +868,7 @@ class ModelNotes:
         for name, spec in sorted(self.media.video_models.items()):
             default = " (default)" if name == self.media.default_video else ""
             have = not models.video_missing(spec, self.media.comfy_models)
-            guide = f" Prompts: {spec['guide']}" if spec.get("guide") else ""
+            guide = _in_a_cell(spec.get("guide"))
             lines.append(f"| `{name}`{default} | {self._about(name, 'video')}{guide} | "
                          f"{'yes' if have else 'not downloaded'} |")
         if not self.media.video_models:

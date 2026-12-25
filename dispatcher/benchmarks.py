@@ -256,6 +256,8 @@ class Benchmarks:
             self.go_on = True
             self._bench_report(state, f"**Waiting.** It gave way to your work while {doing}; that is done again after.")
             return f"{name}'s benchmark: gave way to your work while {doing}; that is done again after"
+        state.pop("retried", None)  # ticked again, what failed is tried again
+        self._bench_save(state)
         self._bench_report(state, f"**Cancelled** while {doing}. Tick `Benchmark` on {self.model_link(name)} again, and it "
                                   "carries on there, unless another model's benchmark was begun meanwhile.")
         found = self.model_notes.get(name)

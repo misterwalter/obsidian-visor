@@ -393,9 +393,10 @@ def instructions(how, action, length, suggestions, picture, on_repeat="", so_far
                      "on a line of its own starting with `- `, written as the player would say them (\"Ask the "
                      "innkeeper about the fire\").")
     if last and picture and picture_guide.strip():
+        guide = picture_guide.strip()
         lines.append("Then a line `PICTURE:`, and on it this moment as an illustration, written as the image model "
-                     f"that draws it takes a prompt: {picture_guide.strip()} Name anyone in it by name, so they are "
-                     "drawn as themselves.")
+                     f"that draws it takes a prompt: {guide}" + ("\n\n" if "\n" in guide else " ")
+                     + "Name anyone in it by name, so they are drawn as themselves.")
     elif last and picture:
         lines.append("Then a line `PICTURE:`, and on it one sentence describing this moment as an illustration: who "
                      "is in it, by name, and how they look; the place; the light.")

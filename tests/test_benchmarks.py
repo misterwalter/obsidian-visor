@@ -269,14 +269,39 @@ class PicturesTest(unittest.TestCase):
                               "dog|written": {"files": [], "error": "ComfyUI failed: KSampler: OOM", "text": "a dog"},
                               "cat|improve": {"hands": {"error": "no pose tracer"}}}}
         me = types.SimpleNamespace(link=lambda path, shown=None: f"[[{shown}]]", model_link=lambda n: f"[[{n}]]")
-        for name in ("_picture_tally", "_picture_mean", "_picture_failures", "_picture_by_test", "_picture_kept"):
+        for name in ("_picture_tally", "_picture_mean", "_picture_failures", "_picture_by_test", "_picture_kept",
+                     "_picture_guides"):
             setattr(me, name, getattr(PictureBenchmarks, name))
         row = PictureBenchmarks.picture_row(me, state, "d/results.md", None)
         self.assertTrue(row.startswith("| 2026-12-17 16.59 | 1, 2 failed | 30.0 s | 1.0 s | could not | - |"), row)
         text = PictureBenchmarks.picture_details(me, "pony", state, None)
         self.assertIn("**2 could not be made**", text)
+        # One begun before the guide was kept with it: nothing to show, and no harm.
+        plan = [{"name": "owl", "tests": "", "checks": [], "keeps": [], "change": "", "improve": {}, "text": "an owl", "files": {
+            "written": ["p/o.png"], "rewritten": ["p/o2.png"]}}]
+        me._picture_awaited = lambda *_: []
+        self.assertNotIn("[!quote]", PictureBenchmarks.picture_details(
+            me, "pony", dict(state, writer="w", plan=plan), None, now="**Waiting.**"))
         self.assertIn("`dog` as written; `cat` hands", text)
         self.assertIn("It could not be drawn: ComfyUI failed: KSampler: OOM", text)
+        self.assertNotIn("tried again", text)
+        text = PictureBenchmarks.picture_details(me, "pony", dict(state, again=["dog|written", "cat|improve"]), None, now="**Running.**")
+        self.assertIn("KSampler: OOM\n\nIt is tried again after everything else.\n", text)
+        self.assertIn("Fix hands could not run: no pose tracer\n\nIt is tried again after everything else.\n", text)
+        # Tried again: those failed, still to be made, and not tried again already.
+        plan = [{"name": n, "files": {"written": []}, "improve": {"hands": "p"} if n == "cat" else {}} for n in ("cat", "dog")]
+        self.assertEqual(PictureBenchmarks._picture_again(PictureBenchmarks, dict(state, plan=plan)), ["dog|written", "cat|improve"])
+        self.assertEqual(PictureBenchmarks._picture_again(PictureBenchmarks, dict(state, plan=plan, retried=["dog|written"])),
+                         ["cat|improve"])
+        self.assertEqual(PictureBenchmarks._picture_again(PictureBenchmarks, dict(state, plan=plan[:1])), ["cat|improve"],
+                         "a prompt since taken away stays as it was")
+        # Stopped between a picture that failed and its Fix hands, which then had no picture: both are to do again.
+        me._picture_failed, me._bench_progress = PictureBenchmarks._picture_failed, lambda _: None
+        failed = {"again": ["cat|written"], "pictures": {"cat|written": {"error": "OOM"}, "dog|written": drawn,
+                                                         "cat|improve": {"error": "there was no picture to improve"}}}
+        self.assertTrue(PictureBenchmarks._picture_forget_failed(me, failed))
+        self.assertEqual(failed, {"again": [], "retried": ["cat|written"], "pictures": {"dog|written": drawn}})
+        self.assertFalse(PictureBenchmarks._picture_forget_failed(me, failed), "nothing more")
 
     def test_the_default_edits_come_with_their_pictures_and_each_says_what_it_should_change(self):
         with tempfile.TemporaryDirectory() as root:

@@ -48,9 +48,49 @@ class ModelsTest(unittest.TestCase):
     def test_an_image_model_s_prompt_guide_is_in_its_note_and_its_spec(self):
         model = dict(models.blank("image"), file="p.safetensors", **{"prompt guide": "danbooru tags: 1girl, solo"})
         text = models.render("p", model)
-        self.assertIn("\nPrompt guide: danbooru tags: 1girl, solo\n", text)
+        self.assertIn("\n\n## Prompt guide\n\ndanbooru tags: 1girl, solo\n\n## About\n", text)
         self.assertEqual(models.image_spec(models.read(text)[0])["guide"], "danbooru tags: 1girl, solo")
-        self.assertNotIn("guide", models.image_spec(dict(models.blank("image"), file="q.safetensors")))
+        empty = models.render("q", dict(models.blank("image"), file="q.safetensors"))
+        self.assertIn(f"\n\n## Prompt guide\n\n{models.GUIDE_HINT}\n\n## About\n", empty)
+        for text in (empty, empty.replace(models.GUIDE_HINT, ""), empty.replace(models.GUIDE_HINT + "\n\n", "")):
+            read, problems = models.read(text)
+            self.assertEqual((read["prompt guide"], read["about"], problems), ("", "", []))
+            self.assertNotIn("guide", models.image_spec(read))
+        self.assertEqual(models.read(empty.replace(models.GUIDE_HINT, models.GUIDE_HINT + "\n\nTags."))[0]["prompt guide"],
+                         "Tags.", "written below the hint")
+
+    def test_a_prompt_guide_of_any_shape_is_kept_whole_and_an_older_note_s_line_moves_to_the_section(self):
+        guides = ["Use tags.", "Order: subject, light. Example: \"1girl, solo\", then `masterpiece`: always",
+                  "Use tags.\nThen the setting.\nThen the light.", "Use tags.\n\nThen the setting.",
+                  "- subject first\n  - a hat\n- then the light", "> Use tags.\n> Then the light.",
+                  "Use tags.\nExample: 1girl, solo\nTrigger: none", "- [ ] tags\n- [x] sentences"]
+        in_the_section = ["Use tags.\n\n## Order\n\n1. Subject\n\n### Light\n\nLast.\n\n| a | b |\n|---|---|\n| 1 | 2 |",
+                          "Use tags.\nNegative: never here\nSize: small", "Prompt guide: as I wrote it"]
+        for kind, spec in (("image", models.image_spec), ("edit", models.edit_spec), ("video", models.video_spec)):
+            model = dict(models.blank(kind), file="m.safetensors", about="Good.", family=models.blank(kind)["family"])
+            if kind == "edit":
+                model.update({"family": "instruct-pix2pix"})
+            for guide in guides + in_the_section:
+                written = models.render("m", dict(model, **{"prompt guide": guide}), "yes")
+                read, problems = models.read(written)
+                self.assertEqual((spec(read)["guide"], read["about"], read["unused"], problems), (guide, "Good.", [], []))
+                self.assertEqual(models.render("m", read, "yes"), written)
+            for guide in guides:
+                for gap in (" ", "\n"):  # begun on the line, and under it
+                    section = f"## Prompt guide\n\n{models.GUIDE_HINT}\n\n"
+                    for without in ("", section):  # a note visor has not written back since, and one it has
+                        older = models.render("m", model, "yes").replace(section, without)
+                        older = older.replace("\nDownload:", f"\nPrompt guide:{gap}{guide}\nDownload:", 1)
+                        read, problems = models.read(older)
+                        self.assertEqual((read["prompt guide"], read["unused"], problems), (guide, [], []), older[:600])
+                        self.assertEqual(models.render("m", read, "yes"),
+                                         models.render("m", dict(model, **{"prompt guide": guide}), "yes"))
+        both = models.render("m", dict(model, **{"prompt guide": "Tags."})).replace("\nDownload:", "\nPrompt guide: Prose.\nDownload:", 1)
+        read, _ = models.read(both)
+        self.assertEqual((read["prompt guide"], read["unused"]), ("Tags.", ["Prompt guide: Prose."]), "the section stands")
+        about = "It writes.\n\n## Prompt guide\n\nMine.\n\n## Downloads\n\nMine too."
+        model = dict(models.blank("language"), modelfile="FROM qwen3:8b", about=about)
+        self.assertEqual(models.read(models.render("w", model)), (model, []), "a language model's About is its owner's")
 
     def test_a_model_s_on_off_lines_are_boxes_and_older_notes_are_written_so(self):
         text = models.render("fox", models.read("Kind: image\nFile: fox.safetensors\nFast: yes\nFetch: no\n")[0])
@@ -75,7 +115,7 @@ class ModelsTest(unittest.TestCase):
             text = models.render("m", model)
             self.assertFalse(text.startswith("#"), "no heading: the name is the file's")
             self.assertIn(f"model's note works\n> **A", text, kind)
-            guide = text[text.index("> [!guide]-"):text.index("\n" + models.ABOUT)]
+            guide = text[text.index("> [!guide]-"):models.SECTION.search(text).start()]
             self.assertTrue(all(line.startswith(">") for line in guide.strip().splitlines()), "all of it folded")
             for name, _ in models.LINES[kind]:
                 self.assertIn(f"`{name}", guide, f"{kind}'s guide explains {name}")
@@ -181,6 +221,24 @@ class ModelsTest(unittest.TestCase):
         self.assertIn("\nMax tokens: 8192\nUNUSED Context: 32768\n", written)
         again, _ = models.read(written)
         self.assertEqual(models.render("official", again), written, "and it stays so")
+
+    def test_nothing_the_owner_wrote_among_a_note_s_settings_is_lost(self):
+        text = models.render("m", dict(models.blank("image"), file="m.safetensors", size="512x768"), "yes", ["broken\nin two"])
+        lines = [("Kind: image\n", "Found on a forum.\n\nKind: image\n"), ("\nSteps:", "\nMind the steps.\nSteps: 9\nSteps:"),
+                 ("\nSampler:", "\nExample: a fox\n- euler is best\n\nSampler:"), ("\nSize:", "\nTrigger: ohwx\nSize:"),
+                 ("\nOn this server: yes\n", "\n## Mine\nOn this server: yes\nA line of mine.\n"),
+                 ("\n## Prompt guide", "\n> [!note] Mine\n> too\n\n## Prompt guide")]
+        for old, new in lines:
+            self.assertEqual(text.count(old), 1, old)
+            text = text.replace(old, new)
+        model, problems = models.read(text)
+        kept = ["Found on a forum.", "Mind the steps.", "Steps: 9", "Example: a fox", "- euler is best", "Trigger: ohwx",
+                "## Mine", "A line of mine.", "> [!note] Mine", "> too"]
+        self.assertEqual((model["unused"], problems, model["steps"], model["size"]), (kept, [], "", "512x768"))
+        written = models.render("m", model, "yes")
+        self.assertIn("\nSHA-256:\n" + "".join(f"UNUSED {line}\n" for line in kept) + "\n- [ ] Fast (", written)
+        for again in (written, models.render("m", model, "a reason\nof two lines", ["broken\nin two"])):
+            self.assertEqual(models.read(again), (model, []), "and it stays so, with nothing of visor's own taken for it")
 
     def test_a_decoder_note_names_a_tiny_decoder_or_a_vae_for_each_family_and_leaves_the_rest_to_the_model(self):
         self.write("crisp.md", "Kind: decoder\nSD15:\nSDXL: crisp-vae.safetensors\nChroma: TAEF1\n")

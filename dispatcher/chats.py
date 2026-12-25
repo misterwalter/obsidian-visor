@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import textwrap
 import time
 
 import board
@@ -405,12 +406,12 @@ class Chats:
         return path
 
     def _prompt_guide(self, model):
-        """How to write a prompt for an image model, from its note (`Prompt guide:`): "" if it says nothing."""
+        """How to write a prompt for an image model, from its note (`## Prompt guide`): "" if it says nothing."""
         return (self.media.image_models.get((model or self.media.default_image or "").strip().lower()) or {}).get("guide", "")
 
     def _prompt_guides(self, cast, who):
         """For a chat run's persona: how to write a picture's prompt for each model its characters draw
-        with, as the models' notes say (`Prompt guide:`). who: the character whose turn it is, or the
+        with, as the models' notes say (`## Prompt guide`). who: the character whose turn it is, or the
         narrator, who writes every character's."""
         with open(cast, encoding="utf-8") as f:
             drawing = json.load(f)
@@ -420,8 +421,11 @@ class Chats:
                 continue
             model = (drawing.get("forced") or {}).get("model") or entry.get("model") or ""
             model = model if model.lower() in self.media.image_models else self.media.default_image or ""
-            if self._prompt_guide(model):
-                lines.append(f"- {name} draws with `{model}`: {self._prompt_guide(model)}")
+            guide = self._prompt_guide(model)
+            if "\n" in guide:
+                guide = "\n\n" + textwrap.indent(guide, "  ") + "\n"
+            if guide:
+                lines.append(f"- {name} draws with `{model}`: {guide}")
         return ("\n\n# Writing a picture's prompt\n\nWrite the prompt you give `image` the way the model that draws "
                 "it takes one, not as you would write to a person:\n\n" + "\n".join(lines) + "\n") if lines else ""
 

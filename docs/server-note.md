@@ -44,7 +44,7 @@ Each on/off setting is a single box: ticked is on, unticked is off.
   anything but visor's own links and embeds is yours, and is left alone
   (`gallery.py`).
 - **Prompt writer:** the language model that rewrites a character's appearance
-  into the style an image or edit model's `Prompt guide:` asks for, wherever visor
+  into the style an image or edit model's `## Prompt guide` asks for, wherever visor
   adds it to a prompt (`prompt_writer.py`); `none` (the default) puts it in as
   written. A 4B model or bigger rewrote faithfully when tested.
 - **Keep latents:** days (7 to begin with, 0 to 365) each picture's latent stays

@@ -51,6 +51,11 @@ made. Left open, it fills in as the run goes, a picture at a time. Its first lin
 waiting for your own work, or cancelled, and is gone when the run is over (`_bench_report` in
 `dispatcher/benchmarks.py`, from the plan each kind makes at its start).
 
+A picture, edit or clip that could not be made says why in its place, and the run goes on. When a benchmark that was
+stopped carries on, it is tried again, on a ComfyUI started afresh, after everything not made yet: once, so that one
+that always fails cannot take up all the time between your own notes. Cancel the benchmark and tick its box again, and
+it is tried once more. Fix hands and Finish go the same way.
+
 The row on the note says how it went at a glance. A language model's `results.md` has, for each step: its own
 tests, what it kept of the earlier steps (a later step can break an earlier one), minutes, how it ended, tokens
 read and written, and speed (tokens a second reading the prompt and writing the answer, from the model door's
@@ -83,11 +88,12 @@ a sign, which colour goes with which thing, open hands, and what to leave out), 
 model, as many as `Benchmark seeds` in `VISOR.md` says (2):
 
 - **As written**, at full quality.
-- **Rewritten** by `VISOR.md`'s Prompt writer for the model's `Prompt guide:` (`prompt_writer.rewrite_prompt`),
+- **Rewritten** by `VISOR.md`'s Prompt writer for the model's `## Prompt guide` (`prompt_writer.rewrite_prompt`),
   at full quality: whether the rewrite helps the model follow a prompt. Left out, and said why, when there is no
-  writer or the note has no guide. The rewritten prompt and the time it took are in the details. Every prompt is
-  rewritten first, before anything is drawn, so the writer is loaded once and has the memory to itself; an edit
-  or video model's benchmark does the same.
+  writer, the note has no guide or the writer failed; a benchmark that was stopped tries those again when it carries
+  on, with the guide and the writer of then. The guide, folded, exactly as the writer was given it, the rewritten
+  prompt and the time it took are in the details. Every prompt is rewritten first, before anything is drawn, so the
+  writer is loaded once and has the memory to itself; an edit or video model's benchmark does all the same.
 - **As written, fast**, when the model has a fast mode: what the speed costs.
 
 The pictures are for you to judge: no vision model looks at them, as one does at an edit or a clip.
@@ -108,7 +114,7 @@ An edit model's note has the `Benchmark` box too. Its benchmark makes each edit 
 (ten to begin with, from `suite/edits/`, with the three pictures they start from: a cafe table, a portrait and a
 shop front, drawn for this by an image model): changing a colour, adding and removing something, changing an
 expression or a pose, moving a person into another scene, restyling the whole picture, and changing a word on a sign.
-Each is made as written, rewritten by the Prompt writer for the model's `Prompt guide:`, and fast when the model has a
+Each is made as written, rewritten by the Prompt writer for the model's prompt guide, and fast when the model has a
 fast LoRA, with the same seeds for every model (`Benchmark seeds`).
 
 An edit note is a `Picture:` line (the picture, embedded, kept beside the note), a `Change:` line (`local` for an

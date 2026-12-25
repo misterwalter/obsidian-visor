@@ -4,9 +4,11 @@
 Which models a server has, and what the owner calls them and thinks of them, are
 the owner's business, so they live in the notes and never in this repository. A
 model's note says what kind of model it is and how to run it, a line to a setting,
-then `## About` in the owner's own words. Visor reads the notes, writes each back
-in a standard form once it has been left alone a while (as it does a character's
-own note), and adds what it found on the server: `On this server: yes`.
+then `## About` in the owner's own words, and for a model that is given prompts, a
+`## Prompt guide`. Visor reads the notes, writes each back in a standard form once it
+has been left alone a while (as it does a character's own note), and adds what it found
+on the server: `On this server: yes`. What it cannot read among the settings it keeps,
+marked `UNUSED`.
 
     Kind: image                        Kind: language
     File: some-model.safetensors       Thinks: no
@@ -33,6 +35,11 @@ import settings
 PANEL_HINT = ("*(Optional. What this model is good for, in your own words: it is shown beside the model's name "
               "wherever visor offers a choice of models.)*")
 ABOUT = "## About"
+# How to write a prompt for a model that draws, edits or makes video, in the owner's words: a section of its own, so
+# that it can be as long as they like, with lists and headings in it.
+PROMPT_GUIDE = "## Prompt guide"
+GUIDE_HINT = ("*(Optional. How to write a prompt for this model, in your own words and as long as you like: tags or "
+              "sentences, in what order, an example. Whatever writes a prompt for it is given all of this.)*")
 # A language model's recipe, in its note: the Modelfile Ollama registers it from.
 MODELFILE = "## Modelfile"
 # The results of the benchmarks a language model has had: a table visor adds a row to, kept as it is (benchmarks.py).
@@ -45,6 +52,15 @@ DOWNLOADS_HINT = ("*(Where each of this model's other files comes from, for `Fet
 # models folder it goes in (ComfyUI's layout): (key, the line as written, folder). Each can be fetched
 # as the main file is, from its row in the note's Downloads table.
 PARTS = (("text encoder", "Text encoder", "text_encoders"), ("vae", "VAE", "vae"), ("fast lora", "Fast LoRA", "loras"))
+# Where a section visor reads begins: the settings are above the first, and a prompt guide, which may have headings of
+# its own, runs to the next.
+SECTION = re.compile("\n(?:" + "|".join(map(re.escape, (PROMPT_GUIDE, ABOUT, DOWNLOADS, MODELFILE, BENCHMARKS)))
+                     + r")[ \t]*(?=\n|\Z)", re.IGNORECASE)
+# The titles of the warnings visor puts at the top of a note, dropped when it is read.
+BROKEN = "Visor cannot use this model until this is fixed"
+NO_SYSTEM = "The recipe's `SYSTEM` line has no effect"
+WARNINGS = re.compile(r"^> \[!warning\] (?:" + re.escape(BROKEN) + "|" + re.escape(NO_SYSTEM)
+                      + r")[^\n]*(?:\n>[^\n]*)*\n?", re.MULTILINE)
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,40}")
 YES = ("yes", "true", "on")
 # The context length Ollama gives a model whose Modelfile sets no num_ctx.
@@ -69,18 +85,18 @@ SWITCHES = {"thinks": "it can think before it answers: a note asks it to with `T
 LINES = {
     "language": [("Thinks", "no"), ("Max tokens", "8192"), ("Fetch", "no"), ("Delete", "no"), ("Benchmark", "no")],
     "image": [("File", ""), ("Family", "sdxl"), ("Fast", "no"), ("Steps", ""), ("CFG", ""), ("Sampler", ""),
-              ("Scheduler", ""), ("Clip skip", ""), ("Prefix", ""), ("Prompt guide", ""), ("Negative", ""), ("Size", ""),
+              ("Scheduler", ""), ("Clip skip", ""), ("Prefix", ""), ("Negative", ""), ("Size", ""),
               ("V-pred", "no"), ("Text encoder", ""), ("VAE", ""), ("Default", "no"), ("Download", ""), ("SHA-256", ""), ("Fetch", "no"), ("Delete", "no"),
               ("Benchmark", "no")],
     "lora": [("File", ""), ("Family", "sdxl"), ("Trigger", ""), ("Strength", "1.0"), ("Download", ""), ("SHA-256", ""), ("Fetch", "no"), ("Delete", "no")],
     "vision": [("Default", "no"), ("Fetch", "no"), ("Delete", "no")],
     "edit": [("File", ""), ("Family", "qwen-image-edit"), ("Text encoder", ""), ("VAE", ""), ("Fast LoRA", ""),
              ("Fast steps", "4"), ("Steps", "20"), ("CFG", "2.5"), ("Shift", "3"), ("Sampler", "euler"),
-             ("Scheduler", "simple"), ("Prompt guide", ""), ("Default", "no"), ("Download", ""), ("SHA-256", ""), ("Fetch", "no"), ("Delete", "no"),
+             ("Scheduler", "simple"), ("Default", "no"), ("Download", ""), ("SHA-256", ""), ("Fetch", "no"), ("Delete", "no"),
              ("Benchmark", "no")],
     "video": [("File", ""), ("Family", "wan"), ("Text encoder", ""), ("Steps", ""), ("CFG", ""), ("Sampler", ""),
               ("Scheduler", ""), ("Sigmas", ""), ("Shift", ""), ("Frames per second", ""), ("Size", ""), ("Prefix", ""),
-              ("Prompt guide", ""), ("Negative", ""), ("Default", "no"), ("Download", ""), ("SHA-256", ""), ("Fetch", "no"), ("Delete", "no"),
+              ("Negative", ""), ("Default", "no"), ("Download", ""), ("SHA-256", ""), ("Fetch", "no"), ("Delete", "no"),
               ("Benchmark", "no")],
     # A decoder: what turns a drawing's latent into the picture, for each family of image model. A line names a tiny
     # decoder (APPROX) or a VAE file; empty, it is the model's own.
@@ -89,6 +105,8 @@ LINES = {
 KINDS = tuple(LINES)
 # The kinds of model that are files in ComfyUI's models folder, and those that live in Ollama.
 FILE_KINDS = ("image", "lora", "edit", "video")
+# The kinds a prompt is written for, each with a prompt guide in its note.
+GUIDED = ("image", "edit", "video")
 OLLAMA_KINDS = ("language", "vision")
 # The image families visor can draw with, and the folder of the models folder each one's
 # main file is in (ComfyUI's layout). One in diffusion_models/ is three files: the model, its text encoder and its VAE.
@@ -127,8 +145,8 @@ def decoder_family(family):
 # encoder:`); a Wan one, as an all-in-one merge, holds its text encoder and decoder too.
 VIDEO_FAMILIES = ("ltxv", "wan")
 # `Ollama:` was a language or vision model's name in Ollama, before that was its note's: read from an older
-# note only to become its recipe (read).
-WORDS = ("kind", "on this server", "ollama") + tuple(dict.fromkeys(n.lower() for lines in LINES.values() for n, _ in lines))
+# note only to become its recipe (read). `Prompt guide:` was a line among the settings, before it had a section.
+WORDS = ("kind", "on this server", "ollama", "prompt guide") + tuple(dict.fromkeys(n.lower() for lines in LINES.values() for n, _ in lines))
 # A model note's guide (settings.guide), folded away below its settings: what the model is and where it is named,
 # then a row for each of its lines (the line, what it does, what it stands at when left empty).
 LEAD = {"language": "**A language model, `{name}`.** It writes and answers. A note or a project names it on "
@@ -197,17 +215,18 @@ ROWS = {
         (*_STEPS, "30, 4, dpmpp_2m_sde, karras"),
         ("`Clip skip:`", "How many of the text encoder's last layers to skip: Pony models want 2.", "None skipped"),
         ("`Prefix:`", "Words put before every prompt, such as Pony's `score_9, score_8_up,`.", ""),
-        ("`Prompt guide:`", "How to write a prompt for it, in your words: tags or sentences, in what order, an "
-                            "example. Narrators and characters are given it when they write one, and the Prompt "
-                            "writer chosen in `VISOR.md` rewrites characters' appearances to suit it.", ""),
         ("`Negative:`", "What to keep out, when a note says nothing after its own `Negative:`.", "Visor's own"),
         ("`Size:`", "Its picture size, as 832x1216, when a note asks for none.", "1024x1024 (SD 1.5: 512x768)"),
         ("`V-pred`, a box", "Ticked: it is a v-prediction model, as some SDXL fine-tunes are.", "Unticked"),
         ("`Text encoder:`, `VAE:`", "Chroma's and AuraFlow's other two files.", ""),
         *_FILE_ROWS,
+        ("`## Prompt guide`, below", "How to write a prompt for it, in your words and as long as you like: tags or "
+                                     "sentences, in what order, an example. Narrators and characters are given it "
+                                     "when they write one, and the Prompt writer chosen in `VISOR.md` rewrites "
+                                     "characters' appearances to suit it.", ""),
         ("`Benchmark`, a box", "Ticked: visor tests the model when it is next idle: it draws each prompt in "
                                "`models/benchmarks/text to image/` as many times as `Benchmark seeds` in `VISOR.md` says, "
-                               "as written and as the Prompt writer rewrites it for this model's `Prompt guide:`, and "
+                               "as written and as the Prompt writer rewrites it for this model's prompt guide, and "
                                "fast too if it has a fast mode; each is timed, and Fix hands and Finish on one. The "
                                "pictures are for you to judge: nothing checks them. The result is a row under "
                                "`## Benchmarks`, with a link to the pictures. Then it unticks the box. Hours, on a "
@@ -233,12 +252,13 @@ ROWS = {
                                         "ticks `Full quality`.", "None, 4"),
         (*_STEPS, "20, 2.5, euler, simple"),
         ("`Shift:`", "How its sampling leans towards the big shapes first.", "3"),
-        ("`Prompt guide:`", "An explanation of what inputs the model expects, usually a question of prose vs tags. The Prompt writer chosen in "
-                            "`VISOR.md` rewrites characters' appearances to match.", ""),
         *_FILE_ROWS,
+        ("`## Prompt guide`, below", "An explanation of what inputs the model expects, usually a question of prose vs "
+                                     "tags, as long as you like. The Prompt writer chosen in `VISOR.md` rewrites "
+                                     "characters' appearances to match.", ""),
         ("`Benchmark`, a box", "Ticked: visor tests the model when it is next idle: it makes each edit in "
                                "`models/benchmarks/image edits/` as many times as `Benchmark seeds` in `VISOR.md` says, "
-                               "as written and as the Prompt writer rewrites it for this model's `Prompt guide:`, and "
+                               "as written and as the Prompt writer rewrites it for this model's prompt guide, and "
                                "fast too if it has a fast LoRA; the vision model answers each edit's `Check:` questions, "
                                "and how much of the picture changed is measured. "
                                "The result is a row under `## Benchmarks`, with a link to the pictures. Then it unticks "
@@ -252,12 +272,12 @@ ROWS = {
          "Worked out from `Steps:`"),
         ("`Shift:`", "How its sampling leans towards the big shapes first.", "Its family's own"),
         ("`Frames per second:`, `Size:`", "The video's speed and size, as 832x480.", "Its family's own"),
-        ("`Prefix:`, `Prompt guide:`, `Negative:`", "As for an image model: words before every prompt, how to write "
-                                                    "one, and what to keep out.", ""),
+        ("`Prefix:`, `Negative:`", "As for an image model: words before every prompt, and what to keep out.", ""),
         *_FILE_ROWS,
+        ("`## Prompt guide`, below", "How to write a prompt for it, in your words and as long as you like.", ""),
         ("`Benchmark`, a box", "Ticked: visor tests the model when it is next idle: it makes each clip in "
                                "`models/benchmarks/text to video/` as many times as `Benchmark seeds` in `VISOR.md` says, "
-                               "as written and as the Prompt writer rewrites it for this model's `Prompt guide:`; the "
+                               "as written and as the Prompt writer rewrites it for this model's prompt guide; the "
                                "vision model answers each prompt's `Check:` questions of the last frame and `Keep:` "
                                "questions of the first, middle and last, "
                                "and how much the clip moves is measured. The result is a row under `## Benchmarks`, "
@@ -298,16 +318,19 @@ def blank(kind):
         model["modelfile"] = ""
     if kind in BENCHMARKED:
         model["benchmarks"] = ""
+    if kind in GUIDED:
+        model["prompt guide"] = ""
     return model
 
 
-def take_section(text, heading):
-    """(text without a section, the section's body) for a `## ` section of a note, wherever it stands."""
-    found = re.search(r"\n" + re.escape(heading) + r"[ \t]*\n", text)
+def take_section(text, heading, until=re.compile(r"\n## ")):
+    """(text without a section, the section's body) for a `## ` section of a note, wherever it stands, up to the
+    next heading `until` finds."""
+    found = re.search(r"\n" + re.escape(heading) + r"[ \t]*(?=\n|\Z)", text, re.IGNORECASE)
     if not found:
         return text, ""
     rest = text[found.end():]
-    following = re.search(r"\n## ", rest)
+    following = until.search(rest)
     body, after = (rest[:following.start()], rest[following.start():]) if following else (rest, "")
     return text[:found.start()] + after, body.strip()
 
@@ -317,20 +340,32 @@ def read(text):
     own words, lower-cased keys; read_* turn them into what the rest of visor uses."""
     text, results = take_section(text, BENCHMARKS)
     text, _, recipe = text.partition("\n" + MODELFILE)  # at the end, with or without an About before it
-    top, _, about = text.partition("\n" + ABOUT)
-    top = settings.drop_guide(top)
-    found = {e["key"]: e["value"].strip() for e in settings.scan(top, WORDS)[0] if e["boxes"] is None}
-    kind = (found.get("kind") or "").lower()
+    text = WARNINGS.sub("", settings.drop_guide(text))
+    said = _standing(SECTION.split(text, maxsplit=1)[0]).get("kind") or ""
+    kind = said.lower()
     if kind not in LINES:
-        return None, [f"`Kind: {found.get('kind', '')}` is not a kind of model visor knows: use "
-                      f"{', '.join(KINDS)}."]
+        return None, [f"`Kind: {said}` is not a kind of model visor knows: use {', '.join(KINDS)}."]
     model = blank(kind)
-    model.update({k: v for k, v in found.items() if k in model})
-    model["unused"] = unused_lines(top)
+    listed, unused = "", []
+    if kind in GUIDED:
+        text, guide = take_section(text, PROMPT_GUIDE, until=SECTION)
+        model["prompt guide"] = guide.replace(GUIDE_HINT, "").strip()
+    if kind in FILE_KINDS:
+        text, listed = take_section(text, DOWNLOADS)
+    top, _, about = text.partition("\n" + ABOUT)
+    if kind in GUIDED:
+        top, older = _guide_lines(top, kind)
+        for guide in older:
+            if not model["prompt guide"]:
+                model["prompt guide"] = guide
+            elif guide != model["prompt guide"]:
+                unused += [line.strip() for line in f"Prompt guide: {guide}".splitlines() if line.strip()]
+    found = _standing(top)
+    model.update({k: v for k, v in found.items() if k in model and k != "prompt guide"}, kind=kind)
+    model["unused"] = unused + unused_lines(top, kind)
     if kind in BENCHMARKED:
         model["benchmarks"] = results
-    about, _, listed = about.partition("\n" + DOWNLOADS)
-    model["about"] = "" if about.strip() == PANEL_HINT else about.strip()
+    model["about"] = about.replace(PANEL_HINT, "").strip()
     downloads = downloads_of(listed)
     if downloads:
         model["downloads"] = downloads
@@ -342,16 +377,52 @@ def read(text):
     return model, problems_of(model)
 
 
-def unused_lines(top):
-    """The lines among a note's settings that visor does not read (an older note's `Context:`), as
-    written: kept, and marked UNUSED, so that nothing the owner wrote goes missing."""
-    start = re.search(r"^\s*Kind\s*:", top, re.MULTILINE | re.IGNORECASE)
-    if not start:
-        return []
-    lines = top[start.start():].splitlines()
-    entries = settings.scan("\n".join(lines), WORDS, top_only=True, unused=True)[0]
-    return [re.sub(r"^\s*UNUSED\s+", "", "\n".join(lines[e["first"]:e["last"] + 1]).strip())
-            for e in entries if e["unused"] or e.get("unknown")]
+def _standing(top):
+    """The settings a note's top gives, {name: value}: of one written twice, the last."""
+    return {e["key"]: e["value"].strip() for e in settings.scan(top, WORDS)[0] if e["boxes"] is None}
+
+
+def _own(kind):
+    """The names of a kind of model's lines, visor's own among them."""
+    return ("kind", "on this server", *(("ollama",) if kind in OLLAMA_KINDS else ()),
+            *(name.lower() for name, _ in LINES[kind]))
+
+
+def _guide_lines(top, kind):
+    """(a note's top without its `Prompt guide:` line, the guide written there, if any, in a list): where an older note
+    kept it, before it had a section of its own. The lines below it, to the next setting or box, are more of it."""
+    lines = top.splitlines()
+    entries = settings.scan(top, (*_own(kind), "prompt guide"), unused=True)[0]
+    ends = sorted([e["first"] for e in entries] + [len(lines)]
+                  + [i for i, line in enumerate(lines) if line.startswith(settings.UNUSED)])
+    guides, taken = [], set()
+    for entry in entries:
+        if entry["key"] == "prompt guide" and not entry["unused"]:
+            end = next(i for i in ends if i > entry["first"])
+            guides.append("\n".join([entry["value"], *lines[entry["first"] + 1:end]]).strip())
+            taken.update(range(entry["first"], end))
+    return "\n".join(line for i, line in enumerate(lines) if i not in taken), [guide for guide in guides if guide]
+
+
+def unused_lines(top, kind):
+    """What stands among a note's settings that visor makes nothing of, as written: a line it does not read (an older
+    note's `Context:`, or a plain sentence), another kind of model's setting, and one written again further down with
+    another value, which is the one that counts. Kept, and marked UNUSED, so that nothing the owner wrote goes missing."""
+    lines, entries, start = top.splitlines(), [], 0
+    while start < len(lines):
+        found, stopped = settings.scan("\n".join(lines[start:]), WORDS, top_only=True, unused=True)
+        entries += [(entry, "\n".join(lines[start + entry["first"]:start + entry["last"] + 1])) for entry in found]
+        if start + stopped < len(lines) and lines[start + stopped].strip():
+            entries.append((None, lines[start + stopped]))  # a plain line, where the scan ends
+        start += stopped + 1
+    standing, own, kept = _standing(top), _own(kind), []
+    for entry, written in entries:
+        if entry and not (entry["unused"] or entry.get("unknown") or entry["boxes"]):
+            key, value = entry["key"], entry["value"].strip()
+            if not value or entry.get("toggle") or key == "on this server" or key in own and value == standing.get(key):
+                continue
+        kept.append(re.sub(r"^\s*UNUSED\s+", "", written.strip()))
+    return kept
 
 
 def downloads_of(section):
@@ -476,16 +547,16 @@ def recipe_from(model):
 
 
 def render(name, model, found="", problems=(), guide=True):
-    """A model's note, whole: its settings, what visor found, a guide to it folded away, and About. Its name is
-    its file's name alone, so the note has no heading to repeat it. Without guide, the note as the starters in
+    """A model's note, whole: its settings, what visor found, a guide to it folded away, its prompt guide, and About.
+    Its name is its file's name alone, so the note has no heading to repeat it. Without guide, the note as the starters in
     examples/models/ keep it: the guide is written in one place, here, and visor adds it when it writes the note
     back."""
     lines = []
     if problems:
-        lines += ["> [!warning] Visor cannot use this model until this is fixed"]
-        lines += [f"> - {problem}" for problem in problems] + [""]
+        lines += [f"> [!warning] {BROKEN}"]
+        lines += [f"> - {' '.join(problem.split())}" for problem in problems] + [""]
     if model["kind"] == "language" and system_ignored(model):
-        lines += ["> [!warning] The recipe's `SYSTEM` line has no effect",
+        lines += [f"> [!warning] {NO_SYSTEM}",
                   "> Visor sends its own instructions with every request, and Ollama uses a recipe's `SYSTEM` only "
                   "when a request has none. Take it out, or keep it for running the model yourself with `ollama run`.",
                   ""]
@@ -496,9 +567,11 @@ def render(name, model, found="", problems=(), guide=True):
     boxes = [settings.toggle(n, (model.get(n.lower()) or "").lower() in YES, SWITCHES[n.lower()])
              for n in names if n.lower() in SWITCHES]
     lines += ([""] + boxes if boxes else [])  # a decoder's note has none
-    lines += ["", f"On this server: {found}".rstrip(), ""]
+    lines += ["", f"On this server: {' '.join(found.split())}".rstrip(), ""]
     if guide:
         lines += [guide_text(name, model).rstrip("\n"), ""]
+    if model["kind"] in GUIDED:
+        lines += [PROMPT_GUIDE, "", model.get("prompt guide") or GUIDE_HINT, ""]
     lines += [ABOUT, "", model.get("about") or PANEL_HINT, ""]
     parts = [(label, model[key], *(model.get("downloads") or {}).get(key, ("", ""))) for key, label, _ in PARTS
              if model.get(key)]

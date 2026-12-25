@@ -11,7 +11,6 @@ Shift:
 Frames per second: 24
 Size:
 Prefix:
-Prompt guide: Plain English, one paragraph of three to six sentences, in order: the action first, then how each thing moves, then how the people and place look, then the camera and the light. Say one thing that happens, not a chain of them. Example: The girl lifts the paper lantern over her head and lets it go. It drifts up, swaying, and its glow catches her face. She has short black hair and a yellow raincoat, on a rooftop at dusk, cartoon style with bold outlines. The camera tilts up to follow the lantern.
 Negative:
 Download: https://huggingface.co/Lightricks/LTX-Video/resolve/main/ltxv-2b-0.9.8-distilled.safetensors
 SHA-256: 76aa8c4786af752fa6f951947129d5290c3c6c0b2fadcadea6b5e114ae2cad8f
@@ -22,6 +21,10 @@ SHA-256: 76aa8c4786af752fa6f951947129d5290c3c6c0b2fadcadea6b5e114ae2cad8f
 - [ ] Benchmark (visor tests it when it is next idle, adds the result under `## Benchmarks` below, and unticks this)
 
 On this server:
+
+## Prompt guide
+
+Plain English, one paragraph of three to six sentences, in order: the action first, then how each thing moves, then how the people and place look, then the camera and the light. Say one thing that happens, not a chain of them. Example: The girl lifts the paper lantern over her head and lets it go. It drifts up, swaying, and its glow catches her face. She has short black hair and a yellow raincoat, on a rooftop at dusk, cartoon style with bold outlines. The camera tilts up to follow the lantern.
 
 ## About
 

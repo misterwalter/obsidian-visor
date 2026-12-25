@@ -7,7 +7,6 @@ Sampler: dpmpp_2m
 Scheduler: karras
 Clip skip:
 Prefix:
-Prompt guide: Comma-separated descriptive phrases, the subject first, then the setting, the light, the colours and the style, under about 60 words; SD 1.5 reads little past the first 75 tokens. Example: a red fox in a snowy birch forest, morning light, soft mist, oil painting, warm colours
 Negative:
 Size: 512x768
 Text encoder:
@@ -23,6 +22,10 @@ SHA-256: 879db523c30d3b9017143d56705015e15a2cb5628762c11d086fed9538abd7fd
 - [ ] Benchmark (visor tests it when it is next idle, adds the result under `## Benchmarks` below, and unticks this)
 
 On this server:
+
+## Prompt guide
+
+Comma-separated descriptive phrases, the subject first, then the setting, the light, the colours and the style, under about 60 words; SD 1.5 reads little past the first 75 tokens. Example: a red fox in a snowy birch forest, morning light, soft mist, oil painting, warm colours
 
 ## About
 
