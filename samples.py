@@ -469,7 +469,7 @@ def image(ctx):
         "| `Count: 150` | That many images from the same prompt, one after another, each from the next seed up "
         "from `Seed:` (a random start when none is given). Each lands in `media/` and the live log as it is "
         "made, with its seed, so any one can be drawn again; drag the note out of `working/` to stop and keep "
-        "what there is. A job cut off part way, stopped or out of time, still shows in the note every image "
+        "what there is. A job cut off part way still shows in the note every image "
         "it made, and the one it was drawing as far as it got, marked unfinished. Default 1. |\n"
         "| `Fix hands` and `Finish`, boxes | Improved copies of the images, kept beside the originals as `<note> "
         "improved <n>.png`. `Fix hands` finds each hand and redraws it; `Finish` redraws the whole image "

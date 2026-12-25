@@ -34,7 +34,7 @@ models, and the job's scratch folder (`~/.local/state/visor/media/<job>/`).
   naming another with either ticked comes back before anything is drawn.
   ComfyUI runs with `--preview-method auto`, and visor listens on its websocket
   for how far each picture has got and a preview of it: a job cut off part way
-  (stopped, out of time, or ComfyUI failing) writes what it made into the note,
+  (stopped, or ComfyUI failing) writes what it made into the note,
   with the picture it was drawing as far as it got, marked unfinished. The
   preview is a rough colour sketch at an eighth of the size, or close to the
   finished look with TAESD's decoders, as `.safetensors`, in the models

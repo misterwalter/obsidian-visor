@@ -38,14 +38,20 @@ them once, with every link to them.)
    in `ANSWER n:` lines a script checks.
 4. **Smoke.** The model's own reader must open its own stories.
 
-Each step has a time limit (`minutes` in `suite/suite.json`). At the minutes in `snapshots` the folder is graded
-as it stands, so the details show the score over time and what the model had spent by then; at the end, whether
-it ended on its own, with `finish`, or at the limit. Each round runs with a fixed seed (the model door puts it
+A step takes as long as it takes. At the minutes in `snapshots` (`suite/suite.json`) the folder is graded as it
+stands, so the details show the score over time and what the model had spent by then; at the end, whether it ended
+on its own or with `finish`. Until 25 December 2026 a step was stopped at 180 minutes; one that was says so. Each round runs with a fixed seed (the model door puts it
 in every request), so the same model and settings should repeat, but one run of each step is one sample.
 
 ## Reading the result
 
-The row on the note says how it went at a glance. `results.md` in the run's folder has, for each step: its own
+Every kind of benchmark writes `results.md`, in the run's folder, as soon as it begins, with everything it will have:
+what is still to come shows as `…`, and a picture or clip under the name it will have, as a missing file until it is
+made. Left open, it fills in as the run goes, a picture at a time. Its first line says whether the run is going,
+waiting for your own work, or cancelled, and is gone when the run is over (`_bench_report` in
+`dispatcher/benchmarks.py`, from the plan each kind makes at its start).
+
+The row on the note says how it went at a glance. A language model's `results.md` has, for each step: its own
 tests, what it kept of the earlier steps (a later step can break an earlier one), minutes, how it ended, tokens
 read and written, and speed (tokens a second reading the prompt and writing the answer, from the model door's
 timing of each request: the wait before a reply begins is the model reading). Reading speed counts the whole
@@ -67,44 +73,48 @@ suspiciously well, a new suite version with new steps starts a new column: the r
 
 `suite/` is the fixed material, `grading.py` prepares a step and grades it, `dispatcher/benchmarks.py` is the
 job. `visor-run.sh --prepared DIR` starts a round in a copy of a folder and keeps it afterwards; `_run` in
-`dispatcher/rounds.py` takes the limit and the snapshot callback. Tests: `test_grading.py`.
+`dispatcher/rounds.py` takes the snapshots' minutes and what to do at each. Tests: `test_grading.py`.
 
 ## Image models
 
 An image model's note has the `Benchmark` box too. Its benchmark draws each prompt note in
-`models/benchmarks/text to image/` (six to begin with, from `suite/pictures/`: a portrait, a person waving, counted
-objects and colours, a sign with a word, a stylized character, a landscape), each with the same two seeds for
-every model:
+`models/benchmarks/text to image/` (fifteen to begin with, from `suite/pictures/`: among them counted objects, words on
+a sign, which colour goes with which thing, open hands, and what to leave out), each with the same seeds for every
+model, as many as `Benchmark seeds` in `VISOR.md` says (2):
 
 - **As written**, at full quality.
 - **Rewritten** by `VISOR.md`'s Prompt writer for the model's `Prompt guide:` (`prompt_writer.rewrite_prompt`),
   at full quality: whether the rewrite helps the model follow a prompt. Left out, and said why, when there is no
-  writer or the note has no guide. The rewritten prompt and the time it took are in the details.
+  writer or the note has no guide. The rewritten prompt and the time it took are in the details. Every prompt is
+  rewritten first, before anything is drawn, so the writer is loaded once and has the memory to itself; an edit
+  or video model's benchmark does the same.
 - **As written, fast**, when the model has a fast mode: what the speed costs.
 
-A prompt note is a `Size:` line (portrait, landscape or square, at the family's own size), `Check:` lines (each
-a question the server's vision model answers yes or no of each picture), `Improve: yes` on one (Fix hands, then
-Finish, timed on its first picture and checked again), and the prompt. Visor adds a line under `## Samples` at its
-end for each model benchmarked, with that model's pictures of it, so the prompt note is where models are compared
-by eye. Every picture is decoded with the server's full decoder and timed by ComfyUI's own stages.
+The pictures are for you to judge: no vision model looks at them, as one does at an edit or a clip.
 
-The row on the note: checks passed as written, rewritten and fast; seconds a picture (the first of each prompt
-includes ComfyUI starting); seconds a sampling step; Fix hands and Finish; hours. `results.md` has every picture,
-side by side, with its prompt, its timings and the vision model's answers, which can be wrong: look at the pictures.
+A prompt note is a `Size:` line (portrait, landscape or square, at the family's own size), `Improve: yes` on one (Fix
+hands, then Finish, timed on its first picture), and the prompt. The default ones also have `Tests:` and `Check:`
+lines, which say what to look for; visor does nothing with them for an image model. Visor adds a line under
+`## Samples` at its end for each model benchmarked, with that model's pictures of it, so the prompt note is where
+models are compared by eye. Every picture is decoded with the server's fast decoder and timed by ComfyUI's own stages.
+
+The row on the note: seconds a picture; seconds a sampling step; Fix hands and Finish; hours. `results.md` has every
+picture, side by side, with its prompt and its timings. One ComfyUI draws them all, so that the model is loaded once.
 The job is `dispatcher/picture_benchmarks.py`; tests are in `test_benchmarks.py` and `test_dispatch.py`.
 
 ## Edit models
 
 An edit model's note has the `Benchmark` box too. Its benchmark makes each edit in `models/benchmarks/image edits/`
-(seven to begin with, from `suite/edits/`, with the three pictures they start from: a cafe table, a portrait and a
+(ten to begin with, from `suite/edits/`, with the three pictures they start from: a cafe table, a portrait and a
 shop front, drawn for this by an image model): changing a colour, adding and removing something, changing an
-expression, moving a person into another scene, restyling the whole picture, and changing a word on a sign. Each is
-made as written, rewritten by the Prompt writer for the model's `Prompt guide:`, and fast when the model has a fast
-LoRA, with the same two seeds for every model.
+expression or a pose, moving a person into another scene, restyling the whole picture, and changing a word on a sign.
+Each is made as written, rewritten by the Prompt writer for the model's `Prompt guide:`, and fast when the model has a
+fast LoRA, with the same seeds for every model (`Benchmark seeds`).
 
 An edit note is a `Picture:` line (the picture, embedded, kept beside the note), a `Change:` line (`local` for an
-edit meant to change a part of the picture, `whole` for one meant to change all of it), `Check:` lines, and the
-instruction. Besides the vision model's answers, each edit is measured for how much of the picture it changed
+edit meant to change a part of the picture, `whole` for one meant to change all of it), `Check:` lines (each a question
+the server's vision model answers yes or no of each edit; it can be wrong, so look at the pictures), and the
+instruction. Besides its answers, each edit is measured for how much of the picture it changed
 (`media.picture_change`, the mean difference of its pixels, worked out with ComfyUI's Python): an edit meant to be
 local that changes 0% did nothing, and one that changes a lot drew a new picture instead of editing the old. The
 row gives that for the local edits and the whole ones apart.
@@ -112,8 +122,8 @@ row gives that for the local edits and the whole ones apart.
 ## Video models
 
 A video model's note has the `Benchmark` box too. Its benchmark makes each clip in `models/benchmarks/text to
-video/`, as written and rewritten by the Prompt writer, with two seeds. A video prompt note is an optional `Start:`
-line (a picture beside the note that the clip starts from; without it, the clip comes from the words alone),
+video/`, as written and rewritten by the Prompt writer, with the same seeds for every model. A video prompt note is an
+optional `Start:` line (a picture beside the note that the clip starts from; without it, the clip comes from the words alone),
 `Seconds:` (how long), `Check:` lines (asked of the last frame, where the clip arrives), `Keep:` lines (asked of the
 first, middle and last frames: one holds only when it holds on all three, which catches a subject that vanishes or
 turns into something else), and the prompt. From eight frames spread through each clip, the script measures how
@@ -125,8 +135,8 @@ middle and last frames.
 
 Every default prompt looks for one flaw, said on its `Tests:` line, from the ones most models get right (the
 "easy one" of each kind) to ones few or none get right yet, so that the benchmark still has something to show as
-models get better. The details sum the checks up by what each prompt tests. Your own prompts can do the same: write
-a `Tests:` line, and the summary groups them by it.
+models get better. The details sum the checks up by what each prompt tests, for every kind but an image model's, whose
+pictures are not checked. Your own prompts can do the same: write a `Tests:` line, and the summary groups them by it.
 
 A story prompt's lines, each told to the model and checked in what it writes: `Words:` (about how long), `Include:`
 (words to use), `Avoid:` (words not to use), `Without:` (letters not to use at all), `Paragraphs:` and `Chapters:`

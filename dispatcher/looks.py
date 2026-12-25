@@ -105,14 +105,14 @@ class Looks:
                      "Appearance more plainly, or in the model's guide.)*")
         return result["text"], line
 
-    def _ask_writer(self, writer, asked):
-        """The prompt writer's answer: at temperature 0, without thinking, unloaded straight after, so that the
-        picture's own models have the memory."""
-        body = {"model": self.models[writer], "messages": asked, "stream": False, "keep_alive": 0,
+    def _ask_writer(self, writer, asked, keep=0):
+        """The prompt writer's answer: at temperature 0, without thinking. It is unloaded straight after, so that the
+        picture's own models have the memory, unless it is asked more at once: keep, in seconds."""
+        body = {"model": self.models[writer], "messages": asked, "stream": False, "keep_alive": keep,
                 "options": {"temperature": 0, "num_predict": 400}}
         if self.can_think(writer):
             body["think"] = False
-        (reply,) = game.stream(self.ollama, body, self.stop, timeout=600)
+        (reply,) = game.stream(self.ollama, body, self.stop)
         return reply["message"]["content"]
 
     def _dress(self, options, cast):

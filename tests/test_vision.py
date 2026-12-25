@@ -76,7 +76,7 @@ class VisionTest(unittest.TestCase):
         with self.assertRaises(vision.VisionError):
             vision.checklist(self.address, "m", "x")
         with self.assertRaises(vision.VisionError) as caught:
-            vision.ask("127.0.0.1:1", "m", "x", timeout=5)
+            vision.ask("127.0.0.1:1", "m", "x")
         self.assertIn("could not be asked", str(caught.exception))
 
 

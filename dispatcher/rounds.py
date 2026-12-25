@@ -759,13 +759,13 @@ class Rounds:
             lines += ["", "Its last messages, oldest first:", ""] + [f"- {m[:600]}" for m in messages[-4:]]
         return "\n".join(lines)
 
-    def _run(self, cmd, note_path=None, talk_log=None, limit=None, every=(), on_tick=None, give_way=False, env=None):
+    def _run(self, cmd, note_path=None, talk_log=None, every=(), on_tick=None, give_way=False, env=None):
         """Start one run. Returns its name (None if it never started) and its exit status.
         It is stopped as any job is (stopping.py), its note taken out of working/ among the reasons. With
         talk_log, the owner can talk with the agent in the note (_talk), and the live log says so.
-        For work that is not a note (a benchmark's step): `limit`, minutes after which the run is told to stop;
-        `every`, minutes at which on_tick(minute, run name) is called once, while it runs; `give_way`, to stop
-        when the owner's work is waiting; `env`, more settings for the run."""
+        For work that is not a note (a benchmark's step): `every`, minutes at which on_tick(minute, run name) is
+        called once, while it runs; `give_way`, to stop when anything arrives in inbox/ (without it, for the reason
+        the job has already: _stops_when); `env`, more settings for the run."""
         log_path = os.path.join(self.state_dir, "run.log")
         with open(log_path, "w", encoding="utf-8") as out:
             process = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -792,9 +792,9 @@ class Rounds:
                         match = re.search(r"\] run (\S+)", f.read())
                     run["name"] = match.group(1) if match else None
                 return run["name"]
-            def end(why=None):
+            def end():
                 """Tell the run to stop, once: why, in its folder, then the signal (stoppable.sh)."""
-                why = why or self.stop.why
+                why = self.stop.why
                 with ending:
                     if run["told"] or not named():
                         return  # told; or it cannot be yet, and the loop below tells it
@@ -818,8 +818,6 @@ class Rounds:
                         on_tick(ticks.pop(0), run_name)
                     if self.stop():
                         end()
-                    elif limit and minutes >= limit:
-                        end("the time limit of %g minutes" % limit)
                     if talk_log and note_path and run_name:
                         self._upkeep(lambda: self._talk(note_path, os.path.join(self.results, run_name), heard, talk_log))
         with open(log_path, encoding="utf-8", errors="replace") as f:

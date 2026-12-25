@@ -1581,11 +1581,11 @@ class DispatchTest(unittest.TestCase):
 
     def test_an_image_job_cut_off_part_way_shows_in_its_note_what_it_made_and_how_far_it_got(self):
         self.note("inbox", "pic.md", "Image: a lighthouse at dusk\nModel: anime-xl\nCount: 9\n")
-        out_of_time = dispatch.media.MediaError("the images were not finished within 360 minutes.")
-        with mock.patch.object(dispatch.media, "generate", self.drawing_cut_off(out_of_time)):
+        failed = dispatch.media.MediaError("ComfyUI stopped while drawing.")
+        with mock.patch.object(dispatch.media, "generate", self.drawing_cut_off(failed)):
             self.d.once()
         note = self.read("output", "pic.md")
-        self.assertIn("Visor could not draw this: the images were not finished within 360 minutes.", note)
+        self.assertIn("Visor could not draw this: ComfyUI stopped while drawing.", note)
         self.assertIn("What it made before then is at the bottom of the note.", note)
         self.assertIn("## Made before it was cut off, ", note)
         self.assertIn(f"![[pic image 1.png]] seed 7 · {ANIME}\n![[pic image 2.png]] seed 8 · {ANIME}\n"
@@ -2189,21 +2189,19 @@ class DispatchTest(unittest.TestCase):
 
     # Stopping a run by taking its note out of working/
 
-    def test_a_run_not_from_a_note_can_have_a_time_limit_ticks_and_settings(self):
+    def test_a_run_not_from_a_note_can_have_ticks_and_settings(self):
         script = os.path.join(self.tmp.name, "fake-run.sh")
         with open(script, "w") as f:
-            f.write('trap "exit 3" USR1\nmkdir -p "$VISOR_RESULTS/limited1"\n'
-                    'echo "$VISOR_SEED" > "$VISOR_RESULTS/limited1/seed"\necho "[00:00:00] run limited1"\n'
-                    'for i in $(seq 200); do sleep 0.05; done\n')
+            f.write('mkdir -p "$VISOR_RESULTS/ticked1"\n'
+                    'echo "$VISOR_SEED" > "$VISOR_RESULTS/ticked1/seed"\necho "[00:00:00] run ticked1"\n'
+                    'for i in $(seq 40); do sleep 0.05; done\nexit 3\n')
         self.d.watch_every = 0.05
         ticks = []
-        name, code = self.d._run(["bash", script], limit=0.03, every=(0.01, 0.02),
+        name, code = self.d._run(["bash", script], every=(0.01, 0.02),
                                  on_tick=lambda minute, run: ticks.append((minute, run)), env={"VISOR_SEED": "99"})
-        self.assertEqual((name, code), ("limited1", 3), "stopped by the limit, not after its ten seconds")
-        self.assertEqual(ticks, [(0.01, "limited1"), (0.02, "limited1")])
-        stop = open(os.path.join(self.d.results, "limited1", "stop")).read()
-        self.assertEqual(stop, "the time limit of 0.03 minutes")
-        self.assertEqual(open(os.path.join(self.d.results, "limited1", "seed")).read().strip(), "99")
+        self.assertEqual((name, code), ("ticked1", 3), "it ended by itself")
+        self.assertEqual(ticks, [(0.01, "ticked1"), (0.02, "ticked1")])
+        self.assertEqual(open(os.path.join(self.d.results, "ticked1", "seed")).read().strip(), "99")
 
     def test_taking_the_note_out_of_working_stops_the_run_and_keeps_what_there_is(self):
         os.environ["FAKE_LINGER"] = "20"
@@ -2402,6 +2400,84 @@ class DispatchTest(unittest.TestCase):
             self.assertIn("photo-xl's benchmark: done", self.d.once())
         self.assertEqual(drawn, [("A picture of one.", "full"), ("A picture of one.", "fast"), ("A picture of one.", "fast"),
                                  ("A picture of two.", "full"), ("A picture of two.", "fast")], "from where it was")
+
+    def test_a_picture_benchmark_rewrites_every_prompt_before_comfyui_starts_with_the_writer_loaded_once(self):
+        self.give_image_models("photo-xl")
+        self.d.once()
+        path = os.path.join(self.tasks, "models", "photo-xl.md")
+        def tick(guide=""):
+            with open(path) as f:
+                text = f.read()
+            with open(path, "w") as f:
+                f.write(text.replace("- [ ] Benchmark (", "- [x] Benchmark (").replace("Prompt guide:", "Prompt guide:" + guide))
+            self.clock = max(self.clock, time.time()) + 3600
+        shutil.rmtree(os.path.join(self.tasks, "models", "benchmarks", "text to image"))
+        for name in ("one", "two", "three"):
+            self.note("models/benchmarks/text to image", name + ".md", f"A picture of {name}.\n")
+        tick(" tags, commas")
+        self.d.chosen_prompt_writer = "official"
+        did, whole = [], self.stand_in(None, [], "drawn")
+        def results():
+            top = os.path.join(self.tasks, "models", "benchmarks", "text to image")
+            (run,) = [n for n in os.listdir(top) if n.startswith("photo-xl ")]
+            return run, open(os.path.join(top, run, "results.md"), encoding="utf-8").read()
+        opened = []  # the results note, as the owner has it open, each time the writer or the model is at work
+        def stream(address, body, stop=None):
+            prompt = body["messages"][-1]["content"].split("The prompt:\n")[1]
+            did.append(("rewritten", prompt, body["keep_alive"]))
+            opened.append(results()[1])
+            if len(did) == 2:
+                self.cancelled()
+                raise dispatch.game.Stopped()
+            yield {"message": {"content": prompt.lower()}}
+        def server(*_):
+            did.append("comfyui")
+            return mock.MagicMock()
+        def draw(settings, options, job, **more):
+            did.append(options["prompt"])
+            on_image = more.pop("on_image")
+            def on_each(path, seed, n):
+                on_image(path, seed, n)
+                if (did[-1], options["quality"], n) == ("A picture of one.", "full", 1):
+                    run, opened_now = results()
+                    opened.append(opened_now)
+                    pictures = os.listdir(os.path.join(self.tasks, "models", "benchmarks", "text to image", run, "pictures"))
+                    self.assertEqual(pictures, ["one written seed 1.png"], "the first is there before the second is drawn")
+            return whole(settings, options, job, on_image=on_each, **more)
+        self.d.watch_every = 0.05
+        with mock.patch.object(dispatch.game, "stream", stream), mock.patch.object(dispatch.media, "generate", draw), \
+             mock.patch.object(dispatch.media, "comfy_server", server):
+            self.assertIn("cancelled while rewriting the prompt `three` — 2 of 3", self.d.once())
+            self.assertEqual(did, [("rewritten", "A picture of one.", 300), ("rewritten", "A picture of three.", 300)])
+            run, stopped = results()
+            self.assertIn("**Cancelled** while rewriting the prompt `three` — 2 of 3. Tick `Benchmark` on ", stopped)
+            del did[:]
+            did.append("ticked again")
+            tick()
+            # The second thing it does is cancelled no more.
+            did.insert(0, "")
+            self.assertIn("photo-xl's benchmark: done", self.d.once())
+        self.assertEqual(did[2:6], [("rewritten", "A picture of three.", 300), ("rewritten", "A picture of two.", 300),
+                                    "comfyui", "A picture of one."], "one was kept; then drawn, all of them")
+        self.assertEqual(did[6], "a picture of one.", "as rewritten")
+        self.assertEqual(sum(1 for d in did if d == "comfyui"), 1)
+        first, after_one, drawing = opened[0], opened[1], opened[-1]
+        self.assertIn("**Running.**", first)
+        at = f"models/benchmarks/text to image/{run}/pictures/"
+        for text in ("- A picture as written took: …", "- In fast mode: …", "## one", "## two", "## three", "**Rewritten**: …",
+                     f"**As written**: `A picture of two.`\n\n![[{at}two written seed 1.png|300]] "
+                     f"![[{at}two written seed 2.png|300]]\n\nSize, steps and times: …\n",
+                     f"![[{at}three fast seed 2.png|300]]"):
+            self.assertIn(text, first, "all of it, from the start")
+        self.assertIn("**Rewritten**: `a picture of one.` (rewritten in ", after_one)
+        self.assertIn("**Rewritten**: …", after_one, "the others' are still to come")
+        self.assertNotIn("**Rewritten**: …", drawing)
+        self.assertEqual(results()[0], run, "carried on in the same folder")
+        over = results()[1]
+        self.assertNotIn("…", over)
+        self.assertNotIn("**Running.**", over)
+        self.assertEqual([l for l in over.splitlines() if l.startswith("![[")], [l for l in first.splitlines()
+                         if l.startswith("![[")], "every picture under the name it was to have")
 
     def test_a_media_job_stops_when_its_note_leaves_working(self):
         self.note("inbox", "pic.md", "Image: a fox\n")
@@ -4997,8 +5073,16 @@ class DispatchTest(unittest.TestCase):
             f.write("Picture: ![[nowhere.png]]\nChange: whole\n\nPaint it.\n")
         self.d.chosen_prompt_writer = "official"
         self.d.media.edit_models["quick-edit"]["guide"] = "plain sentences"
-        edited = []
-        with mock.patch.object(dispatch.media, "edit", self.stand_in(None, edited, "edited")), \
+        edited, opened, whole = [], [], self.stand_in(None, [], "edited")
+        def edit(settings, options, pictures, job, **more):
+            (run,) = [n for n in os.listdir(prompts) if n.startswith("quick-edit ")]
+            opened.append(open(os.path.join(prompts, run, "results.md"), encoding="utf-8").read())
+            edited.append(dict(options, pictures=pictures))
+            if len(edited) == 4:
+                more["on_image"](self.made(job, "half.png"), 7, 1)
+                raise dispatch.media.MediaError("ComfyUI stopped while drawing")
+            return whole(settings, options, pictures, job, **more)
+        with mock.patch.object(dispatch.media, "edit", edit), \
              mock.patch.object(dispatch.media, "picture_change", return_value=12.5), \
              mock.patch("dispatcher.picture_benchmarks.models.vision", return_value=("looker", "qwen2.5vl:7b")), \
              mock.patch.object(self.d, "_not_in_ollama", return_value=""), \
@@ -5014,6 +5098,12 @@ class DispatchTest(unittest.TestCase):
         details = open(os.path.join(prompts, runs[0], "results.md")).read()
         self.assertIn("changed 12.5%, 12.5% of the picture (meant to change a part)", details)
         self.assertIn("From: ![[models/benchmarks/image edits/cup.png|300]]", details)
+        for text in ("From: ![[models/benchmarks/image edits/cup.png|300]]\n\n**As written**: `Make the cup blue.`\n",
+                     "- The edits meant to change a part of the picture changed: …", "| blue | … | … | … |",
+                     "- Is the cup blue? …"):
+            self.assertIn(text, opened[0], "the results note from the start")
+        self.assertIn("| blue | 2/2 | … | … |", opened[1], "filled in as each is done")
+        self.assertEqual(opened[0].count("lost fast seed"), 0, "no gap for what will not be tried")
         self.assertIn("its picture, `nowhere.png`, is not beside the prompt note", details)
         written = self.read("models", "quick-edit.md")
         self.assertIn("| Changed, local | Changed, whole |", written)
@@ -5032,7 +5122,10 @@ class DispatchTest(unittest.TestCase):
             f.write("Tests: a hand moving\nStart: ![[still.png]]\nSeconds: 3\nCheck: Is she waving?\n"
                     "Keep: Is it a woman?\n\nShe waves.\n")
         made = []
+        opened = []
         def fake_video(settings, options, job, start=None, on_video=None, on_ready=None, **_):
+            (run,) = [n for n in os.listdir(prompts) if n.startswith("ltx ")]
+            opened.append(open(os.path.join(prompts, run, "results.md"), encoding="utf-8").read())
             files, frames = [], []
             for n in range(int(options["count"])):
                 clip = self.made(job, f"clip-{len(made)}-{n}.mp4")
@@ -5066,6 +5159,13 @@ class DispatchTest(unittest.TestCase):
         self.assertIn("- Throughout: Is it a woman? lost, lost", details, "lost on the middle frame")
         self.assertIn("Movement 8.0%, 8.0%; first to last 30.0%, 30.0%", details)
         self.assertIn("| a hand moving | 2/4 |", details)
+        begun = opened[0]
+        at = f"models/benchmarks/text to video/{runs[0]}/videos/"
+        for text in (f"![[{at}wave written seed 1.mp4|300]] ![[{at}wave written seed 2.mp4|300]]", "- Checks passed as written: …",
+                     f"Seed 2, first, middle and last frames: ![[{at}frames/wave written seed 2 first.png|160]] ",
+                     "- Movement, and first to last frame: …", "- What the clips as written had to keep held: …",
+                     "| a hand moving | … |", "- Is she waving? …", "- Throughout: Is it a woman? …"):
+            self.assertIn(text, begun, "the results note from the start")
         row = [l for l in self.read("models", "ltx.md").splitlines() if l.startswith("| " + runs[0][len("ltx "):])][0]
         self.assertIn("| 2/2 | - | 0/2 | 8.0% | 30.0% |", row)
 

@@ -55,8 +55,8 @@ class WrittenTest(unittest.TestCase):
              "stories": {"short": {"file": "models/benchmarks/m x/stories/short.md", "words": 290, "load_s": 1.0,
                                    "read_tokens": 90, "read_s": 0.1, "write_tokens": 400, "write_s": 6.0,
                                    "checks": [["wrote something", True], ["uses `river`", False]]}},
-             "steps": {"library": {"own": [5, 5], "graded": {"library": [5, 5]}, "minutes": 4.2, "limit": 10,
-                                   "hit_limit": False, "finished": True, "snapshots": [
+             "steps": {"library": {"own": [5, 5], "graded": {"library": [5, 5]}, "minutes": 4.2,
+                                   "finished": True, "snapshots": [
                                        {"minute": 3, "passed": 2, "total": 5, "read": 90000, "written": 3000}],
                                    "work": {"calls": 40, "read": 90000, "written": 4000}, "kept": "/x/step 1 library"},
                        "analysis": {"own": [4, 6], "minutes": 1.0, "limit": 10, "hit_limit": True, "finished": False,
@@ -73,20 +73,20 @@ class WrittenTest(unittest.TestCase):
         self.me._code_link = lambda folder: Benchmarks._code_link(self.me, folder)
 
     def test_the_row_says_the_scores_speeds_and_cost_at_a_glance(self):
-        row = Benchmarks._bench_row(self.me, "m", {"version": 1}, self.STATE, "d/results.md", None)
+        row = Benchmarks._bench_row(self.me, self.STATE, "d/results.md", None)
         self.assertTrue(row.startswith("| 2026-11-30 19.33 | 1 | 1/2 | library 5/5 · analysis 4/6 | 3/4 | 4440 tok/s | 65.0 tok/s |"))
         self.assertIn("99k read, 4k written", row)
         self.assertIn("[[details]]", row)
         self.assertEqual(row.count("|"), ROW_HEAD.splitlines()[0].count("|"), "one cell for each column")
 
     def test_a_benchmark_that_stopped_early_says_so_in_its_row_and_details(self):
-        row = Benchmarks._bench_row(self.me, "m", {"version": 1}, self.STATE, "d/results.md", "no model")
+        row = Benchmarks._bench_row(self.me, self.STATE, "d/results.md", "no model")
         self.assertIn("(stopped)", row)
-        text = Benchmarks._bench_details(self.me, "m", {"version": 1}, self.STATE, "no model")
+        text = Benchmarks._bench_details(self.me, "m", self.STATE, "no model")
         self.assertIn("**Stopped early: no model.**", text)
 
     def test_the_details_have_the_steps_the_curve_the_speed_and_the_stories(self):
-        text = Benchmarks._bench_details(self.me, "m", {"version": 1}, self.STATE, None)
+        text = Benchmarks._bench_details(self.me, "m", self.STATE, None)
         self.assertIn("| library | 5/5 | - | 4.2 | ended with `finish` | 40 | 90,000 | 4,000 |", text)
         self.assertIn("stopped at the 10-minute limit", text)
         self.assertIn("3 min: 2/5 (90k read, 3k written)", text)
@@ -96,6 +96,28 @@ class WrittenTest(unittest.TestCase):
         self.assertIn("ANSWER 1: x", text)
         self.assertIn("## Code", text)
         self.assertIn("- [[step 1 library]]", text, "a link to the step's code note")
+        self.assertNotIn("…", text, "nothing is still to come in a run that is over")
+
+    def test_a_run_that_has_just_begun_shows_all_it_will_have_with_gaps(self):
+        plan = {"stories": [{"name": "short", "tests": "length"}, {"name": "long", "tests": None}],
+                "steps": [{"name": "library", "kind": "agent"}, {"name": "pages", "kind": "agent"},
+                          {"name": "analysis", "kind": "analysis"}]}
+        begun = dict(self.STATE, stories={}, steps={}, plan=plan)
+        del begun["speed"], begun["smoke"]
+        text = Benchmarks._bench_details(self.me, "m", begun, None, "**Running.**")
+        for line in ("**Running.**", "| library | … | … | … | … | … | … | … |", "| warm | … | … | … | … | … |", "- pages: …",
+                     "The finished reader opens its own stories: ….", "## The analysis answers\n\n…", "| length | … |",
+                     "| long | … |", "### short\n\n…", "- step 2 pages: …"):
+            self.assertIn(line + "\n", text)
+        self.assertNotIn("- step 3 analysis", text, "it leaves no code")
+        later = dict(self.STATE, plan=plan, steps={"library": self.STATE["steps"]["library"]}, snapshots={
+            "pages": [{"minute": 60, "passed": 1, "total": 7, "read": 50000, "written": 2000}]})
+        text = Benchmarks._bench_details(self.me, "m", later, None, "**Running.**")
+        self.assertIn("| library | 5/5 |", text)
+        self.assertIn("- pages: 60 min: 1/7 (50k read, 2k written); …\n", text, "a step's scores as it goes")
+        self.assertIn("### long\n\n…\n", text)
+        self.assertNotIn("### short\n\n…", text)
+        self.assertNotIn("…", Benchmarks._bench_details(self.me, "m", later, "no model"), "over: no gaps")
 
 
 def put(root, files):
@@ -185,7 +207,7 @@ class CodeNoteTest(unittest.TestCase):
         me._bench_totals = lambda s: Benchmarks._bench_totals(me, s)
         me._bench_rates = Benchmarks._bench_rates
         me._code_link = lambda folder: os.path.basename(folder)
-        text = Benchmarks._bench_details(me, "m", {"version": 1}, state, None)
+        text = Benchmarks._bench_details(me, "m", state, None)
         self.assertIn("It thought first: [[models/benchmarks/m x/thinking/politics|what it thought]], 9000 words.", text)
         self.assertIn("**It stopped at `Max tokens` (16384) before it ended on its own**: all of it went on thinking, "
                       "and the story is empty.", text)
@@ -249,7 +271,7 @@ class PicturesTest(unittest.TestCase):
         me = types.SimpleNamespace(link=lambda path, shown=None: f"[[{shown}]]", model_link=lambda n: f"[[{n}]]")
         for name in ("_picture_tally", "_picture_mean", "_picture_failures", "_picture_by_test", "_picture_kept"):
             setattr(me, name, getattr(PictureBenchmarks, name))
-        row = PictureBenchmarks.picture_row(me, "pony", state, "d/results.md", None)
+        row = PictureBenchmarks.picture_row(me, state, "d/results.md", None)
         self.assertTrue(row.startswith("| 2026-12-17 16.59 | 1, 2 failed | 30.0 s | 1.0 s | could not | - |"), row)
         text = PictureBenchmarks.picture_details(me, "pony", state, None)
         self.assertIn("**2 could not be made**", text)

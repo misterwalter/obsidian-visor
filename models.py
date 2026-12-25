@@ -206,11 +206,12 @@ ROWS = {
         ("`Text encoder:`, `VAE:`", "Chroma's and AuraFlow's other two files.", ""),
         *_FILE_ROWS,
         ("`Benchmark`, a box", "Ticked: visor tests the model when it is next idle: it draws each prompt in "
-                               "`models/benchmarks/text to image/` with two seeds, as written and as the Prompt writer "
-                               "rewrites it for this model's `Prompt guide:`, and fast too if it has a fast mode; the "
-                               "vision model answers each prompt's `Check:` questions of each picture, and Fix hands "
-                               "and Finish are timed on one. The result is a row under `## Benchmarks`, with a link "
-                               "to the pictures. Then it unticks the box. Hours, on a processor "
+                               "`models/benchmarks/text to image/` as many times as `Benchmark seeds` in `VISOR.md` says, "
+                               "as written and as the Prompt writer rewrites it for this model's `Prompt guide:`, and "
+                               "fast too if it has a fast mode; each is timed, and Fix hands and Finish on one. The "
+                               "pictures are for you to judge: nothing checks them. The result is a row under "
+                               "`## Benchmarks`, with a link to the pictures. Then it unticks the box. Hours, on a "
+                               "processor "
                                "([Benchmarks](docs/benchmarks.md)).", "Unticked")],
     "lora": [
         ("`File:`", "The LoRA's file, in the models folder's `loras/`.", ""),
@@ -236,9 +237,10 @@ ROWS = {
                             "`VISOR.md` rewrites characters' appearances to match.", ""),
         *_FILE_ROWS,
         ("`Benchmark`, a box", "Ticked: visor tests the model when it is next idle: it makes each edit in "
-                               "`models/benchmarks/image edits/` with two seeds, as written and as the Prompt writer rewrites "
-                               "it for this model's `Prompt guide:`, and fast too if it has a fast LoRA; the vision model "
-                               "answers each edit's `Check:` questions, and how much of the picture changed is measured. "
+                               "`models/benchmarks/image edits/` as many times as `Benchmark seeds` in `VISOR.md` says, "
+                               "as written and as the Prompt writer rewrites it for this model's `Prompt guide:`, and "
+                               "fast too if it has a fast LoRA; the vision model answers each edit's `Check:` questions, "
+                               "and how much of the picture changed is measured. "
                                "The result is a row under `## Benchmarks`, with a link to the pictures. Then it unticks "
                                "the box ([Benchmarks](docs/benchmarks.md)).", "Unticked")],
     "video": [
@@ -254,9 +256,10 @@ ROWS = {
                                                     "one, and what to keep out.", ""),
         *_FILE_ROWS,
         ("`Benchmark`, a box", "Ticked: visor tests the model when it is next idle: it makes each clip in "
-                               "`models/benchmarks/text to video/` with two seeds, as written and as the Prompt writer "
-                               "rewrites it for this model's `Prompt guide:`; the vision model answers each prompt's "
-                               "`Check:` questions of the last frame and `Keep:` questions of the first, middle and last, "
+                               "`models/benchmarks/text to video/` as many times as `Benchmark seeds` in `VISOR.md` says, "
+                               "as written and as the Prompt writer rewrites it for this model's `Prompt guide:`; the "
+                               "vision model answers each prompt's `Check:` questions of the last frame and `Keep:` "
+                               "questions of the first, middle and last, "
                                "and how much the clip moves is measured. The result is a row under `## Benchmarks`, "
                                "with a link to the clips. Then it unticks the box ([Benchmarks](docs/benchmarks.md)).",
          "Unticked")],

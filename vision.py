@@ -18,7 +18,7 @@ class VisionError(Exception):
     """The vision model could not be asked, or gave no answer that could be read."""
 
 
-def ask(address, model, prompt, pictures=(), timeout=1800, stop=None):
+def ask(address, model, prompt, pictures=(), stop=None):
     """One question, with pictures, and the model's answer as text. stop: the job's Stop, which ends it: game.Stopped
     is raised then (game.stream)."""
     images = []
@@ -29,7 +29,7 @@ def ask(address, model, prompt, pictures=(), timeout=1800, stop=None):
             "messages": [{"role": "user", "content": prompt, **({"images": images} if images else {})}]}
     try:
         return "".join((piece.get("message") or {}).get("content", "")
-                       for piece in game.stream(address, body, stop, timeout)).strip()
+                       for piece in game.stream(address, body, stop)).strip()
     except game.GameError as error:
         raise VisionError(str(error))
 

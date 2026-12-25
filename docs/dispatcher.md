@@ -355,7 +355,9 @@ what it has so far:
 - a benchmark's box is unticked. Ticked again, it carries on from where it was,
   unless another model's benchmark was begun meanwhile.
 
-Downloads are not jobs, and go on. A run also stops when its note is taken out
+No job has a time limit: it takes as long as it takes, and one that is stuck runs
+until you cancel it, with the rest of the queue waiting behind it. Downloads are
+not jobs, and go on. A run also stops when its note is taken out
 of `working/`, and an idle one when anything arrives in `inbox/`.
 
 All of these work the same way (`dispatcher/stopping.py`). A thread looks for a

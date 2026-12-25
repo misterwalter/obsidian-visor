@@ -70,8 +70,6 @@ class Settings:
         self.pose_detector = get("pose_detector", f"{tools}/models/pose/yolox_m_humanart.onnx")
         self.pose_model = get("pose_model", f"{tools}/models/pose/rtmw-x-l_384x288.onnx")
         self.work = get("work", os.path.join(state_dir, "media"))
-        # How long a job may take before it is stopped, in minutes.
-        self.minutes = int(get("minutes", "360"))
         self.sandbox = (get("sandbox", "yes") or "yes").lower() != "no"
         # The graphics card, when this machine has one: shown to every tool's wall, and used by those
         # whose install can. "no" keeps every tool on the processor.
@@ -128,7 +126,8 @@ def _interpreter_of(venv):
 
 def walled(settings, job, readable, command, timeout=None, background=False, log=None):
     """Run command inside media_wall.sh, able to read `readable` and write only `job`. A Python
-    environment among `readable` brings its interpreter's folder with it, wherever that is."""
+    environment among `readable` brings its interpreter's folder with it, wherever that is. timeout: seconds, for a
+    look at whether something works; a job's own tools are given none, and take as long as they take."""
     tool = os.path.basename(command[0])
     if settings.sandbox:
         wall = [os.path.join(HERE, "media_wall.sh"), job]
@@ -301,8 +300,7 @@ def _audio_seconds(wav_path):
 
 def _to_wav(settings, job, source, out_name, rate=16000):
     walled(settings, job, [], ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", source,
-                               "-ar", str(rate), "-ac", "1", "-c:a", "pcm_s16le", out_name],
-           timeout=settings.minutes * 60)
+                               "-ar", str(rate), "-ac", "1", "-c:a", "pcm_s16le", out_name])
     return os.path.join(job, out_name)
 
 
@@ -316,8 +314,7 @@ def transcribe(settings, audio, job, language="auto"):
     wav = _to_wav(settings, job, os.path.basename(source), "audio.wav")
     walled(settings, job, [settings.whisper_dir, os.path.dirname(settings.whisper), settings.whisper_model],
            [settings.whisper, "-m", settings.whisper_model, "-f", "audio.wav", "-otxt", "-of", "transcript",
-            "-l", language or "auto", "-t", str(settings.threads), "-np", "--prompt", settings.whisper_prompt],
-           timeout=settings.minutes * 60)
+            "-l", language or "auto", "-t", str(settings.threads), "-np", "--prompt", settings.whisper_prompt])
     with open(os.path.join(job, "transcript.txt"), encoding="utf-8", errors="replace") as f:
         text = f.read().strip()
     return {"text": text, "seconds": _audio_seconds(wav)}
@@ -442,11 +439,10 @@ def speak(settings, text, job, voice="af_heart", speed="1.0", language="en-us"):
     walled(settings, job, [_venv_root(settings.kokoro_python), settings.kokoro_model, settings.kokoro_voices,
                            os.path.join(HERE, "media")],
            [settings.kokoro_python, os.path.join(HERE, "media", "speak.py"), "text.txt", "speech.wav",
-            settings.kokoro_model, settings.kokoro_voices, voice, str(speed), language],
-           timeout=settings.minutes * 60)
+            settings.kokoro_model, settings.kokoro_voices, voice, str(speed), language])
     seconds = _audio_seconds(os.path.join(job, "speech.wav"))
     walled(settings, job, [], ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", "speech.wav",
-                               "-codec:a", "libmp3lame", "-q:a", "4", "speech.mp3"], timeout=settings.minutes * 60)
+                               "-codec:a", "libmp3lame", "-q:a", "4", "speech.mp3"])
     return {"files": [os.path.join(job, "speech.mp3")], "seconds": seconds}
 
 
@@ -462,8 +458,7 @@ def trace_pose(settings, photo, job, parts="body"):
     done = walled(settings, job, [_venv_root(settings.pose_python), os.path.dirname(settings.pose_detector),
                                   os.path.join(HERE, "media")],
                   [settings.pose_python, os.path.join(HERE, "media", "trace_pose.py"), os.path.basename(source),
-                   "skeleton.png", settings.pose_detector, settings.pose_model, parts],
-                  timeout=settings.minutes * 60)
+                   "skeleton.png", settings.pose_detector, settings.pose_model, parts])
     report = done.stdout.strip()
     if "no people found" in report:
         raise MediaError(f"no people were found in `{os.path.basename(photo)}`. The tracer needs a clear view "
@@ -783,9 +778,12 @@ def _comfy(sock, method, path, body=None):
 
 
 def _ask(sock, job, method, path, body=None):
-    """A request to ComfyUI once it is up: any failure to talk to it is told to the owner."""
+    """A request to ComfyUI once it is up: any failure to talk to it is told to the owner. One that only looks and has
+    no answer within a minute is no failure, as it may be too busy drawing to answer: (None, {}), to look again."""
     try:
         return _comfy(sock, method, path, body)
+    except TimeoutError if method == "GET" else ():
+        return None, {}
     except (OSError, ValueError) as error:
         raise MediaError(f"lost touch with ComfyUI ({error}):\n\n```\n{_tail(job)}\n```")
 
@@ -960,7 +958,7 @@ def generate(settings, options, job, on_progress=None, on_image=None, on_unfinis
     """Draw images: Count: of them, from Seed: upwards. Returns {"files", "spec", "seeds"}.
     options["pose"], if given, is the path of a pose skeleton image; it is copied into
     the job for ComfyUI to load. on_image(path, seed, n) is called as each is done; when the
-    job is cut off (stopped, out of time, or ComfyUI failing) part way through a picture,
+    job is cut off (stopped, or ComfyUI failing) part way through a picture,
     on_unfinished(path, seed, n, step, steps) is given ComfyUI's last preview of it, before
     the error is raised. step and steps are None when ComfyUI did not say. on_ready(seconds) once
     ComfyUI is up; on_progress(n, step, steps) as picture n gets further; on_latent(path, seed, n, spec) after
@@ -1338,7 +1336,6 @@ class comfy_server:
         readable = [settings.comfyui, _venv_root(settings.comfy_python), settings.comfy_models]
         self.server = walled(settings, job, readable, serve, background=True, log=os.path.join(job, "comfy.log"))
         began = time.time()
-        self.deadline = began + settings.minutes * 60
         try:
             self._until_it_answers()
         except MediaError:
@@ -1351,19 +1348,17 @@ class comfy_server:
 
     def _until_it_answers(self):
         job = self.job
-        for _ in range(600):  # starting ComfyUI loads Python and PyTorch: up to a few minutes
+        while True:  # starting ComfyUI loads Python and PyTorch: up to a few minutes
             if stopped(job):
                 raise Stopped("stopped")
             if self.server.poll() is not None:
                 raise MediaError("ComfyUI stopped while starting:\n\n```\n" + _tail(job) + "\n```")
             try:
                 if _comfy(self.sock, "GET", "/system_stats")[0] == 200:
-                    break
+                    return
             except OSError:
                 pass
             time.sleep(0.5)
-        else:
-            raise MediaError("ComfyUI did not start within five minutes:\n\n```\n" + _tail(job) + "\n```")
 
     def run(self, graph, on_progress=None, saved=None):
         """Send one workflow; returns the pictures it saved, or with saved set, the paths of
@@ -1383,8 +1378,6 @@ class comfy_server:
         while True:
             if stopped(job):
                 raise Stopped("stopped")
-            if time.time() > self.deadline:
-                raise MediaError(f"the images were not finished within {self.settings.minutes} minutes.")
             if self.server.poll() is not None:
                 raise MediaError("ComfyUI stopped while drawing:\n\n```\n" + _tail(job) + "\n```")
             _, history = _ask(sock, job, "GET", f"/history/{prompt_id}")
@@ -1458,8 +1451,7 @@ def motion(settings, video, job, fps=8, parts="body", on_frame=None):
     shutil.copyfile(video, os.path.join(job, source))
     os.makedirs(os.path.join(job, "frames"), exist_ok=True)
     walled(settings, job, [], ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", source,
-                               "-vf", f"fps={fps}", "-frames:v", str(MOTION_FRAMES + 1), "frames/%05d.png"],
-           timeout=settings.minutes * 60)
+                               "-vf", f"fps={fps}", "-frames:v", str(MOTION_FRAMES + 1), "frames/%05d.png"])
     frames = sorted(n for n in os.listdir(os.path.join(job, "frames")) if n.endswith(".png"))
     if not frames:
         raise MediaError(f"no frames could be read from `{os.path.basename(video)}`.")
@@ -1475,7 +1467,7 @@ def motion(settings, video, job, fps=8, parts="body", on_frame=None):
         walled(settings, job, [_venv_root(settings.pose_python), os.path.dirname(settings.pose_detector),
                                os.path.join(HERE, "media")],
                [settings.pose_python, os.path.join(HERE, "media", "trace_pose.py"), os.path.join("frames", frame), out,
-                settings.pose_detector, settings.pose_model, parts], timeout=settings.minutes * 60)
+                settings.pose_detector, settings.pose_model, parts])
         try:
             with open(os.path.join(job, out + ".keypoints.json"), encoding="utf-8") as f:
                 people = json.load(f)
@@ -1486,8 +1478,7 @@ def motion(settings, video, job, fps=8, parts="body", on_frame=None):
         if on_frame:
             on_frame(n, len(frames))
     walled(settings, job, [], ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-framerate", str(fps),
-                               "-i", "skeletons/%05d.png", "-c:v", "libx264", "-pix_fmt", "yuv420p", "motion.mp4"],
-           timeout=settings.minutes * 60)
+                               "-i", "skeletons/%05d.png", "-c:v", "libx264", "-pix_fmt", "yuv420p", "motion.mp4"])
     with open(os.path.join(job, "motion.json"), "w", encoding="utf-8") as f:
         json.dump({"fps": fps, "parts": parts, "order": "OpenPose", "point": "[x, y, score]", "frames": keypoints}, f)
     return {"video": os.path.join(job, "motion.mp4"), "keypoints": os.path.join(job, "motion.json"),
@@ -1649,7 +1640,7 @@ def last_frame(settings, video, job):
     # Read from a few seconds before the end, each frame written over the one before: the last one stays.
     walled(settings, job, [], ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-sseof", "-3",
                                "-i", os.path.join("input", os.path.basename(source)), "-update", "1",
-                               os.path.join("input", "last-frame.png")], timeout=settings.minutes * 60)
+                               os.path.join("input", "last-frame.png")])
     made = os.path.join(folder, "last-frame.png")
     if not os.path.isfile(made):
         raise MediaError(f"no frame could be read from `{os.path.basename(video)}`.")
@@ -1665,8 +1656,7 @@ def _frames_to_mp4(settings, job, frames, fps, name):
     out = name + ".mp4"
     walled(settings, job, [], ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-framerate", str(fps),
                                "-i", os.path.join(os.path.basename(folder), "%05d.png"), "-c:v", "libx264",
-                               "-pix_fmt", "yuv420p", "-crf", "19", "-movflags", "+faststart", out],
-           timeout=settings.minutes * 60)
+                               "-pix_fmt", "yuv420p", "-crf", "19", "-movflags", "+faststart", out])
     return os.path.join(job, out)
 
 

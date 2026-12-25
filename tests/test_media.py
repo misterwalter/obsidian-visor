@@ -213,7 +213,7 @@ class MediaTest(unittest.TestCase):
                      "animeVpred_v10.safetensors"):
             self.write(os.path.join(tools, "models", "comfy", "checkpoints", name), "weights")
         self.write(os.path.join(tools, "models", "comfy", "loras", media.DMD2), "weights")
-        self.settings = media.Settings({"tools": tools, "comfy_python": "/usr/bin/python3", "minutes": "5"}, root)
+        self.settings = media.Settings({"tools": tools, "comfy_python": "/usr/bin/python3"}, root)
         self.settings.image_models, self.settings.default_image = models_for_testing.image_specs()
         self.job = os.path.join(root, "job")
         os.makedirs(self.job)
@@ -236,6 +236,27 @@ class MediaTest(unittest.TestCase):
             w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100)
             w.writeframes(b"\0\0\0\0" * 44100 * seconds)
         return path
+
+    def test_a_picture_takes_as_long_as_it_takes_and_a_comfyui_too_busy_to_answer_is_asked_again(self):
+        clock, looks = [0], []
+        comfy = media.comfy_server(self.settings, self.job, {})
+        comfy.sock, comfy.server = "a socket", mock.Mock(poll=lambda: None)
+        self.write(os.path.join(self.job, "out", "fox.png"), "a fox")
+        def answer(sock, method, path, body=None):
+            if method == "POST":
+                return 200, {"prompt_id": "1"}
+            looks.append(clock[0])
+            if len(looks) == 2:
+                raise TimeoutError("timed out")
+            return 200, ({"1": {"outputs": {"save": {"images": [{"type": "output", "filename": "fox.png"}]}}}}
+                         if clock[0] > 48 * 3600 else {})
+        with mock.patch.object(media, "_comfy", answer), \
+             mock.patch.object(media, "time", mock.Mock(time=lambda: clock[0],
+                                                        sleep=lambda _: clock.__setitem__(0, clock[0] + 3600))):
+            self.assertEqual(comfy.run({}), [os.path.join(self.job, "out", "fox.png")], "after two days")
+        with mock.patch.object(media, "_comfy", side_effect=TimeoutError("timed out")):
+            with self.assertRaisesRegex(media.MediaError, "lost touch with ComfyUI"):
+                comfy.run({})  # a workflow that may not have been taken is not sent twice
 
     # Transcription
 

@@ -512,13 +512,13 @@ def summary(text):
 
 # ── Asking the model ──────────────────────────────────────────────────────────
 
-def stream(address, body, stop=None, timeout=900):
+def stream(address, body, stop=None):
     """Ollama's answer to a chat request, piece by piece as it comes. stop: the job's Stop (dispatcher/stopping.py),
     which ends it by closing the connection: Ollama then drops the request, also while it loads the model or reads the
     prompt, when nothing comes and it may take minutes. Stopped is raised then, and GameError when the model cannot be
-    asked."""
+    asked. However long the model takes, it is waited for."""
     model, line = body["model"], None
-    connection = http.client.HTTPConnection(address, timeout=timeout)
+    connection = http.client.HTTPConnection(address)
     def end():
         try:
             line.shutdown(socket.SHUT_RDWR)
@@ -546,7 +546,7 @@ def stream(address, body, stop=None, timeout=900):
         raise Stopped()
 
 
-def ask(address, model, prompt, options=None, think=None, stop=None, keep=None, timeout=900, fmt=None, thinking=None):
+def ask(address, model, prompt, options=None, think=None, stop=None, keep=None, fmt=None, thinking=None):
     """The model's answer to a prompt, through Ollama. stop: the job's Stop, which ends it, and Stopped
     is raised (stream). keep: how many seconds
     Ollama keeps the model loaded afterwards (None: its own default, five minutes). fmt: a JSON
@@ -563,7 +563,7 @@ def ask(address, model, prompt, options=None, think=None, stop=None, keep=None, 
     if keep is not None:
         body["keep_alive"] = keep
     parts = []
-    for piece in stream(address, body, stop, timeout):
+    for piece in stream(address, body, stop):
         message = piece.get("message") or {}
         parts.append(message.get("content", ""))
         if thinking is not None and message.get("thinking"):

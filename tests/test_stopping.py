@@ -106,7 +106,7 @@ class StreamTest(unittest.TestCase):
         with self.assertRaisesRegex(game.GameError, "the model `m` could not be asked: HTTP 500"):
             list(game.stream(self.address, {"model": "m"}, Stop()))
         with self.assertRaisesRegex(game.GameError, "could not be asked"):
-            list(game.stream("127.0.0.1:1", {"model": "m"}, timeout=5))
+            list(game.stream("127.0.0.1:1", {"model": "m"}))
 
 
 class StoppableTest(unittest.TestCase):
@@ -144,8 +144,10 @@ class StoppableTest(unittest.TestCase):
                         f.write(why)
                 process.send_signal(signal.SIGUSR1)
             process.wait(timeout=10)
-            left = subprocess.run(["pgrep", "-f", "^(timeout 30 )?sleep 2[1-3]$"], capture_output=True, text=True).stdout
-            self.assertEqual(left, "", "nothing is left running")
+            # Each test sleeps for a time of its own, so as not to see another's, run beside it.
+            for long in {before, agent, after} - {"0", "x"}:
+                left = subprocess.run(["pgrep", "-f", f"^(timeout 30 )?sleep {long}$"], capture_output=True, text=True).stdout
+                self.assertEqual(left, "", "nothing is left running")
             return text(said).split("\n")[:-1], text(os.path.join(out, "stopped.txt"))
 
     def test_with_no_stop_every_step_runs_and_keeps_its_exit(self):

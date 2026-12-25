@@ -124,8 +124,8 @@ SIZES = {"portrait": ((832, 1216), (512, 768)), "landscape": ((1216, 832), (768,
 def picture_prompts(folder):
     """The picture prompts in a folder, for image, edit and video models alike: [{"name", "path", "prompt", "size",
     "checks", "improve", "picture", "change", "seconds", "keeps"}], in name order. A note's `Size:` line (portrait,
-    landscape or square), its `Check:` lines (each a question the vision model answers yes or no of each picture; of a
-    clip, its last frame), `Improve: yes` (Fix hands and Finish are timed on its first picture), for an edit
+    landscape or square), its `Check:` lines (each a question the vision model answers yes or no of each edited picture;
+    of a clip, its last frame; an image model's pictures are not checked), `Improve: yes` (Fix hands and Finish are timed on its first picture), for an edit
     `Picture:` (the picture it starts from, embedded: the file, found beside the note) and `Change:` (`local`, when the
     edit should change a part of the picture, or `whole`), for a clip `Start:` (the picture it starts from, as
     `Picture:`; none, and it comes from the words alone), `Seconds:` (how long) and `Keep:` lines (questions that must
