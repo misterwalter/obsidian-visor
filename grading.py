@@ -182,10 +182,15 @@ def picture_size(word, family):
     return f"{width}x{height}"
 
 
-def add_sample(path, line):
-    """A prompt note's text with a line added to its `## Samples`, at its end, the section made when it has none."""
+def add_sample(path, line, begins=None):
+    """A prompt note's text with a line added to its `## Samples`, at its end, the section made when it has none. begins:
+    how the line begins, to go in place of the one there that begins so."""
     with open(path, encoding="utf-8", errors="replace") as f:
         text = f.read().rstrip("\n")
+    head, found, samples = text.partition(SAMPLES)
+    there = [old for old in samples.splitlines() if begins and old.startswith(begins)]
+    if there:
+        return head + found + samples.replace(there[0], line, 1) + "\n"
     text += ("\n" if SAMPLES in text else f"\n\n{SAMPLES}\n\n") + line + "\n"
     return text
 
@@ -503,3 +508,48 @@ def work_done(path):
             "read_rate": round(sum(c.get("prompt_tokens") or 0 for c in timed) / reading) if reading > 0 else None,
             "write_rate": (round(sum(c.get("completion_tokens") or 0 for c in timed) / writing, 1)
                            if writing > 0 else None)}
+
+
+def cut_off(run, code):
+    """Why a run ended before its agent was done with it, by no doing of the model's: the model server failing or going
+    away, the harness or the machine; or None. run: the run's folder; code: what the runner ended with. An agent that
+    gives up early, goes round in circles until it is stopped as stuck, or fills its context has ended on its own: what
+    it left is its result."""
+    def said(name):
+        try:
+            with open(os.path.join(run, name), encoding="utf-8", errors="replace") as f:
+                return " ".join(f.read().split())[:300]
+        except OSError:
+            return None
+    if said("finished.txt") is not None or said("stopped-as-stuck.txt") is not None:
+        return None
+    if said("stopped-by-memory.txt") is not None:
+        return f"the server was short of memory: {said('stopped-by-memory.txt')}"
+    if said("unexpected-tools.txt") is not None:
+        return "the harness offered the agent tools it should not have"
+    every = []
+    try:
+        with open(os.path.join(run, "model-calls.jsonl"), encoding="utf-8") as f:
+            for line in f:
+                try:
+                    every.append(json.loads(line))
+                except ValueError:
+                    continue
+    except OSError:
+        pass
+    if not any(call.get("status") == 200 for call in every):
+        why = f" (its last answer: {every[-1].get('status')})" if every else ""
+        return f"the model answered no request{why}"
+    last = every[-1]
+    if last.get("status") == "too long":
+        return None
+    if last.get("status") not in (200, "closed by the harness"):
+        return (f"the model server answered the last request with an error (HTTP {last['status']})"
+                if isinstance(last.get("status"), int) else f"cut off part way: {last.get('status')}")
+    if (last.get("status") == 200 and last.get("completion_tokens") is None
+            and any(call.get("completion_tokens") is not None for call in every)):
+        return "the model's last answer broke off part way"
+    if code:
+        why = (said("agent.err") or "")[-200:]
+        return f"the harness ended with exit {code}" + (f": {why}" if why else "")
+    return None

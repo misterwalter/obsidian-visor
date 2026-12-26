@@ -57,6 +57,11 @@ Each on/off setting is a single box: ticked is on, unticked is off.
   `Finish` use, both ways (full). The starters, `fast-decoder` (TAESD) and
   `full-decoder` (the model's own), are the first choices
   ([Pictures](media.md)).
+- **Benchmark seeds:** how many times (2 to begin with, 1 to 8) a benchmark
+  makes each picture, edit or clip, each with a seed of its own; and
+  **Benchmarks catch up**, unticked to begin with: whether visor adds to
+  finished benchmarks by itself, with how many are behind and about how many
+  hours that is ([Benchmarks](benchmarks.md#adding-to-a-benchmark)).
 - **Safe search:** DuckDuckGo's level (off, moderate or strict; moderate to
   begin with, its own default) for what searches the web here: a character's
   `SEARCH` on the board, and a run given the web, whose instructions give the

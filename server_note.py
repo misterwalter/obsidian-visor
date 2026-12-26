@@ -73,6 +73,8 @@ RETAIN = (retention.LINE, "retain_logs", 0, retention.MOST,
 # How many seeds a picture benchmark draws each prompt with (dispatcher/picture_benchmarks.py).
 SEEDS = "Benchmark seeds"
 SEEDS_LOW, SEEDS_HIGH = 1, 8
+# Whether finished benchmarks are added to by themselves (dispatcher/benchmark_runs.py).
+CATCH_UP = "Benchmarks catch up"
 DIRECT = "Allow non-VPN web traffic"
 OWN = "Own Ollama"
 # The Prompt writer choice that has no model rewrite appearances.
@@ -85,12 +87,12 @@ PREFERRED, PRONOUNS = "Preferred name", "Pronouns"
 KEYS = (PREFERRED.lower(), PRONOUNS.lower(), "auto-update", "update now", "pause", "restart", "default model", "review", "galleries", "reviewer",
         "prompt writer",
         "fast decoder", "full decoder", "safe search", HOUSE.lower(),
-        DIRECT.lower(), OWN.lower(), retention.KEY, latents.KEY, SEEDS.lower()) + tuple(line.lower() for line, *_ in TIMING)
+        DIRECT.lower(), OWN.lower(), CATCH_UP.lower(), retention.KEY, latents.KEY, SEEDS.lower()) + tuple(line.lower() for line, *_ in TIMING)
 # DuckDuckGo's levels of safe search, and what each does.
 SAFE_SEARCH = board.SAFE_SEARCH_SAYS
 # A server's on/off settings: (the box, the setting it is).
 SWITCHES = (("auto-update", "auto"), ("pause", "paused"), ("review", "review"), (DIRECT.lower(), "direct"),
-            ("galleries", "galleries"), (OWN.lower(), "own_ollama"))
+            ("galleries", "galleries"), (OWN.lower(), "own_ollama"), (CATCH_UP.lower(), "benchmarks_catch_up"))
 
 
 def network(state, allowed):
@@ -304,7 +306,13 @@ def render(said, version, health, models, problems=(), reading=({}, {}, ()), net
     lines += [f"{SEEDS}: {said.get('benchmark_seeds', 2)}", "",
               "How many seeds each picture prompt in a benchmark is drawn with: a picture model's benchmark draws "
               f"every prompt as written, rewritten and fast, this many seeds each. More is a fairer test; fewer is "
-              f"quicker. Whole numbers from {SEEDS_LOW} to {SEEDS_HIGH}.", ""]
+              f"quicker. Whole numbers from {SEEDS_LOW} to {SEEDS_HIGH}.", "",
+              settings.toggle(CATCH_UP, said.get("benchmarks_catch_up", False),
+                              "visor adds to finished benchmarks by itself, when it is next idle"), "",
+              "A benchmark falls behind when you add a prompt or raise the seeds, when something it made is gone, or when "
+              "something it could not make has become possible. Ticked, visor makes what is missing after its other idle "
+              "work, an hour after your last change, for the newest benchmark of each model. Unticked, tick "
+              f"`Make them now` in a benchmark's `results.md`. {said.get('benchmarks_behind') or ''}".rstrip(), ""]
     lines += ["How what searches the web here searches: a character on the board, and a run given the web, "
               "which is told to search with it. A character's own note can say otherwise for them.", ""]
     if decoders:
@@ -372,7 +380,7 @@ def read(text, said, models, decoders=()):
     standing.update({key: "yes" if said.get(setting) else "no" for key, setting in SWITCHES})
     # The on/off settings are single boxes; an older note's groups of yes and no are read below.
     switched = settings.toggles(text, ("Auto-update", "Update now", "Pause", "Restart", "Review", DIRECT, "Galleries",
-                                       OWN))
+                                       OWN, CATCH_UP))
     for key, setting in SWITCHES:
         if key in switched:
             found[setting] = switched[key]

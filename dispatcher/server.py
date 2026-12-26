@@ -399,6 +399,7 @@ class Server:
                 "direct": self.allow_direct, "own_ollama": self.own_ollama,
                 "safe_search": self.safe_search, "retain_logs": self.retain_logs,
                 "keep_latents": self.keep_latents, "benchmark_seeds": self.benchmark_seeds,
+                "benchmarks_catch_up": self.benchmarks_catch_up, "benchmarks_behind": self.benchmarks_behind,
                 "fast_decoder": self.fast_decoder or "none",
                 "full_decoder": self.full_decoder or "none",
                 "owner_name": self.owner_name, "owner_pronouns": self.owner_pronouns}
@@ -436,6 +437,7 @@ class Server:
             self.keep_latents = int(said["keep_latents"])
         if "benchmark_seeds" in said:
             self.benchmark_seeds = int(said["benchmark_seeds"])
+        self.benchmarks_catch_up = said.get("benchmarks_catch_up", self.benchmarks_catch_up)
         self.timing.update({setting: said[setting] for setting in server_note.DEFAULTS
                             if setting in said and setting != "live_log_every"})
         if said.get("last_update"):

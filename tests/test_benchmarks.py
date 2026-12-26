@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Tests for the benchmark's part in a language model's note (models.py) and for what the job writes
-(dispatcher/benchmarks.py). The suite's own grading is in test_grading.py.
+"""Tests for the benchmark's part in a language model's note (models.py), for what the job writes
+(dispatcher/benchmarks.py) and for its results note (benchmark_page.py). The suite's own grading is in test_grading.py,
+and a benchmark's life, from its box to what is added a year later, in test_benchmark_runs.py.
 
     python3 tests/test_benchmarks.py
 """
@@ -13,9 +14,11 @@ import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, HERE)
+import benchmark_page  # noqa: E402
 import grading  # noqa: E402
 import models  # noqa: E402
 import prompt_writer  # noqa: E402
+from dispatcher.benchmark_runs import BenchmarkRuns  # noqa: E402
 from dispatcher.benchmarks import Benchmarks, ROW_HEAD  # noqa: E402
 from dispatcher.picture_benchmarks import PictureBenchmarks  # noqa: E402
 
@@ -49,16 +52,44 @@ class NoteTest(unittest.TestCase):
         self.assertNotIn("benchmark", models.blank("lora"))
 
 
+class Writer(Benchmarks, BenchmarkRuns, PictureBenchmarks):
+    """What writes a benchmark up, on a record alone. coming: the prompts and the units still to come."""
+    tasks, benchmark_seeds, prompt_writer = "/nowhere", 2, None
+
+    def __init__(self, coming=((), ())):
+        self.coming, self.media = coming, types.SimpleNamespace(image_models={}, edit_models={}, video_models={})
+
+    def link(self, path, shown=None):
+        return f"[[{shown}]]"
+
+    def model_link(self, name):
+        return f"[[{name}]]"
+
+    def _bench_coming(self, state, now):
+        return self.coming
+
+    def benchmark_prompts(self, kind):
+        return []
+
+
+def left(*units):
+    """Units still to be made, by their names."""
+    whats = {"story": "thing", "step": "step", "speed": "speed"}
+    return [{"id": unit, "what": whats.get(unit.split("|")[0]) or {"hands": "hands", "rewrite": "rewrite"}.get(unit.split("|")[1], "thing"),
+             "key": unit.split("|")[-1], "why": "first", "blocked": None} for unit in units]
+
+
 class WrittenTest(unittest.TestCase):
     """What the job writes at the end: the row on the note, and the details."""
-    STATE = {"model": "m", "suite": 1, "stamp": "2026-11-30 19.33", "began": 0,
+    STATE = {"kind": "language", "model": "m", "suite": 1, "stamp": "2026-11-30 19.33", "worked": 5400, "done": True,
+             "home": "models/benchmarks/m x", "failed": {}, "tries": {}, "last": "step 1 library", "settings": {},
              "stories": {"short": {"file": "models/benchmarks/m x/stories/short.md", "words": 290, "load_s": 1.0,
                                    "read_tokens": 90, "read_s": 0.1, "write_tokens": 400, "write_s": 6.0,
                                    "checks": [["wrote something", True], ["uses `river`", False]]}},
              "steps": {"library": {"own": [5, 5], "graded": {"library": [5, 5]}, "minutes": 4.2,
                                    "finished": True, "snapshots": [
                                        {"minute": 3, "passed": 2, "total": 5, "read": 90000, "written": 3000}],
-                                   "work": {"calls": 40, "read": 90000, "written": 4000}, "kept": "/x/step 1 library"},
+                                   "work": {"calls": 40, "read": 90000, "written": 4000}, "kept": "step 1 library"},
                        "analysis": {"own": [4, 6], "minutes": 1.0, "limit": 10, "hit_limit": True, "finished": False,
                                     "snapshots": [], "work": {"calls": 5, "read": 9000, "written": 500},
                                     "said": "ANSWER 1: x"}},
@@ -66,28 +97,25 @@ class WrittenTest(unittest.TestCase):
                            "write_s": 1.7, "write_rate": 65.0} for k in ("cold", "warm", "again")},
              "smoke": [3, 4]}
 
-    def setUp(self):
-        self.me = types.SimpleNamespace(link=lambda path, shown=None: f"[[{shown}]]", model_link=lambda n: f"[[{n}]]")
-        self.me._bench_totals = lambda state: Benchmarks._bench_totals(self.me, state)
-        self.me._bench_rates = Benchmarks._bench_rates
-        self.me._code_link = lambda folder: Benchmarks._code_link(self.me, folder)
-
     def test_the_row_says_the_scores_speeds_and_cost_at_a_glance(self):
-        row = Benchmarks._bench_row(self.me, self.STATE, "d/results.md", None)
+        row = Writer()._bench_row(self.STATE, "d/results.md")
         self.assertTrue(row.startswith("| 2026-11-30 19.33 | 1 | 1/2 | library 5/5 · analysis 4/6 | 3/4 | 4440 tok/s | 65.0 tok/s |"))
-        self.assertIn("99k read, 4k written", row)
+        self.assertIn("99k read, 4k written | 1.5 |", row, "the hours it worked, not those it waited")
         self.assertIn("[[details]]", row)
         self.assertEqual(row.count("|"), ROW_HEAD.splitlines()[0].count("|"), "one cell for each column")
 
-    def test_a_benchmark_that_stopped_early_says_so_in_its_row_and_details(self):
-        row = Benchmarks._bench_row(self.me, self.STATE, "d/results.md", "no model")
-        self.assertIn("(stopped)", row)
-        text = Benchmarks._bench_details(self.me, "m", self.STATE, "no model")
-        self.assertIn("**Stopped early: no model.**", text)
+    def test_a_benchmark_not_over_or_with_something_that_failed_says_so_in_its_row_and_details(self):
+        state = dict(self.STATE, done=False, failed={"step|pages": "cut off: the model server went away", "story|long": "HTTP 500"})
+        self.assertIn("| 1 (unfinished), 2 failed |", Writer()._bench_row(state, "d/results.md"))
+        text = "\n".join(Writer()._bench_details(state))
+        self.assertIn("Step `pages` could not be run: cut off: the model server went away.\n", text)
+        self.assertIn("### long\n\nIt could not be written: HTTP 500.\n", text)
+        text = "\n".join(Writer(([{"name": "long"}], left("story|long")))._bench_details(state, "**Running.**"))
+        self.assertIn("### long\n\nIt could not be written: HTTP 500. It is tried again.\n", text)
 
     def test_the_details_have_the_steps_the_curve_the_speed_and_the_stories(self):
-        text = Benchmarks._bench_details(self.me, "m", self.STATE, None)
-        self.assertIn("| library | 5/5 | - | 4.2 | ended with `finish` | 40 | 90,000 | 4,000 |", text)
+        text = "\n".join(Writer()._bench_details(self.STATE))
+        self.assertIn("| library | 5/5 | - | 4.2 | ended with `finish` | 40 | 90,000 | 4,000 | - |", text)
         self.assertIn("stopped at the 10-minute limit", text)
         self.assertIn("3 min: 2/5 (90k read, 3k written)", text)
         self.assertIn("| warm | 0.1 s | 3100 tokens in 0.7 s | 4440 tok/s |", text)
@@ -99,25 +127,23 @@ class WrittenTest(unittest.TestCase):
         self.assertNotIn("…", text, "nothing is still to come in a run that is over")
 
     def test_a_run_that_has_just_begun_shows_all_it_will_have_with_gaps(self):
-        plan = {"stories": [{"name": "short", "tests": "length"}, {"name": "long", "tests": None}],
-                "steps": [{"name": "library", "kind": "agent"}, {"name": "pages", "kind": "agent"},
-                          {"name": "analysis", "kind": "analysis"}]}
-        begun = dict(self.STATE, stories={}, steps={}, plan=plan)
-        del begun["speed"], begun["smoke"]
-        text = Benchmarks._bench_details(self.me, "m", begun, None, "**Running.**")
-        for line in ("**Running.**", "| library | … | … | … | … | … | … | … |", "| warm | … | … | … | … | … |", "- pages: …",
+        prompts = [{"name": "long", "tests": None}, {"name": "short", "tests": "length"}]
+        steps = ["library", "pages", "analysis"]
+        begun = {k: v for k, v in dict(self.STATE, done=False, stories={}, steps={}, **{"plan steps": steps}).items() if k not in ("speed", "smoke")}
+        coming = left("speed", "story|long", "story|short", *(f"step|{s}" for s in steps))
+        text = "\n".join(Writer((prompts, coming))._bench_details(begun, "**Running.**"))
+        for line in ("| library | … | … | … | … | … | … | … | … |", "| warm | … | … | … | … | … |", "- pages: …",
                      "The finished reader opens its own stories: ….", "## The analysis answers\n\n…", "| length | … |",
                      "| long | … |", "### short\n\n…", "- step 2 pages: …"):
-            self.assertIn(line + "\n", text)
+            self.assertIn(line + "\n", text + "\n")
         self.assertNotIn("- step 3 analysis", text, "it leaves no code")
-        later = dict(self.STATE, plan=plan, steps={"library": self.STATE["steps"]["library"]}, snapshots={
-            "pages": [{"minute": 60, "passed": 1, "total": 7, "read": 50000, "written": 2000}]})
-        text = Benchmarks._bench_details(self.me, "m", later, None, "**Running.**")
+        later = dict(self.STATE, done=False, steps={"library": self.STATE["steps"]["library"]}, snapshots={
+            "pages": [{"minute": 60, "passed": 1, "total": 7, "read": 50000, "written": 2000}]}, **{"plan steps": steps})
+        text = "\n".join(Writer((prompts, left("story|long", "step|pages", "step|analysis")))._bench_details(later, "**Running.**"))
         self.assertIn("| library | 5/5 |", text)
         self.assertIn("- pages: 60 min: 1/7 (50k read, 2k written); …\n", text, "a step's scores as it goes")
         self.assertIn("### long\n\n…\n", text)
         self.assertNotIn("### short\n\n…", text)
-        self.assertNotIn("…", Benchmarks._bench_details(self.me, "m", later, "no model"), "over: no gaps")
 
 
 def put(root, files):
@@ -203,11 +229,7 @@ class CodeNoteTest(unittest.TestCase):
         state = dict(WrittenTest.STATE, stories={"politics": dict(
             WrittenTest.STATE["stories"]["short"], words=0, thinking="models/benchmarks/m x/thinking/politics.md",
             thinking_words=9000, ended="length", limit=16384)})
-        me = types.SimpleNamespace(link=lambda path, shown=None: f"[[{shown}]]", model_link=lambda n: f"[[{n}]]")
-        me._bench_totals = lambda s: Benchmarks._bench_totals(me, s)
-        me._bench_rates = Benchmarks._bench_rates
-        me._code_link = lambda folder: os.path.basename(folder)
-        text = Benchmarks._bench_details(me, "m", state, None)
+        text = "\n".join(Writer()._bench_details(state))
         self.assertIn("It thought first: [[models/benchmarks/m x/thinking/politics|what it thought]], 9000 words.", text)
         self.assertIn("**It stopped at `Max tokens` (16384) before it ended on its own**: all of it went on thinking, "
                       "and the story is empty.", text)
@@ -260,48 +282,42 @@ class PicturesTest(unittest.TestCase):
             self.assertTrue(all(p["checks"] and p["prompt"] and p["size"] and p["tests"] for p in found))
             self.assertEqual([p["name"] for p in found if p["improve"]], ["waving"])
 
+    def shot(self, seed, **more):
+        return {"seed": seed, "file": f"p/{seed}.png", "text": "a cat", "seconds": 20.0 * seed, "sampling": 26.0, "decoding": 1.0,
+                "steps": 26, "size": "832x1216", "made": None, **more}
+
+    def state(self, kind="image", **more):
+        return {"kind": kind, "model": "pony", "stamp": "2026-12-17 16.59", "suite": 1, "worked": 0, "done": True, "home": "h",
+                "failed": {}, "tries": {}, "settings": {}, "waits": {}, "rewrites": {}, "improved": {}, "pictures": {}, **more}
+
     def test_a_run_where_some_could_not_be_made_says_so_in_its_row_and_details(self):
-        drawn = {"files": ["p/a.png", "p/b.png"], "text": "a cat", "seconds": [40.0, 20.0],
-                 "sampling": [26.0, 26.0], "decoding": [1.0, 1.0], "steps": 26, "size": "832x1216"}
-        state = {"kind": "image", "stamp": "2026-12-17 16.59", "suite": 1, "began": 0,
-                 "rewrites": {"cat": {"text": None, "problem": "x"}},
-                 "pictures": {"cat|written": drawn,
-                              "dog|written": {"files": [], "error": "ComfyUI failed: KSampler: OOM", "text": "a dog"},
-                              "cat|improve": {"hands": {"error": "no pose tracer"}}}}
-        me = types.SimpleNamespace(link=lambda path, shown=None: f"[[{shown}]]", model_link=lambda n: f"[[{n}]]")
-        for name in ("_picture_tally", "_picture_mean", "_picture_failures", "_picture_by_test", "_picture_kept",
-                     "_picture_guides"):
-            setattr(me, name, getattr(PictureBenchmarks, name))
-        row = PictureBenchmarks.picture_row(me, state, "d/results.md", None)
+        state = self.state(pictures={"cat|written": [self.shot(1), self.shot(2)]},
+                           failed={"dog|written|1": "ComfyUI failed: KSampler: OOM", "dog|written|2": "ComfyUI failed: KSampler: OOM",
+                                   "cat|hands": "no pose tracer"})
+        row = Writer().picture_row(state, "d/results.md")
         self.assertTrue(row.startswith("| 2026-12-17 16.59 | 1, 2 failed | 30.0 s | 1.0 s | could not | - |"), row)
-        text = PictureBenchmarks.picture_details(me, "pony", state, None)
+        text = "\n".join(Writer().picture_details(state))
         self.assertIn("**2 could not be made**", text)
-        # One begun before the guide was kept with it: nothing to show, and no harm.
-        plan = [{"name": "owl", "tests": "", "checks": [], "keeps": [], "change": "", "improve": {}, "text": "an owl", "files": {
-            "written": ["p/o.png"], "rewritten": ["p/o2.png"]}}]
-        me._picture_awaited = lambda *_: []
-        self.assertNotIn("[!quote]", PictureBenchmarks.picture_details(
-            me, "pony", dict(state, writer="w", plan=plan), None, now="**Waiting.**"))
-        self.assertIn("`dog` as written; `cat` hands", text)
-        self.assertIn("It could not be drawn: ComfyUI failed: KSampler: OOM", text)
+        self.assertIn("`cat` Fix hands; `dog` as written", text)
+        self.assertIn("Seeds 1, 2 as written could not be made: ComfyUI failed: KSampler: OOM", text)
         self.assertNotIn("tried again", text)
-        text = PictureBenchmarks.picture_details(me, "pony", dict(state, again=["dog|written", "cat|improve"]), None, now="**Running.**")
-        self.assertIn("KSampler: OOM\n\nIt is tried again after everything else.\n", text)
+        self.assertNotIn("[!quote]", text)
+        dog = {"name": "dog", "prompt": "a dog", "tests": "", "checks": [], "keeps": [], "change": None, "picture": None}
+        text = "\n".join(Writer(([dog, dict(dog, name="cat")], left("dog|written|1", "dog|written|2", "cat|hands"))).picture_details(
+            state, "**Running.**"))
+        self.assertIn("**As written**: `a dog`\n\nSeeds 1, 2 as written could not be made: ComfyUI failed: KSampler: OOM\n\n"
+                      "It is tried again after everything else.\n", text)
         self.assertIn("Fix hands could not run: no pose tracer\n\nIt is tried again after everything else.\n", text)
-        # Tried again: those failed, still to be made, and not tried again already.
-        plan = [{"name": n, "files": {"written": []}, "improve": {"hands": "p"} if n == "cat" else {}} for n in ("cat", "dog")]
-        self.assertEqual(PictureBenchmarks._picture_again(PictureBenchmarks, dict(state, plan=plan)), ["dog|written", "cat|improve"])
-        self.assertEqual(PictureBenchmarks._picture_again(PictureBenchmarks, dict(state, plan=plan, retried=["dog|written"])),
-                         ["cat|improve"])
-        self.assertEqual(PictureBenchmarks._picture_again(PictureBenchmarks, dict(state, plan=plan[:1])), ["cat|improve"],
-                         "a prompt since taken away stays as it was")
-        # Stopped between a picture that failed and its Fix hands, which then had no picture: both are to do again.
-        me._picture_failed, me._bench_progress = PictureBenchmarks._picture_failed, lambda _: None
-        failed = {"again": ["cat|written"], "pictures": {"cat|written": {"error": "OOM"}, "dog|written": drawn,
-                                                         "cat|improve": {"error": "there was no picture to improve"}}}
-        self.assertTrue(PictureBenchmarks._picture_forget_failed(me, failed))
-        self.assertEqual(failed, {"again": [], "retried": ["cat|written"], "pictures": {"dog|written": drawn}})
-        self.assertFalse(PictureBenchmarks._picture_forget_failed(me, failed), "nothing more")
+
+    def test_pictures_made_alike_are_shown_together_and_others_apart_with_what_was_different(self):
+        state = self.state(settings={"a": {"Steps": "26"}, "b": {"Steps": "30", "Prefix": "best"}}, pictures={"cat|written": [
+            self.shot(1, settings="a"), self.shot(2, settings="a"), self.shot(3, settings="b", steps=30), self.shot(4, settings="a", text="A cat.")]})
+        text = "\n".join(Writer().picture_details(state))
+        self.assertIn("**As written**, seeds 1, 2: `a cat`\n\n![[p/1.png|300]] ![[p/2.png|300]]\n", text)
+        self.assertIn("**As written**, seed 3: `a cat`\n\n![[p/3.png|300]]\n", text)
+        self.assertIn("Made after the model's settings changed: `Prefix: best` (none before), `Steps: 30` (26 before).", text)
+        self.assertIn("**As written**, seed 4: `A cat.`", text)
+        self.assertEqual(benchmark_page.media_links(text), {f"cat|written|{n}": f"p/{n}.png" for n in (1, 2, 3, 4)})
 
     def test_the_default_edits_come_with_their_pictures_and_each_says_what_it_should_change(self):
         with tempfile.TemporaryDirectory() as root:
@@ -353,11 +369,10 @@ class PicturesTest(unittest.TestCase):
 
     def test_the_summary_groups_every_check_by_what_its_prompt_tests(self):
         state = {"pictures": {
-            "three|written": {"tests": "counting", "checks": [[True], [False]]},
-            "seven|written": {"tests": "counting", "checks": [[False], [False]]},
-            "three|rewritten": {"tests": "counting", "checks": [[True], [True]]},
-            "snow|written": {"tests": None, "checks": [[True]], "keeps": [[True, False]]},
-            "three|improve": {"hands": {"seconds": 3}}}}
+            "three|written": [{"tests": "counting", "checks": [True]}, {"tests": "counting", "checks": [False]}],
+            "seven|written": [{"tests": "counting", "checks": [False]}, {"tests": "counting", "checks": [False]}],
+            "three|rewritten": [{"tests": "counting", "checks": [True]}, {"tests": "counting", "checks": [True]}],
+            "snow|written": [{"tests": None, "checks": [True], "keeps": [True, False]}, {"tests": None}]}}
         found = PictureBenchmarks._picture_by_test(state)
         self.assertEqual(found, {"counting": {"written": (1, 4), "rewritten": (2, 2)}, "snow": {"written": (2, 3)}})
 
@@ -374,6 +389,56 @@ class PicturesTest(unittest.TestCase):
         prompt_writer.rewrite_prompt(lambda m: asked.append(m) or "x, y, z, w", "Pony: score tags first", "A cat")
         self.assertIn("Pony: score tags first", asked[0][1]["content"])
         self.assertIn("A cat", asked[0][1]["content"])
+
+
+class PageTest(unittest.TestCase):
+    """The owner's part of a results note, and what is read back from it (benchmark_page.py)."""
+
+    def test_the_boxes_and_the_notes_are_read_back_whatever_is_written_in_them(self):
+        page = "\n".join(benchmark_page.top("m", "2026-12-17 16.59", "Said.", True, False, "") + ["Suite version 1, seed 1."])
+        self.assertEqual(benchmark_page.title(page), ("m", "2026-12-17 16.59"))
+        self.assertEqual(benchmark_page.read_top(page), {"frozen": False, "make": False, "notes": ""})
+        notes = "First.\n\n## A heading of mine\n\n- [x] Freeze Benchmark, I wrote\n- [ ] Make them now?"
+        page = "\n".join(benchmark_page.top("m", "2026-12-17 16.59", "Said.", True, True, notes) + ["Suite version 1, seed 1."])
+        page = page.replace("- [ ] Make them now\n", "- [X] Make them now\n", 1)
+        self.assertEqual(benchmark_page.read_top(page), {"frozen": True, "make": True, "notes": notes})
+        # The end line taken out, or the heading: what is written is still the owner's.
+        self.assertEqual(benchmark_page.read_top(page.replace(benchmark_page.NOTES_END, ""))["notes"], notes)
+        self.assertEqual(benchmark_page.read_top(page.replace("## Notes\n", "", 1))["notes"], notes)
+        self.assertIsNone(benchmark_page.read_top("# Benchmark of m, 2026-12-17 16.59\n\nSuite version 1, seed 1.\n")["frozen"])
+
+    def test_times_are_said_by_day_and_how_long_roughly(self):
+        at = lambda said: __import__("time").mktime(__import__("time").strptime(said, "%Y-%m-%d %H:%M"))
+        self.assertEqual(benchmark_page.when([at("2026-12-17 17:03"), at("2026-12-17 17:03"), None, at("2026-12-17 17:04"), at("2027-03-01 09:12")]),
+                         "2026-12-17 at 17:03, 17:04; 2027-03-01 at 09:12")
+        self.assertEqual([benchmark_page.about(s) for s in (3, 600, 5400, 9000, 200000)],
+                         ["about a minute", "about 10 minutes", "about 1.5 hours", "about 2.5 hours", "about 2.3 days"])
+
+
+class CutOffTest(unittest.TestCase):
+    """A run cut off by something other than its model is no result; one its model ended, however badly, is."""
+
+    def why(self, calls, code=0, **files):
+        with tempfile.TemporaryDirectory() as run:
+            put(run, {"model-calls.jsonl": "".join(__import__("json").dumps(c) + "\n" for c in calls)})
+            put(run, {name.replace("_", "-"): text for name, text in files.items()})
+            return grading.cut_off(run, code)
+
+    def test_what_is_a_result_and_what_is_tried_again(self):
+        well, broke = {"status": 200, "completion_tokens": 5}, {"status": 200, "completion_tokens": None}
+        for calls, code in (([well], 0), ([well, {"status": "too long"}], 0), ([well, {"status": "closed by the harness"}], 0),
+                            ([broke, broke], 0), ([{"status": 500}, well], 0)):
+            self.assertIsNone(self.why(calls, code), calls)
+        self.assertIsNone(self.why([well, {"status": 500}], 1, **{"finished.txt": ""}), "it had finished")
+        self.assertIsNone(self.why([well], 1, **{"stopped_as_stuck.txt": "the same call 12 times"}), "the model's own doing")
+        for calls, code, files, said in (([], 0, {}, "the model answered no request"),
+                                         ([{"status": 500}], 0, {}, "answered no request (its last answer: 500)"),
+                                         ([well, {"status": 500}], 0, {}, "an error (HTTP 500)"),
+                                         ([well, {"status": "model server unreachable"}], 0, {}, "model server unreachable"),
+                                         ([well, broke], 0, {}, "broke off part way"),
+                                         ([well], 75, {"stopped_by_memory.txt": "2 GB left"}, "short of memory: 2 GB left"),
+                                         ([well], 7, {"agent.err": "Traceback: x"}, "exit 7: Traceback: x")):
+            self.assertIn(said, self.why(calls, code, **files))
 
 
 if __name__ == "__main__":

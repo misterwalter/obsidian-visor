@@ -61,6 +61,7 @@ import server_note  # noqa: E402
 import schedule  # noqa: E402
 import settings  # noqa: E402
 # The Dispatcher's parts, and the names used here or reached through dispatch.
+from dispatcher.benchmark_runs import BenchmarkRuns  # noqa: E402
 from dispatcher.benchmarks import Benchmarks  # noqa: E402
 from dispatcher.board_time import BoardTime  # noqa: E402
 from dispatcher.chats import Chats  # noqa: E402
@@ -106,8 +107,8 @@ SHARED_UMASK = 0o002
 PAUSED = "waiting: paused in VISOR.md, taking no new notes"
 
 
-class Dispatcher(Config, Stopping, ModelNotes, OwnOllama, ToolNotes, Benchmarks, PictureBenchmarks, Galleries, Rounds, Chats, Games, Operas, BoardTime, Subjobs, MediaJobs, Looks,
-                 Repeats, Status, Server, Logs):
+class Dispatcher(Config, Stopping, ModelNotes, OwnOllama, ToolNotes, Benchmarks, BenchmarkRuns, PictureBenchmarks, Galleries, Rounds,
+                 Chats, Games, Operas, BoardTime, Subjobs, MediaJobs, Looks, Repeats, Status, Server, Logs):
     """Visor: one of these takes the notes and runs what they ask, one at a time (once, serve). Each
     part is a class of its own in dispatcher/; their methods share this object's settings and state."""
 
@@ -182,6 +183,7 @@ class Dispatcher(Config, Stopping, ModelNotes, OwnOllama, ToolNotes, Benchmarks,
             self._upkeep(self.move_old_benchmarks)  # once; to be taken out
             self._upkeep(self.sync_benchmark_code)
             self._upkeep(self.sync_benchmark_prompts)
+            self._upkeep(self.sync_benchmarks)
             self._upkeep(self.sync_tools)
             self._upkeep(self.sync_panels)
             self._upkeep(self.sync_characters)

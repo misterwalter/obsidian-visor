@@ -110,7 +110,7 @@ class Status:
         they asked for; then subjobs; then scheduled work due; then idle work. Within scheduled and idle work,
         what ran longest ago goes first; a game's memory goes before other idle work, unless it was cancelled:
         then it waits its turn as that does. Each is a dict:
-        what ("note", "turn", "subjob", "memory"), class ("yours", "subjob", "scheduled", "idle"),
+        what ("note", "turn", "subjob", "memory", "benchmark"...), class ("yours", "subjob", "scheduled", "idle"),
         target (a note's path, or a subjob), game (a game's name), how, ready, why (when not ready),
         said (how STATUS.md names it)."""
         def item(what, class_, target, said, ready=True, why="", last="", **more):
@@ -163,8 +163,8 @@ class Status:
                      game=name, last=cancelled))
         items += sorted(later[SCHEDULED], key=lambda i: i["last"])
         idle = memories + sorted(later[IDLE], key=lambda i: i["last"])
-        for asked in self.benchmarks_asked():
-            idle.append(item("benchmark", IDLE, asked, f"{self.model_link(asked)}, its benchmark", how=IDLE))
+        for work in self.benchmark_queue():
+            idle.append(item("benchmark", IDLE, work["model"], work["said"], how=IDLE, run=work["run"]))
         if self._inbox_waiting():
             # A note in inbox/ still settling stops an idle run the moment it starts: so none starts, only to be
             # cut off, one after another, until the note is taken.
@@ -195,7 +195,7 @@ class Status:
                 elif what == "opera":
                     message = self.opera_step(work["game"], target, work.get("power"))
                 elif what == "benchmark":
-                    message = self.run_benchmark(target)
+                    message = self.run_benchmark(target, work.get("run"))
                 else:
                     message = self.run_subjob(target)
         except Exception:

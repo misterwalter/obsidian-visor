@@ -607,6 +607,19 @@ class MediaTest(unittest.TestCase):
         self.assertEqual(video["strength"], 0.0)
         self.assertNotIn("control_video", video)
 
+    def test_every_frame_of_a_clip_is_had_from_its_job_or_read_back_from_the_clip(self):
+        self.video_weights()
+        (clip,) = media.video(self.settings, {"prompt": "a lantern drifts up", "seconds": "1"}, self.job)["files"]
+        beside = media.clip_frames(self.settings, clip, self.job)
+        self.assertEqual((len(beside), os.path.basename(os.path.dirname(beside[0]))), (25, "clip-1-frames"))
+        kept = os.path.join(self.tmp.name, "kept, by its name.mp4")
+        shutil.copyfile(clip, kept)
+        read = media.clip_frames(self.settings, kept, self.job)
+        self.assertEqual(len(read), 25)
+        self.assertTrue(read[0].startswith(os.path.join(self.job, "clip-frames")), "in the job's folder, which goes with it")
+        with self.assertRaisesRegex(media.MediaError, "the clip `gone.mp4` was not found"):
+            media.clip_frames(self.settings, os.path.join(self.tmp.name, "gone.mp4"), self.job)
+
     def test_a_clip_follows_on_from_a_video_s_last_frame(self):
         self.video_weights()
         before = os.path.join(self.tmp.name, "before.mp4")
@@ -842,10 +855,11 @@ class MediaTest(unittest.TestCase):
         reference = os.path.join(self.tmp.name, "mara.jpg")
         for path in drawn + [reference]:
             self.write(path, "png")
-        made = []
+        made, ready = [], []
         result = media.edit(self.settings, {"prompt": "make them look like picture 2", "seed": "5"},
                             drawn[:1] + [reference], self.job, on_image=lambda path, seed, n: made.append((seed, n)),
-                            each=drawn)
+                            each=drawn, on_ready=lambda seconds: ready.append((seconds > 0, len(made))))
+        self.assertEqual(ready, [(True, 0)], "once, as ComfyUI is up and before anything is made")
         self.assertEqual(len(result["files"]), 3)
         self.assertEqual(made, [(5, 1), (5, 2), (5, 3)], "one seed, each picture in turn")
         graphs = [json.loads(line) for line in open(os.path.join(self.job, "graphs.jsonl"))]

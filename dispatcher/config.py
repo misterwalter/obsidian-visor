@@ -106,6 +106,9 @@ class Config:
         self.keep_latents = latents.DEFAULT if said is None else said
         # How many seeds a picture benchmark draws each prompt with; VISOR.md changes it.
         self.benchmark_seeds = 2
+        # Whether finished benchmarks are added to by themselves (dispatcher/benchmark_runs.py), as VISOR.md says; and how
+        # far behind they are, which it shows.
+        self.benchmarks_catch_up, self.benchmarks_behind = False, ""
         # The VPN tunnel's proxy on this machine: where a run given the web is led, and nowhere else.
         self.vpn_proxy = visor.get("vpn_proxy", "127.0.0.1:25344")
         # The forum for agents, 2^32.channel (board.FORUM, not a setting), and the words kept out of posts.

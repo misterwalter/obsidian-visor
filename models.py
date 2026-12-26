@@ -77,8 +77,8 @@ SWITCHES = {"thinks": "it can think before it answers: a note asks it to with `T
             "default": "a note that names no model of this kind gets this one",
             "fetch": "visor downloads what is missing, one download at a time, even while a job runs",
             "delete": "visor deletes it from this server when it is next idle, and keeps this note",
-            "benchmark": "visor tests it when it is next idle, adds the result under `## Benchmarks` below, and "
-                         "unticks this"}
+            "benchmark": "visor begins a new benchmark of it when it is next idle, unticks this, and adds the result under "
+                         "`## Benchmarks` below"}
 
 # Each kind of model, and its lines: (name, what it stands at when the note leaves it out).
 # "On this server" is visor's to write: what it found.
@@ -203,8 +203,9 @@ ROWS = {
         ("`Benchmark`, a box", "Ticked: visor tests the model when it is next idle: it writes the stories "
                                "of the prompts in `models/benchmarks/text to text/`, and builds a small story reader in "
                                "steps, graded by tests it does not see. The result is a row under `## Benchmarks`, "
-                               "with the date, and a link to the details. Then it unticks the box. About an hour, "
-                               "with the model and its server to itself ([Benchmarks](docs/benchmarks.md)).",
+                               "with the date, and a link to the details. The box is unticked as it begins: each tick is "
+                               "a new benchmark. About an hour, with the model and its server to itself "
+                               "([Benchmarks](docs/benchmarks.md)).",
          "Unticked")],
     "image": [
         ("`File:`", "The model's file, in the models folder's `checkpoints/` (Chroma's and AuraFlow's in `diffusion_models/`).", ""),
@@ -229,9 +230,8 @@ ROWS = {
                                "as written and as the Prompt writer rewrites it for this model's prompt guide, and "
                                "fast too if it has a fast mode; each is timed, and Fix hands and Finish on one. The "
                                "pictures are for you to judge: nothing checks them. The result is a row under "
-                               "`## Benchmarks`, with a link to the pictures. Then it unticks the box. Hours, on a "
-                               "processor "
-                               "([Benchmarks](docs/benchmarks.md)).", "Unticked")],
+                               "`## Benchmarks`, with a link to the pictures. The box is unticked as it begins: each tick "
+                               "is a new benchmark. Hours, on a processor ([Benchmarks](docs/benchmarks.md)).", "Unticked")],
     "lora": [
         ("`File:`", "The LoRA's file, in the models folder's `loras/`.", ""),
         ("`Family:`", f"The image models it adds onto: {', '.join(FAMILIES)}.", "sdxl"),
@@ -261,8 +261,8 @@ ROWS = {
                                "as written and as the Prompt writer rewrites it for this model's prompt guide, and "
                                "fast too if it has a fast LoRA; the vision model answers each edit's `Check:` questions, "
                                "and how much of the picture changed is measured. "
-                               "The result is a row under `## Benchmarks`, with a link to the pictures. Then it unticks "
-                               "the box ([Benchmarks](docs/benchmarks.md)).", "Unticked")],
+                               "The result is a row under `## Benchmarks`, with a link to the pictures. The box is unticked "
+                               "as it begins: each tick is a new benchmark ([Benchmarks](docs/benchmarks.md)).", "Unticked")],
     "video": [
         ("`File:`", "The model's file, in the models folder's `checkpoints/`.", ""),
         ("`Family:`", f"What kind of model it is: {', '.join(VIDEO_FAMILIES)}.", "wan"),
@@ -281,7 +281,8 @@ ROWS = {
                                "vision model answers each prompt's `Check:` questions of the last frame and `Keep:` "
                                "questions of the first, middle and last, "
                                "and how much the clip moves is measured. The result is a row under `## Benchmarks`, "
-                               "with a link to the clips. Then it unticks the box ([Benchmarks](docs/benchmarks.md)).",
+                               "with a link to the clips. The box is unticked as it begins: each tick is a new benchmark "
+                               "([Benchmarks](docs/benchmarks.md)).",
          "Unticked")],
     "decoder": [
         ("`SD15:`, `SDXL:`, `Chroma:`", f"The decoder for an image model of that family: a tiny one, {', '.join('`' + n + '`' for n in APPROX)} "

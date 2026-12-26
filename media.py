@@ -1346,6 +1346,10 @@ class comfy_server:
         self.started_in = time.time() - began
         return self
 
+    def alive(self):
+        """Whether ComfyUI still runs: a drawing that failed may have ended it."""
+        return self.server is not None and self.server.poll() is None
+
     def _until_it_answers(self):
         job = self.job
         while True:  # starting ComfyUI loads Python and PyTorch: up to a few minutes
@@ -1647,6 +1651,24 @@ def last_frame(settings, video, job):
     return made
 
 
+def clip_frames(settings, clip, job):
+    """Every frame of a clip, as pictures, in order: those it was made from, while its job's folder has them
+    (_frames_to_mp4), else read from the clip into the job folder."""
+    folder = os.path.splitext(clip)[0] + "-frames"
+    if not os.path.isdir(folder):
+        if not os.path.isfile(clip):
+            raise MediaError(f"the clip `{os.path.basename(clip)}` was not found.")
+        folder, source = os.path.join(job, "clip-frames"), "clip" + os.path.splitext(clip)[1].lower()
+        os.makedirs(folder, exist_ok=True)
+        shutil.copyfile(clip, os.path.join(job, source))
+        walled(settings, job, [], ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", source,
+                                   os.path.join("clip-frames", "%05d.png")])
+    frames = sorted(os.path.join(folder, name) for name in os.listdir(folder))
+    if not frames:
+        raise MediaError(f"no frame could be read from `{os.path.basename(clip)}`.")
+    return frames
+
+
 def _frames_to_mp4(settings, job, frames, fps, name):
     """A clip from the frames ComfyUI saved, in order: an MP4 any player shows, in the job folder."""
     folder = os.path.join(job, name + "-frames")
@@ -1849,7 +1871,7 @@ def _edit_weights(settings, spec):
     return weights
 
 
-def edit(settings, options, pictures, job, on_image=None, each=None, plan=None):
+def edit(settings, options, pictures, job, on_image=None, each=None, plan=None, on_ready=None):
     """Edit pictures[0] by the note's instruction, going by up to two more pictures. Count:
     of them, from Seed: up. With each, a list of pictures, each of them edited in turn in place
     of pictures[0], by the same instruction and going by the same others (characters edited into
@@ -1857,7 +1879,8 @@ def edit(settings, options, pictures, job, on_image=None, each=None, plan=None):
     what the nth is, (prompt, its pictures) in place of the note's and pictures, or None when
     there are no more; so what the owner changes in the note while it runs counts from the next
     picture on. options' `size` and `redraw` (edit_scale, redraw) set how big the pictures are and how
-    much of picture 1 is drawn again. All on one start of ComfyUI, which loads the edit model once. on_image(path, seed, n) as each is done.
+    much of picture 1 is drawn again. All on one start of ComfyUI, which loads the edit model once. on_image(path, seed, n) as each is done;
+    on_ready(seconds) once ComfyUI is up.
     Returns {"files", "spec", "seeds"}."""
     first = plan(1) if plan else None
     if plan and first is None:
@@ -1900,6 +1923,8 @@ def edit(settings, options, pictures, job, on_image=None, each=None, plan=None):
         jobs = [(spec["prompt"], spec["seed"] + i, names) for i in range(spec["count"])]
     files, seeds = [], []
     with comfy_server(settings, job, dict(spec, weights=_edit_weights(settings, spec))) as comfy:
+        if on_ready:
+            on_ready(comfy.started_in)
         for n, (prompt, seed, these) in enumerate(jobs, start=1):
             if n > 1 and stopped(job):
                 break

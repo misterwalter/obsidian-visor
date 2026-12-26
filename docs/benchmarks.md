@@ -1,10 +1,13 @@
 # Benchmarks
 
 A language model's note has a `Benchmark` box. Tick it and visor tests that model when the server is idle,
-then adds a row to the table under `## Benchmarks` at the end of the note (date, suite version, results, a
-link to the details) and unticks the box. It takes about an hour or more on a processor, with the model to
-itself; it gives way to your own notes, and a step stopped for that is run again from its start. Cancelled in
-`STATUS.md`, its box is unticked, and ticked again it carries on from the step it was on.
+with a row in the table under `## Benchmarks` at the end of the note (date, suite version, results, a link to
+the details). The box is unticked as the benchmark begins: each tick is a new benchmark. It takes about an hour
+or more on a processor, with the model to itself; it gives way to your own notes, and a step stopped for that is
+run again from its start.
+
+A benchmark is never closed: prompts you write later can be added to it, and what failed can be tried again
+([Adding to a benchmark](#adding-to-a-benchmark)).
 
 It measures on several axes at once, because none says enough: tests passed, tokens read and written, time,
 how the score grows with time, and speed. Nothing is turned into one number.
@@ -47,14 +50,14 @@ in every request), so the same model and settings should repeat, but one run of 
 
 Every kind of benchmark writes `results.md`, in the run's folder, as soon as it begins, with everything it will have:
 what is still to come shows as `…`, and a picture or clip under the name it will have, as a missing file until it is
-made. Left open, it fills in as the run goes, a picture at a time. Its first line says whether the run is going,
-waiting for your own work, or cancelled, and is gone when the run is over (`_bench_report` in
-`dispatcher/benchmarks.py`, from the plan each kind makes at its start).
+made. Left open, it fills in as the run goes, a picture at a time. Its top says how the benchmark stands: running,
+waiting for its turn, or finished, and then what could still be added to it, with about how long that would take.
+Everything in it says when it was made.
 
-A picture, edit or clip that could not be made says why in its place, and the run goes on. When a benchmark that was
-stopped carries on, it is tried again, on a ComfyUI started afresh, after everything not made yet: once, so that one
-that always fails cannot take up all the time between your own notes. Cancel the benchmark and tick its box again, and
-it is tried once more. Fix hands and Finish go the same way.
+Under that are its two boxes and `## Notes`, which is yours: write in it down to the line that says where your
+notes end, and visor keeps it as you left it. While you write, visor leaves the file alone, until a minute after
+your last change. The rest of the file it writes afresh each time something is made, so anything you write there is
+lost.
 
 The row on the note says how it went at a glance. A language model's `results.md` has, for each step: its own
 tests, what it kept of the earlier steps (a later step can break an earlier one), minutes, how it ended, tokens
@@ -74,11 +77,59 @@ under `models/benchmarks/` is read as naming a model, so code there is never tak
 The hidden tests are public in the repository, so a future model may have seen them. If a model ever does
 suspiciously well, a new suite version with new steps starts a new column: the row says which version it ran.
 
+## Adding to a benchmark
+
+This is the same for every kind of model.
+
+**What can be added.** A benchmark is behind when there is something it could make and has not:
+
+- a prompt note added since, known by its name. Changing a prompt's words asks for nothing, nor does changing the
+  model's prompt guide or `VISOR.md`'s Prompt writer; renaming a prompt makes it a new one. One you delete is not
+  made again, and what was made of it stays;
+- more seeds, when `Benchmark seeds` is raised. Lowered, nothing is taken away: the seeds beyond it stay, and are not
+  made again if you delete them;
+- what failed;
+- a picture, clip or story whose file is gone. If a link leads to any file of the right kind, that counts as the one
+  made, so you can move them, rename them, or put another in its place;
+- a version that was not possible then and is now, as the rewritten ones are once the model has a prompt guide.
+
+For a language model the stories are added to; its coding steps, once run, are not run again.
+
+**When it is made.** Tick `Make them now` in `results.md`: it works on any benchmark, once, even a frozen one. Or
+tick `Benchmarks catch up` in `VISOR.md` (off to begin with), and visor does it by itself when it has no other idle
+work, an hour after your last change, for each model's newest benchmark. `VISOR.md` says how many are behind and about
+how many hours that is. Benchmarks you asked for go first, one already begun before a new one; then those catching
+up, the quickest first.
+
+What is added is made with the prompt, the guide, the Prompt writer and the model's settings of now, and shows the
+words it was made from; made with other settings than the rest, it says which. The benchmark's row on the model's note
+is brought up to date in its place, and `Hours` counts only the time spent working.
+
+**Failures.** What fails is tried again three times, after everything else (a coding step at once, as the next ones
+build on it; pictures each time on a ComfyUI started afresh). If it still fails, visor freezes the benchmark and says
+why in its notes. A failure is trouble with the tools: the model server or ComfyUI answering with an error, not
+starting, or cutting something off part way. A result you may not like is no failure, and is never made again: a bad
+picture, a story that is a refusal, an answer that ran out of `Max tokens`, a step whose tests do not pass or that
+visor stopped as stuck.
+
+**Freezing.** Tick `Freeze Benchmark` in `results.md` and visor does nothing more for that benchmark by itself. One
+that is running finishes the picture, clip, story or step it is on, then stops. Untick it, and what is left goes back
+in the queue, what failed with its tries afresh. Only you unfreeze one, whether you or visor froze it.
+
+**Cancelling** in `STATUS.md` only stops what is running: the benchmark goes to the back of the queue, and with
+nothing else waiting it goes on at once. To have it stay stopped, freeze it first.
+
+Benchmarks from before visor could add to them are taken in as they are: what they made and when is read from their
+`results.md` and the dates of their files.
+
 ## Files
 
 `suite/` is the fixed material, `grading.py` prepares a step and grades it, `dispatcher/benchmarks.py` is the
-job. `visor-run.sh --prepared DIR` starts a round in a copy of a folder and keeps it afterwards; `_run` in
-`dispatcher/rounds.py` takes the snapshots' minutes and what to do at each. Tests: `test_grading.py`.
+job, `dispatcher/benchmark_runs.py` the record of each benchmark (kept in the state folder), what is left of it and
+which runs next, and `benchmark_page.py` reads and writes the top of `results.md`. `visor-run.sh --prepared DIR`
+starts a round in a copy of a folder and keeps it afterwards; `_run` in `dispatcher/rounds.py` takes the snapshots'
+minutes and what to do at each. Tests: `test_grading.py`, `test_benchmarks.py`, and `test_benchmark_runs.py` for a
+benchmark's life: begun, stopped, frozen, tried again, added to.
 
 ## Image models
 
@@ -90,8 +141,8 @@ model, as many as `Benchmark seeds` in `VISOR.md` says (2):
 - **As written**, at full quality.
 - **Rewritten** by `VISOR.md`'s Prompt writer for the model's `## Prompt guide` (`prompt_writer.rewrite_prompt`),
   at full quality: whether the rewrite helps the model follow a prompt. Left out, and said why, when there is no
-  writer, the note has no guide or the writer failed; a benchmark that was stopped tries those again when it carries
-  on, with the guide and the writer of then. The guide, folded, exactly as the writer was given it, the rewritten
+  writer, the note has no guide or the writer's answer could not be used. The guide, folded, exactly as the writer was
+  given it, the rewritten
   prompt and the time it took are in the details. Every prompt is rewritten first, before anything is drawn, so the
   writer is loaded once and has the memory to itself; an edit or video model's benchmark does all the same.
 - **As written, fast**, when the model has a fast mode: what the speed costs.
@@ -106,7 +157,8 @@ models are compared by eye. Every picture is decoded with the server's fast deco
 
 The row on the note: seconds a picture; seconds a sampling step; Fix hands and Finish; hours. `results.md` has every
 picture, side by side, with its prompt and its timings. One ComfyUI draws them all, so that the model is loaded once.
-The job is `dispatcher/picture_benchmarks.py`; tests are in `test_benchmarks.py` and `test_dispatch.py`.
+The job is `dispatcher/picture_benchmarks.py`; tests are in `test_benchmarks.py`, `test_benchmark_runs.py` and
+`test_dispatch.py`.
 
 ## Edit models
 

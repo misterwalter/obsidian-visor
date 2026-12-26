@@ -352,8 +352,10 @@ what it has so far:
 - a turn you asked for in a game keeps what was written, or with nothing
   written yet, gives your action back; a turn in Opera counts if the character
   had played, and else is taken again;
-- a benchmark's box is unticked. Ticked again, it carries on from where it was,
-  unless another model's benchmark was begun meanwhile.
+- a benchmark goes to the back of the queue and goes on from where it was when
+  its turn comes, which is at once with nothing else waiting. To have it stay
+  stopped, tick **Freeze Benchmark** in its `results.md` first
+  ([Benchmarks](benchmarks.md#adding-to-a-benchmark)).
 
 No job has a time limit: it takes as long as it takes, and one that is stuck runs
 until you cancel it, with the rest of the queue waiting behind it. Downloads are

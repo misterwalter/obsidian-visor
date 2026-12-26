@@ -8,7 +8,8 @@ tool (killed, media.stop). What is being stopped never has to ask whether it sho
 
 A cancelled job is handled as it is when it ends: a note goes where its kind goes, to output/ or back to scheduled/ or
 idle/, with what the job had; repeating work waits for its next time, or at the end of the line; and what was still to
-be made is not made. Only a benchmark is kept unfinished: its box is unticked, and ticked again, it carries on.
+be made is not made. Only a benchmark is kept unfinished: it goes to the back of the queue, and goes on when its turn
+comes again, unless the owner froze it (dispatcher/benchmark_runs.py).
 """
 
 import contextlib
@@ -110,7 +111,7 @@ class Stopping:
         if ticked or self.stop.why == CANCELLED:
             return ["", "**Cancelling it**, as you asked."]
         return ["", f"- [ ] {BUTTON}", "", "Tick it, and the job stops as soon as visor sees it. It is then handled as "
-                "if it had ended by itself, with what it has so far, and the queue goes on."]
+                "if it had ended by itself, with what it has so far, and the queue goes on." + self._bench_cancel_said()]
 
     @contextlib.contextmanager
     def _stops_when(self, reason):

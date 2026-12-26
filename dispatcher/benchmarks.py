@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """A model's benchmark: the job a ticked `Benchmark` box queues. This is a language model's; an image model's is
-dispatcher/picture_benchmarks.py, queued, run and written up through the same steps here.
+dispatcher/picture_benchmarks.py, queued, run and written up through the same steps here. What was made and what is still
+to be is kept and worked out in dispatcher/benchmark_runs.py, for every kind alike.
 
 It runs when the server is idle (work_queue, run_work), with the model to itself, and gives way to the owner's work:
-a step stopped for that is run again from its start, and what was done before it is kept (`benchmark.json` in the state
-folder). Its results note is there in full from the start, and fills in as it goes (_bench_report). What it does, in order (grading.py has what is fixed):
+a step stopped for that is run again from its start, and what was done before it is kept. Its results note is there in
+full from the start, and fills in as it goes (_bench_report). What it does, in order (grading.py has what is fixed):
 
 0. Times reading and writing with Ollama's own counts: one long prompt, three times (cold, warm, warm again).
 1. Writes the story of each prompt note in `models/benchmarks/text to text/` straight from Ollama, timing the reading
@@ -15,8 +16,9 @@ folder). Its results note is there in full from the start, and fills in as it go
 3. Asks questions about the finished reference reader (a read-only round), and checks that the model's own reader
    opens its own stories.
 
-At the end the owner has `models/benchmarks/text to text/<model> <date>/` (the details, the stories, each step's code) and a row
-under `## Benchmarks` on the model's note, and the box is unticked.
+The box is unticked as it begins. At the end the owner has `models/benchmarks/text to text/<model> <date>/` (the details,
+the stories, each step's code) and a row under `## Benchmarks` on the model's note, which is written afresh when more is
+added later. Only stories are ever added: the steps are the same for every model.
 """
 
 import json
@@ -25,11 +27,13 @@ import re
 import shutil
 import time
 
+import benchmark_page
 import game
 import grading
 import media
 import models
 from dispatcher import picture_benchmarks
+from dispatcher.benchmark_runs import FROZEN, RETRIES
 from dispatcher.notes import CANCELLED, HARNESS, slug, write_file
 from dispatcher.picture_benchmarks import GAP
 
@@ -66,36 +70,20 @@ class Benchmarks:
         """A kind of model's benchmarks: its prompts, and its runs."""
         return os.path.join(self.benchmark_folder(), KIND_FOLDERS[kind])
 
-    def _bench_path(self):
-        return os.path.join(self.state_dir, "benchmark.json")
-
-    def _bench_state(self):
-        try:
-            with open(self._bench_path(), encoding="utf-8") as f:
-                return json.load(f)
-        except (OSError, ValueError):
-            return None
-
-    def _bench_save(self, state):
-        if state is None:
-            try:
-                os.remove(self._bench_path())
-            except OSError:
-                pass
-            return
-        with open(self._bench_path() + ".part", "w", encoding="utf-8") as f:
-            json.dump(state, f, indent=1)
-        os.replace(self._bench_path() + ".part", self._bench_path())
-
     def benchmarks_asked(self):
-        """The models to benchmark, by name: the box ticked, nothing wrong with the note, left alone a while, and the
-        model on this server (in Ollama, or its files in the models folder). One already begun comes first."""
-        wanted = [(name, model) for name, (model, problems, path) in sorted(self.model_notes.items())
-                  if model and model["kind"] in models.BENCHMARKED and not problems and _asked(model)
-                  and not (model.get("delete") or "").lower() in models.YES
-                  and self.settled(path, "settle_settings")]
-        if not wanted:
-            return []  # nothing is asked: Ollama is not even asked what it has
+        """The models whose `Benchmark` box asks for a new benchmark, by name."""
+        return self.benchmarkable([name for name, (model, _, _) in self.model_notes.items()
+                                   if model and model["kind"] in models.BENCHMARKED and _asked(model)])
+
+    def benchmarkable(self, names):
+        """Those of these models a benchmark can run on now, in order: nothing wrong with the note, left alone a while,
+        and the model on this server (in Ollama, or its files in the models folder)."""
+        wanted = []
+        for name in sorted(names):
+            model, problems, path = self.model_notes.get(name) or (None, None, None)
+            if (model and model["kind"] in models.BENCHMARKED and not problems
+                    and not (model.get("delete") or "").lower() in models.YES and self.settled(path, "settle_settings")):
+                wanted.append((name, model))
         found = [name for name, model in wanted if model["kind"] == "image" and name in self.media.image_models
                  and not models.on_disk(models.image_spec(model), self.media.comfy_models)]
         found += [name for name, model in wanted if model["kind"] == "edit" and name in self.media.edit_models
@@ -103,15 +91,10 @@ class Benchmarks:
         found += [name for name, model in wanted if model["kind"] == "video" and name in self.media.video_models
                   and not models.video_missing(models.video_spec(model), self.media.comfy_models)]
         talking = [(name, model) for name, model in wanted if model["kind"] == "language"]
-        tags = self._in_ollama() if talking else None
+        tags = self._in_ollama() if talking else None  # with none wanted, Ollama is not even asked what it has
         if tags is not None:
             found += [name for name, model in talking if self._ollama_has(tags, model["ollama"])]
-        found.sort()
-        begun = (self._bench_state() or {}).get("model")
-        if begun in found:
-            found.remove(begun)
-            found.insert(0, begun)
-        return found
+        return sorted(found)
 
     # ── ONE-TIME MOVE, to be taken out in a later commit: benchmarks from before each kind had its folder ──
 
@@ -207,83 +190,84 @@ class Benchmarks:
 
     # ── The job ──
 
-    def run_benchmark(self, name):
-        """Run, or carry on, one model's benchmark, of whatever kind. Returns what to say in the log."""
-        kind, suite = self.model_notes[name][0]["kind"], grading.load()
-        pictures = kind in picture_benchmarks.FOLDERS
-        version = (suite["pictures"] if pictures else suite)["version"]
-        state = self._bench_state()
-        if (not state or state.get("model") != name or state.get("kind", "language") != kind
-                or state.get("suite") != version):
-            state = {"kind": kind, "model": name, "suite": version, "stamp": _stamp(), "began": time.time(),
-                     **({"rewrites": {}, "pictures": {}} if pictures else {"stories": {}, "steps": {}, "last": None})}
-            self.log(f"benchmark of {name}: starting, {'pictures ' if pictures else ''}suite version {version}")
+    def run_benchmark(self, name, run=None):
+        """Begin a new benchmark of a model, or go on with one of its benchmarks, `run`: make all that is left of it, of
+        whatever kind. Returns what to say in the log."""
+        state = self._bench_records()[run] if run else self._bench_begin(name)
+        self._bench_going, self._bench_clock = self._bench_run(state), time.time()
+        self._bench_by_hand = bool(state.get("asked") and state["frozen"])
+        if not state.get("going"):
+            state["tries"] = {}
+        state["going"] = True
+        for stood in ("cancelled", "stopped"):
+            state.pop(stood, None)
         home = self._bench_home(state)
         os.makedirs(home, exist_ok=True)
+        prompts = self._bench_prompts = self.benchmark_prompts(state["kind"])
         owner = os.path.basename(self.model_notes[name][2])
         running = self.load_state(owner)
         running["running"] = {"model": name, "round": "benchmark", "started": _stamp(), "doing": "benchmarking"}
         self.save_state(running)
-        said = failed = None
+        said = None
         try:
             self._unload_models()
             with self._stops_when(self._gives_way):
-                if pictures:
-                    self._picture_go(state, home, owner)
-                else:
-                    failed = self._bench_go(suite, state, home, owner)
+                (self._bench_go if state["kind"] == "language" else self._picture_go)(state, home, owner, prompts)
         except (game.Stopped, media.Stopped):
             said = self._bench_stopped(state, owner)
         finally:
             running = self.load_state(owner)
             running["running"] = None
             self.save_state(running)
-        self._upkeep(self.write_status)
-        return said or self._bench_end(state, failed)
+        said = said or self._bench_end(state, prompts)
+        self._bench_put_down(state)
+        return said
 
-    def _bench_home(self, state):
-        """The folder a run's results are kept in."""
-        return os.path.join(self.benchmark_kind_folder(state.get("kind", "language")), f"{state['model']} {state['stamp']}")
+    def _bench_begin(self, name):
+        """The record of a new benchmark, its folder and its note; and the box that asked for it unticked."""
+        note, problems, path = self.model_notes[name]
+        kind, suite = note["kind"], grading.load()
+        version = (suite if kind == "language" else suite["pictures"])["version"]
+        stamp, folder = _stamp(), self.benchmark_kind_folder(kind)
+        n = 1
+        while os.path.exists(os.path.join(folder, f"{name} {stamp}")):
+            n += 1
+            stamp = f"{_stamp()} ({n})"
+        state = self._bench_new(kind, name, stamp, version, home=self._bench_rel(os.path.join(folder, f"{name} {stamp}")))
+        os.makedirs(self._bench_home(state))
+        note["benchmark"] = "no"
+        self._write_model_note(name, note, problems, path)
+        self.log(f"benchmark of {name}: starting, {'' if kind == 'language' else 'pictures '}suite version {version}")
+        return state
+
+    def _bench_put_down(self, state):
+        """A benchmark no longer runs: its record kept, and the notes and the queue brought into step with it."""
+        self._bench_save(state)
+        self._bench_going = self._bench_clock = self._bench_prompts = None
+        self._upkeep(self.sync_benchmarks)
+        self._upkeep(self.write_status)
 
     def _bench_stopped(self, state, owner):
-        """A benchmark stopped part way: what it did is kept (_bench_state), and what it was doing is done again when it
-        carries on. That is after the owner's work, when it gave way to that; cancelled, its box is unticked, and it
-        carries on when that is ticked again, unless another model's benchmark was begun meanwhile."""
+        """A benchmark stopped part way: what it did is kept, and what it was doing is done again when it goes on. That is
+        after the owner's work, when it gave way to that; when its turn comes again, cancelled; and frozen, once the
+        owner unfreezes it."""
         name = state["model"]
-        doing = (self.load_state(owner).get("running") or {}).get("doing", "benchmarking")
+        doing = (self.load_state(owner).get("running") or {}).get("doing", "benchmarking").split(" — ")[0]
+        self._bench_heed(state)
         state.pop("snapshots", None)
-        if self.stop.why != CANCELLED:
-            self.go_on = True
-            self._bench_report(state, f"**Waiting.** It gave way to your work while {doing}; that is done again after.")
-            return f"{name}'s benchmark: gave way to your work while {doing}; that is done again after"
-        state.pop("retried", None)  # ticked again, what failed is tried again
-        self._bench_save(state)
-        self._bench_report(state, f"**Cancelled** while {doing}. Tick `Benchmark` on {self.model_link(name)} again, and it "
-                                  "carries on there, unless another model's benchmark was begun meanwhile.")
-        found = self.model_notes.get(name)
-        if found and found[0]:
-            note, problems, path = found
-            self._write_model_note(name, dict(note, benchmark="no"), problems, path)
-            self.load_models()
-        return f"{name}'s benchmark: cancelled while {doing}, and its box unticked; ticked again, it carries on there"
-
-    def _bench_written(self, state, failed=None, now=None):
-        """The text of a run's results. now: where the run is, while it is not over; what is still to come is then in
-        it too, as a gap (GAP), or a file that is not there yet. What is to come is the state's `plan`."""
-        write = self.picture_details if state.get("kind") in picture_benchmarks.FOLDERS else self._bench_details
-        return write(state["model"], state, failed, now)
-
-    def _bench_report(self, state, now=None):
-        """The run's results note, written when it begins and again as each thing is done, so that an open one fills in."""
-        now = now or (f"**Running.** What is still to come shows as `{GAP}`"
-                      + (", or as a file that is not there yet" if state.get("kind") in picture_benchmarks.FOLDERS else "")
-                      + ". Each fills in as soon as it is done.")
-        write_file(os.path.join(self._bench_home(state), "results.md"), self._bench_written(state, now=now))
-
-    def _bench_progress(self, state):
-        """Something more of a benchmark is known: kept, and put in its results."""
-        self._bench_save(state)
-        self._bench_report(state)
+        if self.stop.why == FROZEN or self.stop.why == CANCELLED and state["frozen"]:
+            state["going"] = False
+            state.pop("asked", None)
+            self._bench_row_in(state)
+            return (f"{name}'s benchmark: frozen, and stopped after {doing}" if self.stop.why == FROZEN else
+                    f"{name}'s benchmark: cancelled while {doing}; it is frozen, and stays so")
+        if self.stop.why == CANCELLED:
+            state["cancelled"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.now()))
+            state["stopped"] = f"Cancelled while {doing}."
+            return f"{name}'s benchmark: cancelled while {doing}; it goes on when its turn comes again, last in line"
+        self.go_on = True
+        state["stopped"] = f"It gave way to your work while {doing}; that is done again after."
+        return f"{name}'s benchmark: gave way to your work while {doing}; that is done again after"
 
     def _bench_doing(self, owner, said):
         state = self.load_state(owner)
@@ -292,38 +276,82 @@ class Benchmarks:
             self.save_state(state)
             self._upkeep(self.write_status)
 
-    def _bench_go(self, suite, state, home, owner):
-        """A language model's benchmark: everything still to do, into the state. Returns why it could not go on, or
-        None."""
-        name, model = state["model"], self.model_notes[state["model"]][0]
-        prompts = grading.prompts(self.benchmark_kind_folder("language"))
-        state["plan"] = {"stories": [{"name": p["name"], "tests": p.get("tests")} for p in prompts],
-                         "steps": [{"name": s["name"], "kind": s["kind"]} for s in suite["steps"]]}
+    def _bench_go(self, state, home, owner, prompts):
+        """Everything left of a language model's benchmark, into the record. A story that fails is tried again after the
+        others; a step on the spot, as each begins from what the one before left."""
+        name, model, suite = state["model"], self.model_notes[state["model"]][0], grading.load()
+        if not state["done"]:
+            state["plan steps"] = [s["name"] for s in suite["steps"]]
+            if state["suite"] != suite["version"]:
+                # Begun on another version's steps, which are not this one's to go on from.
+                state.update(suite=suite["version"], steps={}, last=None)
+                state.pop("smoke", None)
         self._bench_progress(state)
-        if "speed" not in state:
-            self._bench_doing(owner, "timing reading and writing")
-            state["speed"] = self._bench_speed(model)
-            self._bench_progress(state)
-        for prompt in prompts:
-            if prompt["name"] in state["stories"]:
-                continue
-            self._bench_doing(owner, f"writing the story `{prompt['name']}`")
-            state["stories"][prompt["name"]] = self._bench_story(name, model, prompt, home)
+        while True:
+            units = self._bench_open(state, [u for u in self._story_left(state, prompts) if u["what"] != "step"])
+            if not units:
+                break
+            unit = units[0]
+            self._bench_may_go_on(state)
+            try:
+                if unit["what"] == "speed":
+                    self._bench_doing(owner, "timing reading and writing")
+                    state["speed"] = self._bench_speed(model)
+                else:
+                    self._bench_doing(owner, f"writing the story `{unit['key']}`")
+                    prompt = next(p for p in prompts if p["name"] == unit["key"])
+                    state["stories"][unit["key"]] = dict(self._bench_story(name, model, prompt, home), made=time.time(),
+                                                         settings=self._bench_settings(state))
+                self._bench_did(state, unit["id"])
+            except game.GameError as error:
+                self._bench_missed(state, unit["id"], error)
             self._bench_progress(state)
         for step in suite["steps"]:
-            if step["name"] in state["steps"]:
+            unit = f"step|{step['name']}"
+            if step["name"] not in state["plan steps"]:
                 continue
-            self._bench_doing(owner, f"on step `{step['name']}`")
-            result = self._bench_step(name, suite, step, state, home)
-            state.pop("snapshots", None)
-            if result.get("failed"):
-                return result["failed"]
-            state["steps"][step["name"]] = result
-            if step["kind"] == "agent" and result.get("kept"):
-                state["last"] = result["kept"]
-            self._bench_progress(state)
-        if state["last"]:
-            state["smoke"] = grading.smoke(state["last"])
+            while step["name"] not in state["steps"] and state["tries"].get(unit, 0) <= RETRIES:
+                self._bench_may_go_on(state)
+                self._bench_doing(owner, f"on step `{step['name']}`")
+                result = self._bench_step(name, suite, step, state, home)
+                state.pop("snapshots", None)
+                if result.get("failed"):
+                    self._bench_missed(state, unit, result["failed"])
+                else:
+                    state["steps"][step["name"]] = dict(result, made=time.time(), settings=self._bench_settings(state))
+                    state["last"] = result.get("kept") or state["last"]
+                    self._bench_did(state, unit)
+                self._bench_progress(state)
+            if step["name"] not in state["steps"]:
+                break
+        if state["last"] and not state.get("smoke"):
+            state["smoke"] = grading.smoke(os.path.join(home, state["last"]))
+
+    def _story_left(self, state, prompts):
+        """What is left of a language model's benchmark (benchmark_runs.py says what a unit is)."""
+        left = []
+        def unit(id_, what, key, why, blocked=None):
+            if why:
+                left.append({"id": id_, "what": what, "key": key, "why": why, "blocked": blocked})
+        if not state["done"] or "speed" in state["failed"]:
+            unit("speed", "speed", None, self._bench_why(state, "speed", None, bool(state.get("speed"))))
+        for prompt in prompts:
+            id_, made = f"story|{prompt['name']}", state["stories"].get(prompt["name"]) or {}
+            unit(id_, "thing", prompt["name"], self._bench_why(state, id_, prompt["name"], made.get("file")))
+        before = None
+        for step in state.get("plan steps") or [s["name"] for s in grading.load()["steps"]]:
+            if step not in state["steps"]:
+                unit(f"step|{step}", "step", step, "failed" if state["done"] else "first", before)
+                before = f"step|{step}"
+        return left
+
+    @staticmethod
+    def _story_pace(state, unit):
+        """How long a unit is likely to take, in seconds, or None."""
+        took = ([sum(s.get(part) or 0 for part in ("load_s", "read_s", "write_s")) for s in state["stories"].values()]
+                if unit["what"] == "thing" else
+                [r["minutes"] * 60 for r in state["steps"].values()] if unit["what"] == "step" else [])
+        return sum(took) / len(took) if took else None
 
     # ── Speed ──
 
@@ -368,6 +396,8 @@ class Benchmarks:
             thought.append(message.get("thinking") or "")
             if piece.get("done"):
                 last = piece
+        if not last:
+            raise game.GameError(f"the model `{model['ollama']}` broke off part way through its answer")
         story = "".join(text)
         # A model that thinks in its answer, between <think> tags, rather than apart from it.
         thought.extend("\n\n" + block for block in re.findall(r"<think>(.*?)</think>", story, re.DOTALL))
@@ -380,8 +410,8 @@ class Benchmarks:
             os.makedirs(os.path.dirname(kept), exist_ok=True)
             write_file(kept, f"# What {name} thought before writing `{prompt['name']}`\n\n{thinking}\n")
         s = 1e9
-        return {"file": os.path.relpath(saved, self.tasks), "words": len(story.split()),
-                "thinking": os.path.relpath(kept, self.tasks) if kept else None,
+        return {"file": self._bench_rel(saved), "words": len(story.split()),
+                "thinking": self._bench_rel(kept) if kept else None,
                 "thinking_words": len(thinking.split()),
                 # Why the answer ended: `stop`, the model ended it; `length`, it reached `Max tokens`.
                 "ended": last.get("done_reason"), "limit": int(model.get("max tokens") or 8192),
@@ -394,10 +424,11 @@ class Benchmarks:
 
     def _bench_step(self, name, suite, step, state, home):
         """One step: prepare its folder, run the round with its snapshots, grade. Returns what was found, or
-        a dict with `failed` when the round could not start."""
+        a dict with `failed` when the round could not start, or was cut off by something other than the model
+        (grading.cut_off): what a model left of its own doing is its result, however poor."""
         work = os.path.join(self.work, f"bench-{slug(name)}-{step['name']}")
         stories = os.path.join(home, "stories")
-        grading.prepare(step["name"], state["last"], stories, work)
+        grading.prepare(step["name"], state["last"] and os.path.join(home, state["last"]), stories, work)
         task = os.path.join(self.state_dir, f"bench-{step['name']}.md")
         with open(task, "w", encoding="utf-8") as f:
             f.write(grading.step_text(step["name"]))
@@ -428,11 +459,11 @@ class Benchmarks:
             shutil.rmtree(os.path.join(out, "workspace"), ignore_errors=True)
             raise game.Stopped()
         if not run or not os.path.isdir(out):
-            return {"failed": f"step `{step['name']}` never started: see the dispatcher's log"}
-        if not grading.calls(os.path.join(out, "model-calls.jsonl")):
+            return {"failed": f"it never started (exit {code})"}
+        cut = grading.cut_off(out, code)
+        if cut:
             shutil.rmtree(os.path.join(out, "workspace"), ignore_errors=True)
-            return {"failed": f"the model answered no request in step `{step['name']}`: its server may be down "
-                              "or out of memory, so the rest is not run"}
+            return {"failed": f"cut off: {cut}"}
         result = {"run": run, "minutes": round(took, 1), "exit": code, "snapshots": snaps,
                   "work": grading.work_done(os.path.join(out, "model-calls.jsonl")),
                   "finished": os.path.exists(os.path.join(out, "finished.txt"))}
@@ -441,7 +472,9 @@ class Benchmarks:
             workspace = os.path.join(out, "workspace")
             if os.path.isdir(workspace):
                 grading.copy_work(workspace, kept)
-                result["kept"] = kept
+                if os.path.exists(grading.code_note_path(kept)):
+                    os.remove(grading.code_note_path(kept))  # of a step now done again
+                result["kept"] = os.path.basename(kept)
                 self.benchmark_code(home)
                 coding = [s["name"] for s in suite["steps"] if s["kind"] == "agent"]
                 done = coding[:coding.index(step["name"]) + 1]
@@ -465,37 +498,74 @@ class Benchmarks:
 
     # ── The end ──
 
-    def _bench_end(self, state, failed=None):
-        """Write the details, add the row to the model's note, untick the box, and clear the state."""
-        name, details = state["model"], os.path.join(self._bench_home(state), "results.md")
-        pictures = state.get("kind") in picture_benchmarks.FOLDERS
-        write_file(details, self._bench_written(state, failed))
-        row = (self.picture_row if pictures else self._bench_row)(state, details, failed)
-        if pictures:
-            self.picture_samples(name, state, details)
-        head = (picture_benchmarks.VIDEO_ROW_HEAD if state.get("kind") == "video" else
-                picture_benchmarks.EDIT_ROW_HEAD if state.get("kind") == "edit" else
-                picture_benchmarks.ROW_HEAD if pictures else ROW_HEAD)
-        found = self.model_notes.get(name)
-        if found and found[0]:
-            note, problems, path = found
-            table = (note.get("benchmarks") or "").rstrip()
-            table = f"{table}\n{row}" if table else f"{head}\n{row}"
-            self._write_model_note(name, dict(note, benchmark="no", benchmarks=table), problems, path)
-            self.load_models()
-        self._bench_save(None)
-        self.log(f"benchmark of {name}: done, {os.path.relpath(details, self.tasks)}")
-        return f"{name}'s benchmark: {'stopped: ' + failed if failed else 'done'}; the result is on its note"
+    def _bench_end(self, state, prompts):
+        """All that could be made is: the benchmark is done, its row and its samples written. With something that failed
+        as often as it is tried, it is frozen, and its note says why. prompts: those there were as the run began."""
+        name, left = state["model"], self._bench_left(state, prompts)
+        # Whatever is left was given up, or waits on what was: nothing goes round for ever for a reason not foreseen.
+        stuck = [u["id"] for u in left if self._bench_tries(state, u) > RETRIES] or [u["id"] for u in left]
+        state.update(done=True, going=False, known=sorted(set(state["known"]) | {p["name"] for p in prompts}))
+        state.pop("asked", None)
+        if stuck:
+            why = self._bench_failures_said(state, stuck)
+            self._bench_freeze(state, f"tried {RETRIES + 1} times, this still failed: {why}. Untick the box to have it tried "
+                                      "again")
+        self._bench_row_in(state)
+        if state["kind"] != "language":
+            self.picture_samples(state)
+        self.log(f"benchmark of {name}: done, {state['home']}")
+        return (f"{name}'s benchmark: " + (f"frozen, with {len(stuck)} that failed" if stuck else "done")
+                + "; the result is on its note")
 
     def benchmark_failed(self, name, trace):
-        """Something went wrong in visor itself: never tried again for ever. What there is is written up, the
-        box unticked, and the failure said on the note's row."""
-        state = self._bench_state()
+        """Something went wrong in visor itself: never tried again for ever. The benchmark is frozen, and its note says
+        what it was."""
+        state = self._bench_records().get(self.__dict__.get("_bench_going") or "")
         found = self.model_notes.get(name)
-        if not state or state.get("model") != name or not (found and found[0]):
+        if state is None:
+            # It failed before there was a record of it: asked for once more, it is tried once more.
+            if found and found[0] and _asked(found[0]):
+                found[0]["benchmark"] = "no"
+                self._write_model_note(name, *found)
             return
-        os.makedirs(self._bench_home(state), exist_ok=True)
-        self._bench_end(state, failed="visor failed: " + trace.strip().splitlines()[-1])
+        state["going"] = False
+        for stood in ("asked", "snapshots"):
+            state.pop(stood, None)
+        self._bench_freeze(state, f"something went wrong in visor itself: {trace.strip().splitlines()[-1].rstrip('.')}. Untick "
+                                  "the box to have it go on")
+        self._bench_put_down(state)
+
+    def _bench_row_in(self, state):
+        """The benchmark's row in the table under `## Benchmarks` on the model's note: added, or in place of the one it
+        has. The note is read afresh first, as the owner may have changed it since the run began."""
+        self.load_models()
+        found = self.model_notes.get(state["model"])
+        if not found or not found[0] or found[0]["kind"] != state["kind"]:
+            return
+        kind, details = state["kind"], self._bench_page(state)
+        if not os.path.exists(details):
+            self._bench_write(state)  # there to be linked to
+        row = (self._bench_row if kind == "language" else self.picture_row)(state, details)
+        head = {"language": ROW_HEAD, "video": picture_benchmarks.VIDEO_ROW_HEAD, "edit": picture_benchmarks.EDIT_ROW_HEAD,
+                "image": picture_benchmarks.ROW_HEAD}[kind]
+        note, problems, path = found
+        lines = (note.get("benchmarks") or "").rstrip().splitlines() or head.splitlines()
+        at = next((i for i, line in enumerate(lines) if line.startswith(f"| {state['stamp']} |")), None)
+        lines[len(lines) if at is None else at:len(lines) if at is None else at + 1] = [row]
+        note["benchmarks"] = "\n".join(lines)
+        self._write_model_note(state["model"], note, problems, path)
+
+    def _bench_suite_said(self, state):
+        """The Suite cell of a row: the version, and what the row's numbers leave out."""
+        failed = len(self._bench_failed(state) if state["kind"] == "language" else self._picture_failures(state))
+        waits = len(state.get("waits") or {})
+        return (f"{state['suite']}{'' if state['done'] else ' (unfinished)'}{f', {failed} failed' if failed else ''}"
+                + (f", {waits} without {'its' if waits == 1 else 'their'} picture" if waits else ""))
+
+    @staticmethod
+    def _bench_failed(state):
+        """What failed of a language model's benchmark and was not made since: [(the unit, why)]."""
+        return sorted(state["failed"].items())
 
     def _bench_totals(self, state):
         stories = state["stories"].values()
@@ -513,28 +583,42 @@ class Benchmarks:
         warm = (state.get("speed") or {}).get("warm") or {}
         return warm.get("read_rate"), warm.get("write_rate")
 
-    def _bench_row(self, state, details, failed):
+    def _bench_row(self, state, details):
         passed, total, spent = self._bench_totals(state)
         steps = " · ".join(f"{s} {r['own'][0]}/{r['own'][1]}" for s, r in state["steps"].items())
         smoke = state.get("smoke")
         read, write = self._bench_rates(state)
-        hours = round((time.time() - state["began"]) / 3600, 1)
-        return (f"| {state['stamp']} | {state['suite']} | {passed}/{total} | {steps or '-'}"
-                f"{' (stopped)' if failed else ''} | {f'{smoke[0]}/{smoke[1]}' if smoke else '-'} "
+        hours = round(state["worked"] / 3600, 1)
+        return (f"| {state['stamp']} | {self._bench_suite_said(state)} | {passed}/{total} | {steps or '-'} "
+                f"| {f'{smoke[0]}/{smoke[1]}' if smoke else '-'} "
                 f"| {read or '?'} tok/s | {write or '?'} tok/s | {spent['read'] // 1000}k read, {spent['written'] // 1000}k written "
                 f"| {hours} | {self.link(details, 'details')} |")
 
-    def _bench_details(self, name, state, failed, now=None):
-        plan = (state.get("plan") if now else None) or {"stories": [], "steps": []}
-        steps = [s for s in plan["steps"] if s["name"] not in state["steps"]]  # still to come, as the stories
-        stories = [s for s in plan["stories"] if s["name"] not in state["stories"]]
-        lines = [f"# Benchmark of {name}, {state['stamp']}", "",
-                 *([now, ""] if now else []),
-                 f"Suite version {state['suite']}, seed {SEED}. One run of each step: a sample, not an average. "
-                 f"The model's settings are those of its note ({self.model_link(name)}). "
-                 + (f"**Stopped early: {failed}.**" if failed else ""), "", "## Steps", "",
-                 "| Step | Own tests | Kept from earlier | Minutes | Ended | Model calls | Read | Written |",
-                 "|---|---|---|---|---|---|---|---|"]
+    def _bench_details(self, state, now=None):
+        """The results of a language model's benchmark, from under the owner's notes down, as lines. While it is not over,
+        what is to come is in it too, as a gap (GAP)."""
+        prompts, left = self._bench_coming(state, now)
+        failed, coming = state["failed"], {unit["id"] for unit in left}
+        plan = [s for s in grading.load()["steps"] if s["name"] in (state.get("plan steps") or [])] if left else []
+        steps = [s for s in plan if f"step|{s['name']}" in coming]  # still to come, as the stories
+        stories = {p["name"]: p for p in prompts if f"story|{p['name']}" in coming and p["name"] not in state["stories"]}
+        again = {unit["id"] for unit in left if self._bench_tries(state, unit) <= RETRIES}
+        waiting = bool(left) and not state["done"]
+        first = next((made["settings"] for made in [*state["stories"].values(), *state["steps"].values()]
+                      if made.get("settings")), None)
+        def could_not(unit, what):
+            """A line on what failed, and whether it is tried again."""
+            if unit not in failed:
+                return []
+            more = " It is tried again." if unit in again else ""
+            return [f"{what}: {failed[unit]}{'' if failed[unit].endswith('.') else '.'}{more}", ""]
+        def others(made):
+            said = self._bench_other_settings(state, first, made.get("settings")) if made.get("settings") else None
+            return [said, ""] if said else []
+        lines = [f"Suite version {state['suite']}, seed {SEED}. One run of each step: a sample, not an average. "
+                 f"The model's settings are those of its note ({self.model_link(state['model'])}).", "", "## Steps", "",
+                 "| Step | Own tests | Kept from earlier | Minutes | Ended | Model calls | Read | Written | Made |",
+                 "|---|---|---|---|---|---|---|---|---|"]
         for step, r in state["steps"].items():
             earlier = ", ".join(f"{s} {p}/{t}" for s, (p, t) in (r.get("graded") or {}).items() if s != step) or "-"
             work = r["work"]
@@ -542,10 +626,16 @@ class Benchmarks:
             ended = (f"stopped at the {r['limit']}-minute limit" if r.get("hit_limit") else
                      "ended with `finish`" if r["finished"] else "ended on its own")
             lines.append(f"| {step} | {r['own'][0]}/{r['own'][1]} | {earlier} | {r['minutes']} | {ended} "
-                         f"| {work['calls']} | {work['read']:,} | {work['written']:,} |")
-        lines += [f"| {step['name']} |" + f" {GAP} |" * 7 for step in steps]
+                         f"| {work['calls']} | {work['read']:,} | {work['written']:,} | {benchmark_page.when([r.get('made')]) or '-'} |")
+        lines += [f"| {step['name']} |" + f" {GAP} |" * 8 for step in steps]
+        lines += [""] + [line for unit in failed if unit.startswith("step|")
+                         for line in could_not(unit, f"Step `{unit.split('|')[1]}` could not be run")]
+        lines += [line for step, r in state["steps"].items() for line in [f"`{step}`: {said}" if said else said
+                                                                          for said in others(r)]]
+        lines += could_not("speed", "The speed test could not be run")
+        lines = lines[:-1] if not lines[-1] else lines
         speed = state.get("speed")
-        if speed or now:
+        if speed or waiting:
             lines += ["", "## Speed", "",
                       "Ollama's own counts, on a prompt of about 3,000 tokens, thinking off. Cold loads the model; warm "
                       "reads a prompt it has not seen; again repeats that prompt, and shows what Ollama reused of it.", "",
@@ -571,7 +661,7 @@ class Benchmarks:
         for step in steps:
             so_far = (state.get("snapshots") or {}).get(step["name"])
             lines.append(f"- {step['name']}: " + (f"{curve(so_far)}; " if so_far else "") + GAP)
-        if state.get("smoke") or now:
+        if state.get("smoke") or waiting:
             smoke = state.get("smoke")
             lines += ["", f"The finished reader opens its own stories: {f'{smoke[0]}/{smoke[1]}' if smoke else GAP}."]
         analysis = state["steps"].get("analysis")
@@ -579,8 +669,8 @@ class Benchmarks:
             lines += ["", "## The analysis answers", "", "```", analysis["said"], "```"]
         elif any(s["name"] == "analysis" for s in steps):
             lines += ["", "## The analysis answers", "", GAP]
-        by_test = {s["tests"] or s["name"]: (0, 0) for s in plan["stories"]}
-        for story, st in state["stories"].items():
+        by_test = {p.get("tests") or name: (0, 0) for name, p in stories.items()}
+        for story, st in sorted(state["stories"].items()):
             passed, asked = by_test.get(st.get("tests") or story, (0, 0))
             by_test[st.get("tests") or story] = (passed + sum(1 for _, ok in st["checks"] if ok), asked + len(st["checks"]))
         if by_test:
@@ -588,10 +678,16 @@ class Benchmarks:
             lines += [f"| {tests} | {f'{passed}/{asked}' if asked else GAP} |" for tests, (passed, asked) in by_test.items()]
         lines += ["", "## Stories", "",
                   "Read these yourself: the checks only catch the obvious. Each timing is Ollama's own count.", ""]
-        for story, s in state["stories"].items():
+        for story in sorted({*state["stories"], *stories, *(unit.split("|", 1)[1] for unit in failed if unit.startswith("story|"))}):
+            s = state["stories"].get(story)
+            if not s:
+                lines += [f"### {story}", "", *(could_not(f"story|{story}", "It could not be written") or [GAP, ""])]
+                continue
             lines += [f"### {story}", "", f"[[{s['file'][:-3]}|the story]], {s['words']} words. "
                       f"Loaded in {s['load_s']} s; read {s['read_tokens']} tokens in {s['read_s']} s, wrote "
-                      f"{s['write_tokens']} in {s['write_s']} s.", ""]
+                      f"{s['write_tokens']} in {s['write_s']} s."
+                      + (f" Written {benchmark_page.when([s['made']])}." if s.get("made") else ""), "", *others(s),
+                      *could_not(f"story|{story}", "It could not be written again")]
             if s.get("thinking"):
                 lines += [f"It thought first: [[{s['thinking'][:-3]}|what it thought]], {s['thinking_words']} words. "
                           "The tokens written count its thinking too.", ""]
@@ -600,13 +696,12 @@ class Benchmarks:
                           + (": all of it went on thinking, and the story is empty." if s.get("thinking") and not s["words"]
                              else "."), ""]
             lines += [f"- [{'x' if ok else ' '}] {what}" for what, ok in s["checks"]] + [""]
-        for story in stories:
-            lines += [f"### {story['name']}", "", GAP, ""]
         lines += ["## Code", "", "Each step's code, file by file, in a note beside its folder:", ""]
-        lines += [f"- {self._code_link(r['kept'])}" for r in state["steps"].values() if r.get("kept")]
-        lines += [f"- step {i} {step['name']}: {GAP}" for i, step in enumerate(plan["steps"], start=1)
+        lines += [f"- {self._code_link(os.path.join(self._bench_home(state), r['kept']))}" for r in state["steps"].values()
+                  if r.get("kept")]
+        lines += [f"- step {i} {step['name']}: {GAP}" for i, step in enumerate(plan, start=1)
                   if step in steps and step["kind"] == "agent"]
-        return "\n".join(lines) + "\n"
+        return lines
 
     # ── The code each step left, as notes ──
 

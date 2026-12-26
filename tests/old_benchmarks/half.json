@@ -1,0 +1,142 @@
+{
+ "kind": "image",
+ "model": "photo-xl",
+ "suite": 1,
+ "stamp": "2026-12-26 13.20",
+ "began": 1798312811.3213594,
+ "rewrites": {
+  "cat": {
+   "text": "tags, A cat.",
+   "problem": null,
+   "dropped": [],
+   "writer": "official",
+   "guide": "Tags.",
+   "seconds": 0.0
+  },
+  "dog": {
+   "text": "tags, A dog.",
+   "problem": null,
+   "dropped": [],
+   "writer": "official",
+   "guide": "Tags.",
+   "seconds": 0.0
+  }
+ },
+ "pictures": {
+  "cat|written": {
+   "files": [
+    "models/benchmarks/text to image/photo-xl 2026-12-26 13.20/pictures/cat written seed 1.png",
+    "models/benchmarks/text to image/photo-xl 2026-12-26 13.20/pictures/cat written seed 2.png"
+   ],
+   "text": "A cat.",
+   "seeds": [
+    1,
+    2
+   ],
+   "steps": 20,
+   "size": "1024x1024",
+   "ready_s": 1.0,
+   "seconds": [
+    0.0,
+    0.0
+   ],
+   "sampling": [
+    0.0,
+    0.0
+   ],
+   "decoding": [
+    0.0,
+    0.0
+   ],
+   "latent": null,
+   "tests": null
+  },
+  "cat|rewritten": {
+   "files": [
+    "models/benchmarks/text to image/photo-xl 2026-12-26 13.20/pictures/cat rewritten seed 1.png",
+    "models/benchmarks/text to image/photo-xl 2026-12-26 13.20/pictures/cat rewritten seed 2.png"
+   ],
+   "text": "tags, A cat.",
+   "seeds": [
+    1,
+    2
+   ],
+   "steps": 20,
+   "size": "1024x1024",
+   "ready_s": 1.0,
+   "seconds": [
+    0.0,
+    0.0
+   ],
+   "sampling": [
+    0.0,
+    0.0
+   ],
+   "decoding": [
+    0.0,
+    0.0
+   ],
+   "latent": null,
+   "tests": null
+  }
+ },
+ "seer": null,
+ "writer": "official",
+ "guide": "Tags.",
+ "plan": [
+  {
+   "name": "cat",
+   "text": "A cat.",
+   "tests": null,
+   "change": null,
+   "source": null,
+   "checks": [],
+   "keeps": [],
+   "files": {
+    "written": [
+     "models/benchmarks/text to image/photo-xl 2026-12-26 13.20/pictures/cat written seed 1.png",
+     "models/benchmarks/text to image/photo-xl 2026-12-26 13.20/pictures/cat written seed 2.png"
+    ],
+    "rewritten": [
+     "models/benchmarks/text to image/photo-xl 2026-12-26 13.20/pictures/cat rewritten seed 1.png",
+     "models/benchmarks/text to image/photo-xl 2026-12-26 13.20/pictures/cat rewritten seed 2.png"
+    ],
+    "fast": [
+     "models/benchmarks/text to image/photo-xl 2026-12-26 13.20/pictures/cat fast seed 1.png",
+     "models/benchmarks/text to image/photo-xl 2026-12-26 13.20/pictures/cat fast seed 2.png"
+    ]
+   },
+   "frames": {},
+   "improve": {
+    "hands": "models/benchmarks/text to image/photo-xl 2026-12-26 13.20/pictures/cat hands fixed.png",
+    "finish": "models/benchmarks/text to image/photo-xl 2026-12-26 13.20/pictures/cat finished.png"
+   }
+  },
+  {
+   "name": "dog",
+   "text": "A dog.",
+   "tests": null,
+   "change": null,
+   "source": null,
+   "checks": [],
+   "keeps": [],
+   "files": {
+    "written": [
+     "models/benchmarks/text to image/photo-xl 2026-12-26 13.20/pictures/dog written seed 1.png",
+     "models/benchmarks/text to image/photo-xl 2026-12-26 13.20/pictures/dog written seed 2.png"
+    ],
+    "rewritten": [
+     "models/benchmarks/text to image/photo-xl 2026-12-26 13.20/pictures/dog rewritten seed 1.png",
+     "models/benchmarks/text to image/photo-xl 2026-12-26 13.20/pictures/dog rewritten seed 2.png"
+    ],
+    "fast": [
+     "models/benchmarks/text to image/photo-xl 2026-12-26 13.20/pictures/dog fast seed 1.png",
+     "models/benchmarks/text to image/photo-xl 2026-12-26 13.20/pictures/dog fast seed 2.png"
+    ]
+   },
+   "frames": {},
+   "improve": {}
+  }
+ ],
+ "again": []
+}

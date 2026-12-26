@@ -2367,166 +2367,6 @@ class DispatchTest(unittest.TestCase):
         self.d.summarise_game("Inn", self.story_path())
         self.assertNotIn("memory cancelled", self.d._game_state("Inn"), "and first again, once it is done")
 
-    def test_a_cancelled_benchmark_is_unticked_and_ticked_again_carries_on(self):
-        self.give_image_models("photo-xl")
-        self.d.once()
-        path = os.path.join(self.tasks, "models", "photo-xl.md")
-        def tick():
-            with open(path) as f:
-                text = f.read()
-            self.assertIn("- [ ] Benchmark (", text)
-            with open(path, "w") as f:
-                f.write(text.replace("- [ ] Benchmark (", "- [x] Benchmark ("))
-            self.clock = max(self.clock, time.time()) + 3600
-        prompts = os.path.join(self.tasks, "models", "benchmarks", "text to image")
-        shutil.rmtree(prompts)
-        for name in ("one", "two"):
-            self.note("models/benchmarks/text to image", name + ".md", f"A picture of {name}.\n")
-        tick()
-        drawn, whole = [], self.stand_in(None, [], "drawn")
-        def draw(settings, options, job, **more):
-            drawn.append((options["prompt"], options["quality"]))
-            if len(drawn) == 2:
-                self.cancelled()
-                raise dispatch.media.Stopped("stopped")
-            return whole(settings, options, job, **more)
-        self.d.watch_every = 0.05
-        with mock.patch.object(dispatch.media, "generate", draw), \
-             mock.patch.object(dispatch.media, "comfy_server", return_value=mock.MagicMock()):
-            said = self.d.once()
-            self.assertIn("photo-xl's benchmark: cancelled while drawing `one` as written, fast", said)
-            self.assertEqual(self.d.benchmarks_asked(), [], "its box is unticked")
-            tick()
-            self.assertIn("photo-xl's benchmark: done", self.d.once())
-        self.assertEqual(drawn, [("A picture of one.", "full"), ("A picture of one.", "fast"), ("A picture of one.", "fast"),
-                                 ("A picture of two.", "full"), ("A picture of two.", "fast")], "from where it was")
-
-    def test_a_picture_benchmark_carried_on_tries_again_what_could_not_be_rewritten_and_shows_the_guide_whole(self):
-        self.give_image_models("photo-xl")
-        self.d.once()
-        path = os.path.join(self.tasks, "models", "photo-xl.md")
-        top = os.path.join(self.tasks, "models", "benchmarks", "text to image")
-        shutil.rmtree(top)
-        for name in ("one", "two"):
-            self.note("models/benchmarks/text to image", name + ".md", f"A picture of {name}.\n")
-        def run(old=None, new=None):
-            """Benchmark ticked, and the note's guide changed; what the results say after."""
-            with open(path) as f:
-                text = f.read()
-            self.assertIn(old or "", text)
-            with open(path, "w") as f:
-                f.write(text.replace("- [ ] Benchmark (", "- [x] Benchmark (").replace(old or "\0", new or ""))
-            self.clock = max(self.clock, time.time()) + 3600
-            self.d.once()
-            (folder,) = [n for n in os.listdir(top) if n.startswith("photo-xl ")]
-            with open(os.path.join(top, folder, "results.md"), encoding="utf-8") as f:
-                return f.read()
-        asked, drawn, whole = [], [], self.stand_in(None, [], "drawn")
-        broken = {"A picture of two."}
-        def writer(model, messages, keep=0):
-            guide, prompt = messages[1]["content"].split("\n\nThe prompt:\n")
-            asked.append((model, guide.split("\n", 1)[1], prompt))
-            if prompt in broken:
-                raise OSError("HTTP 500: out of memory")
-            return prompt.lower()
-        def draw(settings, options, job, **more):
-            drawn.append((options["prompt"], options["quality"]))
-            if len(drawn) <= 2:
-                self.cancelled()
-                raise dispatch.media.Stopped("stopped")
-            return whole(settings, options, job, **more)
-        self.d.watch_every = 0.05
-        with mock.patch.object(dispatch.media, "generate", draw), mock.patch.object(self.d, "_ask_writer", writer), \
-             mock.patch.object(dispatch.media, "comfy_server", return_value=mock.MagicMock()):
-            self.d.chosen_prompt_writer = "official"
-            page = run()  # no guide; cancelled as it draws the first
-            self.assertEqual(asked, [])
-            self.assertIn("No prompt was rewritten: the model's note has nothing under `## Prompt guide`.", page)
-            self.assertIn("Not drawn rewritten: the model's note has nothing under `## Prompt guide`.", page)
-            guide = "Tags, commas.\n\n## Order\n\n- subject | setting\n- light\n\nNegative: never here"
-            page = run(dispatch.models.GUIDE_HINT, guide)  # a guide now, and a writer that fails at one; cancelled again
-            self.assertEqual(asked, [("official", guide, "A picture of one."), ("official", guide, "A picture of two.")])
-            folded = "\n".join(f"> {line}".rstrip() for line in guide.splitlines())
-            self.assertIn(f"> [!quote]- The prompt guide, as the Prompt writer was given it\n{folded}\n\n", page)
-            self.assertIn("Prompts were rewritten by [[models/official|official]], the Prompt writer, for the model's "
-                          "prompt guide.", page)
-            self.assertIn("Not drawn rewritten: the prompt writer could not be asked: HTTP 500: out of memory.", page)
-            del asked[:]
-            broken.clear()
-            page = run(guide, "Sentences.")  # to its end, with another guide
-        self.assertEqual(asked, [("official", "Sentences.", "A picture of two.")], "only what had failed")
-        self.assertEqual(drawn[2:], [("A picture of one.", "full"), ("a picture of one.", "full"), ("A picture of one.", "fast"),
-                                     ("A picture of two.", "full"), ("a picture of two.", "full"), ("A picture of two.", "fast")])
-        self.assertIn(f"> [!quote]- The prompt guide, as the Prompt writer was given it, for `one`\n{folded}\n\n"
-                      "> [!quote]- The prompt guide, as the Prompt writer was given it, for `two`\n> Sentences.\n\n", page)
-        self.assertNotIn("Not drawn rewritten", page)
-
-    def test_a_benchmark_carried_on_tries_failed_pictures_edits_and_clips_again_after_everything_new_and_once(self):
-        self.give_image_models("photo-xl")
-        self.d.once()
-        broken, asked, servers, improved, stop = set(), [], [], [], []
-        whole = self.stand_in(None, [], "made")
-        def make(settings, options, *rest, on_image=None, on_video=None, job=None, **more):
-            if options["quality"] == "fast":
-                return whole(settings, options, rest[-1], on_image=on_image)
-            asked.append(options["prompt"])
-            if stop and stop[0][0] == len(asked):
-                self.d.stop.now(stop.pop()[1])
-                raise dispatch.media.Stopped("stopped")
-            if options["prompt"] in broken:
-                raise dispatch.media.MediaError("out of memory:\n\n```\nthe end of its log\n```")
-            return whole(settings, options, rest[0] if on_video else rest[-1], on_image=on_image or on_video)
-        def improve(settings, options, images, job, **_):
-            improved.append(options["prompt"])
-            return {"files": [(images[0], self.made(job, "improved.png"))]}
-        def server(*_):
-            servers.append(1)
-            return mock.MagicMock()
-        for name, folder in (("photo-xl", "text to image"), ("quick-edit", "image edits"), ("ltx", "text to video")):
-            top = os.path.join(self.tasks, "models", "benchmarks", folder)
-            shutil.rmtree(top)
-            for prompt in ("one", "two", "zero"):
-                self.note(f"models/benchmarks/{folder}", prompt + ".md",
-                          ("Picture: ![[cup.png]]\n" if folder == "image edits" else "Improve: yes\n" if prompt == "one" and
-                           folder == "text to image" else "") + f"\n{prompt}\n")
-            with open(os.path.join(top, "cup.png"), "wb") as f:
-                f.write(b"png")
-            def run(at=None, why=None):
-                """The benchmark run, or carried on, and stopped as it makes the nth: (what it made, its results)."""
-                del asked[:], servers[:], stop[:]
-                stop.extend([(at, why)] if at else [])
-                self.d.stop = type(self.d.stop)()
-                self.d.run_benchmark(name)
-                (home,) = [n for n in os.listdir(top) if n.startswith(name + " ")]
-                with open(os.path.join(top, home, "results.md"), encoding="utf-8") as f:
-                    return list(asked), f.read()
-            for why in (GAVE_WAY, dispatch.CANCELLED):
-                with self.subTest(name, why=why), mock.patch.object(dispatch.media, "generate", make), \
-                     mock.patch.object(dispatch.media, "edit", make), mock.patch.object(dispatch.media, "video", make), \
-                     mock.patch.object(dispatch.media, "improve", improve), \
-                     mock.patch.object(dispatch.media, "picture_change", return_value=1.0), \
-                     mock.patch.object(dispatch.media, "comfy_server", server):
-                    broken.update(("one", "two"))
-                    del improved[:]
-                    made, page = run(3, GAVE_WAY)
-                    self.assertEqual(made, ["one", "two", "zero"])
-                    self.assertNotIn("tried again after", page, "nothing had failed when it began")
-                    made, page = run(3, why)
-                    self.assertEqual(made, ["zero", "one", "two"], "what is new, then what had failed")
-                    self.assertEqual(len(servers), 2 if name == "photo-xl" else 0, "on a ComfyUI of its own")
-                    broken.clear()
-                    made, page = run()
-                    if why == dispatch.CANCELLED:
-                        self.assertEqual(made, ["two", "one"], "ticked again: all that failed, once more")
-                        self.assertNotIn("could not be", page)
-                        self.assertEqual(improved, ["one", "one"] if name == "photo-xl" else [], "it has a picture now")
-                    else:
-                        self.assertEqual(made, ["two"], "`one` had its second try")
-                        self.assertIn("**1 could not be made**" if name != "photo-xl" else "**2 could not be made**", page)
-                        self.assertIn("It could not be drawn: out of memory:", page)
-                    self.assertNotIn("tried again after", page)
-                    shutil.rmtree(os.path.join(top, [n for n in os.listdir(top) if n.startswith(name + " ")][0]))
-
     def test_a_picture_benchmark_rewrites_every_prompt_before_comfyui_starts_with_the_writer_loaded_once(self):
         self.give_image_models("photo-xl")
         self.d.once()
@@ -2563,6 +2403,7 @@ class DispatchTest(unittest.TestCase):
         def draw(settings, options, job, **more):
             did.append(options["prompt"])
             on_image = more.pop("on_image")
+            more["on_ready"](1.0)
             def on_each(path, seed, n):
                 on_image(path, seed, n)
                 if (did[-1], options["quality"], n) == ("A picture of one.", "full", 1):
@@ -2574,15 +2415,12 @@ class DispatchTest(unittest.TestCase):
         self.d.watch_every = 0.05
         with mock.patch.object(dispatch.game, "stream", stream), mock.patch.object(dispatch.media, "generate", draw), \
              mock.patch.object(dispatch.media, "comfy_server", server):
-            self.assertIn("cancelled while rewriting the prompt `three` — 2 of 3", self.d.once())
+            self.assertIn("cancelled while rewriting the prompt `three`; it goes on when", self.d.once())
             self.assertEqual(did, [("rewritten", "A picture of one.", 300), ("rewritten", "A picture of three.", 300)])
             run, stopped = results()
-            self.assertIn("**Cancelled** while rewriting the prompt `three` — 2 of 3. Tick `Benchmark` on ", stopped)
-            del did[:]
-            did.append("ticked again")
-            tick()
+            self.assertIn("**Cancelled while rewriting the prompt `three`.** Still to be made: 18 pictures", stopped)
             # The second thing it does is cancelled no more.
-            did.insert(0, "")
+            did[:] = ["", "its turn came again"]
             self.assertIn("photo-xl's benchmark: done", self.d.once())
         self.assertEqual(did[2:6], [("rewritten", "A picture of three.", 300), ("rewritten", "A picture of two.", 300),
                                     "comfyui", "A picture of one."], "one was kept; then drawn, all of them")
@@ -2603,6 +2441,7 @@ class DispatchTest(unittest.TestCase):
         over = results()[1]
         self.assertNotIn("…", over)
         self.assertNotIn("**Running.**", over)
+        self.assertIn("> [!quote]- The prompt guide, as the Prompt writer was given it\n> tags, commas\n", over)
         self.assertEqual([l for l in over.splitlines() if l.startswith("![[")], [l for l in first.splitlines()
                          if l.startswith("![[")], "every picture under the name it was to have")
 
@@ -5206,9 +5045,6 @@ class DispatchTest(unittest.TestCase):
             (run,) = [n for n in os.listdir(prompts) if n.startswith("quick-edit ")]
             opened.append(open(os.path.join(prompts, run, "results.md"), encoding="utf-8").read())
             edited.append(dict(options, pictures=pictures))
-            if len(edited) == 4:
-                more["on_image"](self.made(job, "half.png"), 7, 1)
-                raise dispatch.media.MediaError("ComfyUI stopped while drawing")
             return whole(settings, options, pictures, job, **more)
         with mock.patch.object(dispatch.media, "edit", edit), \
              mock.patch.object(dispatch.media, "picture_change", return_value=12.5), \
@@ -5236,7 +5072,7 @@ class DispatchTest(unittest.TestCase):
         written = self.read("models", "quick-edit.md")
         self.assertIn("| Changed, local | Changed, whole |", written)
         row = [l for l in written.splitlines() if l.startswith("| " + runs[0][len("quick-edit "):])][0]
-        self.assertIn(", 1 failed | 2/2 | 2/2 | 2/2 | 12.5% | - |", row, "the edit with no picture fails once")
+        self.assertIn("| 1, 1 without its picture | 2/2 | 2/2 | 2/2 | 12.5% | - |", row, "it waits for it, and nothing was tried")
 
     def test_a_video_model_s_benchmark_makes_each_clip_and_checks_its_frames_and_how_it_moves(self):
         self.d.once()
@@ -5256,8 +5092,9 @@ class DispatchTest(unittest.TestCase):
             opened.append(open(os.path.join(prompts, run, "results.md"), encoding="utf-8").read())
             files, frames = [], []
             for n in range(int(options["count"])):
-                clip = self.made(job, f"clip-{len(made)}-{n}.mp4")
-                shown = [self.made(job, f"frame-{len(made)}-{n}-{i}.png") for i in range(20)]
+                clip = self.made(job, f"clip-{n + 1}.mp4")
+                os.makedirs(clip[:-len(".mp4")] + "-frames")
+                shown = [self.made(clip[:-len(".mp4")] + "-frames", f"{i:05d}.png") for i in range(20)]
                 files.append(clip)
                 frames.append(shown)
                 if on_video:
