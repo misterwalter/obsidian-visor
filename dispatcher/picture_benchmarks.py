@@ -3,22 +3,27 @@
 (dispatcher/benchmarks.py queues it and writes it up the same way as a language model's; dispatcher/benchmark_runs.py
 keeps what was made, and works out with _picture_left what is still to be).
 
-For each picture prompt of the kind (grading.picture_prompts), with the number of seeds `Benchmark seeds` in VISOR.md
-sets, for every model:
+What it makes of each picture prompt of the kind (grading.picture_prompts) is the owner's choice, in VISOR.md: how many
+seeds (`Benchmark seeds`), and three boxes, read again before each thing is made, so that a change reaches a benchmark
+that is running:
 
-1. The prompt as the owner wrote it, at full quality.
-2. The prompt as VISOR.md's Prompt writer rewrites it for the model's `## Prompt guide` (prompt_writer.rewrite_prompt),
-   at full quality: whether the rewrite helps this model follow prompts. Every prompt is rewritten first, before
-   anything is drawn. Left out, and said, while there is no writer or no guide. The results show the guide as the writer
-   was given it.
-3. The prompt as written in the model's fast mode, when it has one: what the speed costs.
+- `Benchmark in fast mode`: the prompt in the model's fast mode, when it has one.
+- `Benchmark in full mode`: the prompt at full quality. A model with only one mode has this one. Both ticked, everything
+  fast is made first: the soonest done, for a first look at the model.
+- `Benchmark rewritten prompts`: in each mode ticked, the prompt also as VISOR.md's Prompt writer rewrites it for the
+  model's `## Prompt guide` (prompt_writer.rewrite_prompt): whether the rewrite helps this model follow prompts. Every
+  prompt is rewritten first, before anything is drawn. Left out, and said, while there is no writer or no guide. The
+  results show the guide as the writer was given it.
+
+What they no longer ask for stays, in the results and on disk. A model they leave nothing to make for is held: its
+benchmark waits, and STATUS.md and its results say why (_picture_held).
 
 Each seed is one unit, and one entry in the record (a shot): made from the prompt as it is worded then, with the model's
 settings as they are then, and never again while its file is there. Seed n is always the same seed (SEED + n - 1), so that
 one made later, or made again, is the picture it would have been.
 
 Each picture is decoded with the server's fast decoder and timed stage by stage (ComfyUI's own timings). The image
-benchmark's pictures are not checked by a vision model: the owner reads them. On the first picture of a prompt marked
+benchmark's pictures are not checked by a vision model: the owner reads them. On the first full picture of a prompt marked
 `Improve: yes`, Fix hands and then Finish are run and timed. Everything is kept in the run's folder, which its
 gallery shows; each prompt note has a line under `## Samples` with this model's pictures, for comparing models on
 the same prompt by eye.
@@ -39,12 +44,14 @@ import grading
 import media
 import models
 import prompt_writer
+import server_note
 import vision
 from dispatcher.benchmark_runs import FROZEN, RETRIES
 from dispatcher.notes import copy_in, slug, write_file
 
 NO_WRITER = "no Prompt writer is chosen in VISOR.md"
 NO_GUIDE = "the model's note has nothing under `## Prompt guide`"
+NOT_TICKED = f"`{server_note.REWRITES}` was not ticked in VISOR.md"
 GAP = "…"  # what a benchmark's results show where something is still to come
 SEED = 20261130
 WRITER_KEPT = 300  # seconds the Prompt writer stays loaded after a rewrite: until the next, which comes straight after
@@ -56,10 +63,14 @@ EDIT_ROW_HEAD = ("| Date | Suite | Checks as written | Checks rewritten | Checks
                  "| Seconds an edit | Hours | Details |\n|---|---|---|---|---|---|---|---|---|---|")
 ROW_HEAD = ("| Date | Suite | Seconds a picture | A step | Fix hands | Finish | Hours | Details |\n"
             "|---|---|---|---|---|---|---|---|")
-# The versions of a prompt drawn: (key, quality, said as).
-VERSIONS = (("written", "full", "as written"), ("rewritten", "full", "rewritten"), ("fast", "fast", "as written, fast"))
+# The versions of a prompt drawn: (key, quality, said as), in the order the results show them.
+VERSIONS = (("written", "full", "as written"), ("rewritten", "full", "rewritten"), ("fast", "fast", "as written, fast"),
+            ("rewritten fast", "fast", "rewritten, fast"))
 SAID = {version: said for version, _, said in VERSIONS}
 QUALITY = {version: quality for version, quality, _ in VERSIONS}
+REWRITTEN = ("rewritten", "rewritten fast")
+# What was asked for before VISOR.md had boxes for it: what a record that does not say was made under.
+BEFORE_BOXES = ("written", "rewritten", "fast")
 IMPROVE = (("hands", "Fix hands"), ("finish", "Finish"))
 DOING = {"image": "drawing", "edit": "editing", "video": "making"}
 _AGAIN = "It is tried again after everything else."
@@ -125,6 +136,24 @@ class PictureBenchmarks:
         return {"family": family, "guide": (spec.get("guide") or "").strip(), "writer": self.prompt_writer, "seer": seer, "tag": tag,
                 "fast": bool(spec.get("fast_lora") if kind == "edit" else kind == "image" and spec.get("fast") and family == "sdxl")}
 
+    def _picture_boxes(self):
+        """The versions VISOR.md's boxes ask for, of a model that can be given them all, in the order they are made: the
+        fast ones first, as they are soonest done."""
+        return [version for quality, ticked in (("fast", self.benchmarks_fast), ("full", self.benchmarks_full)) if ticked
+                for version in SAID if QUALITY[version] == quality and (version not in REWRITTEN or self.benchmarks_rewritten)]
+
+    def _picture_versions(self, can):
+        """The versions VISOR.md's boxes ask for of a model, by what it can be given (_picture_can). One with a single mode
+        is at full quality in it."""
+        return [version for version in self._picture_boxes() if QUALITY[version] == "full" or can["fast"]]
+
+    def _picture_held(self, state):
+        """Why VISOR.md's boxes leave nothing at all to make for a benchmark's model, or None."""
+        if self._picture_versions(self._picture_can(state)):
+            return None
+        return (f"it has no fast mode, and `{server_note.FULL_MODE}` is not ticked in `{server_note.NAME}`" if self.benchmarks_fast else
+                f"neither `{server_note.FAST_MODE}` nor `{server_note.FULL_MODE}` is ticked in `{server_note.NAME}`")
+
     def _picture_seer(self):
         """The vision model that can check pictures now, and its name in Ollama: looked for once a pass, and once a run."""
         if self.__dict__.get("_bench_seer") is None:
@@ -153,34 +182,36 @@ class PictureBenchmarks:
 
     def _picture_left(self, state, prompts):
         """What is left of an image, edit or video model's benchmark (benchmark_runs.py says what a unit is), in the
-        order it is made: every rewriting, then each prompt's versions and the checks of them, then Fix hands and Finish."""
+        order it is made: every rewriting; each prompt in fast mode and the checks of it; the same in full mode; then Fix
+        hands and Finish. Only what VISOR.md's boxes and seeds ask for now."""
         can, kind = self._picture_can(state), state["kind"]
+        versions, before_boxes = self._picture_versions(can), state.get("versions", BEFORE_BOXES)
         rewrites, made, improves = [], [], []
         def unit(into, id_, what, key, why, blocked=None):
             if why:
                 why = "failed" if blocked in state["failed"] else why  # it is not there for the same reason
                 into.append({"id": id_, "what": what, "key": key, "why": why, "blocked": blocked})
             return why
-        for prompt in prompts:
-            key = prompt["name"]
-            if self._picture_waits(prompt):
-                continue
-            for version in SAID:
-                rewriting = f"{key}|rewrite" if version == "rewritten" else None
-                if (version == "fast" and not can["fast"] or rewriting and
-                        (not can["guide"] or not can["writer"] or (state["rewrites"].get(key) or {}).get("unusable"))):
+        prompts = [prompt for prompt in prompts if not self._picture_waits(prompt)]
+        for quality in dict.fromkeys(QUALITY[version] for version in versions):
+            for prompt, version in [(p, v) for p in prompts for v in versions if QUALITY[v] == quality]:
+                key = prompt["name"]
+                rewriting = f"{key}|rewrite" if version in REWRITTEN else None
+                if rewriting and (not can["guide"] or not can["writer"] or (state["rewrites"].get(key) or {}).get("unusable")):
                     continue
                 shots = state["pictures"].get(f"{key}|{version}")
                 asks = prompt["checks"] or kind == "video" and prompt["keeps"]
                 seeds = range(1, self.benchmark_seeds + 1)
                 due = {n: self._bench_why(state, f"{key}|{version}|{n}", key,
-                                          self._picture_shot(state, key, version, n).get("file"), bool(shots)) for n in seeds}
+                                          self._picture_shot(state, key, version, n).get("file"), bool(shots),
+                                          version in before_boxes) for n in seeds}
                 if any(f"{key}|{version}|{n}" in state["failed"] for n in seeds):
                     due = {n: why and "failed" for n, why in due.items()}  # it stopped there, before the seeds after it
                 waits = None
                 if rewriting and any(due.values()) and not self._picture_rewrite_now(state, prompt, can):
                     waits = rewriting
-                    unit(rewrites, rewriting, "rewrite", key, next(why for why in due.values() if why))
+                    if not any(u["id"] == rewriting for u in rewrites):  # one rewriting, for both modes
+                        unit(rewrites, rewriting, "rewrite", key, next(why for why in due.values() if why))
                 for n in seeds:
                     unit(made, f"{key}|{version}|{n}", "thing", key, due[n], waits)
                 for n in seeds:
@@ -195,23 +226,46 @@ class PictureBenchmarks:
                     if shot.get("unseen") and can["tag"] and asks:
                         id_ = f"{key}|{version}|{n}|checks"
                         unit(made, id_, "checks", key, self._bench_why(state, id_, key, None), still)
-            if kind == "image" and prompt["improve"] and can["family"] in media.IMPROVES:
+        # On the first full picture as written, which is made before them.
+        for prompt in prompts if kind == "image" and "written" in versions and can["family"] in media.IMPROVES else []:
+            if prompt["improve"]:
+                key = prompt["name"]
                 before = next((u["id"] for u in made if u["id"] == f"{key}|written|1"), None)
                 for part, _ in IMPROVE:
                     id_, done = f"{key}|{part}", (state["improved"].get(key) or {}).get(part) or {}
-                    if unit(improves, id_, part, key, self._bench_why(state, id_, key, done.get("file")), before):
+                    if unit(improves, id_, part, key, self._bench_why(state, id_, key, done.get("file"), was="written" in before_boxes),
+                            before):
                         before = id_
         return rewrites + made + improves
 
-    @staticmethod
-    def _picture_pace(state, unit):
+    def _picture_work(self, state, quality):
+        """How much work a picture or an edit is in a mode, by its model's note: its steps, each twice the work with a CFG
+        above 1. None when nothing says."""
+        options = {"model": state["model"], "prompt": "-", "quality": quality}
+        try:
+            spec = (media.edit_spec(options, self.media.edit_models) if state["kind"] == "edit" else
+                    media.image_spec(options, self.media.image_models))
+        except media.MediaError:
+            return None
+        return spec["steps"] * (2 if spec["cfg"] > 1 else 1)
+
+    def _picture_pace(self, state, unit):
         """How long a unit is likely to take, in seconds, or None."""
         what = unit["what"]
         if what == "thing":
             version = unit["id"].split("|")[1]
-            took = {drawn: [s["seconds"] for s in shots if s.get("seconds") is not None] for drawn, shots in state["pictures"].items()}
-            took = ([s for drawn, each in took.items() if drawn.endswith("|" + version) for s in each]
-                    or [s for each in took.values() for s in each])
+            def of(versions):
+                return [shot for v in versions for shot in self._picture_every(state, v) if shot.get("seconds") is not None]
+            alike = of([version]) or of(v for v in SAID if QUALITY[v] == QUALITY[version])
+            took = [shot["seconds"] for shot in alike]
+            other = [] if alike else of(SAID)
+            if other:
+                # None made in this mode yet: from the other's, by how much more or less there is to sample.
+                works = [self._picture_work(state, quality) for quality in (QUALITY[version], {"fast": "full", "full": "fast"}[QUALITY[version]])]
+                times = works[0] / works[1] if all(works) else 1
+                for shot in other:
+                    sampling = shot["sampling"] if shot.get("sampling") is not None else shot["seconds"]
+                    took.append(shot["seconds"] - sampling + sampling * times)
         elif what == "rewrite":
             took = [r["seconds"] for r in state["rewrites"].values() if r.get("seconds") is not None]
         else:
@@ -225,8 +279,11 @@ class PictureBenchmarks:
         raised, and what it was at is done again when it goes on."""
         self._bench_seer = None
         can, kind = self._picture_can(state), state["kind"]
-        state.update(seer=can["seer"], writer=can["writer"] if can["guide"] else None, guide=can["guide"],
-                     waits={p["name"]: self._picture_waits(p) for p in prompts if self._picture_waits(p)})
+        state.update(seer=can["seer"], guide=can["guide"], waits={p["name"]: self._picture_waits(p) for p in prompts if self._picture_waits(p)})
+        def rewriting():
+            """Who rewrites its prompts, if anyone: VISOR.md's box may change as it runs."""
+            state.update(rewriting=self.benchmarks_rewritten, writer=can["writer"] if can["guide"] and self.benchmarks_rewritten else None)
+        rewriting()
         named = {p["name"]: p for p in prompts}
         self._bench_progress(state)
         # An image benchmark's one ComfyUI server: PyTorch and the checkpoint load once, not once a version.
@@ -239,6 +296,8 @@ class PictureBenchmarks:
                 shutil.rmtree(job, ignore_errors=True)
         try:
             while True:
+                self._bench_look(state)  # what is left goes by VISOR.md as it is now
+                rewriting()
                 units = self._bench_open(state, self._picture_left(state, prompts))
                 if not units:
                     break
@@ -348,7 +407,7 @@ class PictureBenchmarks:
         warm to draw against, in the job folder `shared`; else ComfyUI is started for these."""
         key, version, first = units[0]["id"].split("|")
         name, kind, first = state["model"], state["kind"], int(first)
-        text = prompt["prompt"] if version != "rewritten" else self._picture_rewrite_now(state, prompt, can)["text"]
+        text = prompt["prompt"] if version not in REWRITTEN else self._picture_rewrite_now(state, prompt, can)["text"]
         options = {"model": name, "prompt": text, "quality": QUALITY[version], "seed": str(SEED + first - 1),
                    "count": str(len(units))}
         size = grading.picture_size(prompt["size"], can["family"]) if kind == "image" else None
@@ -358,7 +417,7 @@ class PictureBenchmarks:
         # The Prompt writer and the vision model leave the graphics card to the drawing: one left loaded there beside
         # ComfyUI ran it out of memory, and a picture failed.
         self._unload_models()
-        job = shared if comfy is not None else os.path.join(self.media.work, f"bench-{slug(name)}-{slug(key)}-{version}")
+        job = shared if comfy is not None else os.path.join(self.media.work, f"bench-{slug(name)}-{slug(key)}-{slug(version)}")
         if comfy is None:
             shutil.rmtree(job, ignore_errors=True)
             os.makedirs(job)
@@ -392,11 +451,14 @@ class PictureBenchmarks:
             self._picture_keep(state, key, version, shot)
             self._bench_did(state, unit)
             self._bench_progress(state)
-            self._bench_heed(state)
+            self._bench_look(state)
             if state["frozen"] and not self._bench_by_hand:
                 self.stop.now(FROZEN)  # this one is done, and none is begun after it
             elif n < len(units):
-                self._bench_doing(owner, self._picture_doing(state, units[n], prompts))
+                if any(u["id"] == units[n]["id"] for u in self._picture_left(state, prompts)):
+                    self._bench_doing(owner, self._picture_doing(state, units[n], prompts))
+                else:
+                    media.enough(job)  # VISOR.md no longer asks for the next seed: on to what it does ask for
         def latent(path, seed, n, spec):
             """What the first picture as written was decoded from: Fix hands starts from it."""
             if prompt["improve"] and version == "written" and first + n - 1 == 1:
@@ -429,6 +491,7 @@ class PictureBenchmarks:
                 shutil.rmtree(job, ignore_errors=True)
         if self.stop.why:
             raise media.Stopped("stopped")
+        media.go_on(job)
 
     @staticmethod
     def _picture_keep(state, key, version, shot):
@@ -550,38 +613,47 @@ class PictureBenchmarks:
             found.setdefault((key, what), why)
         return [(key, what, why) for (key, what), why in sorted(found.items())]
 
-    def _picture_changed(self, state, change):
+    def _picture_changed(self, state, change, version="written"):
         """The mean of how much the edits as written meant to change `local` or `whole` changed, or None."""
-        values = [shot["changed"] for shot in self._picture_every(state, "written")
+        values = [shot["changed"] for shot in self._picture_every(state, version)
                   if shot.get("change") == change and shot.get("changed") is not None]
         return round(sum(values) / len(values), 1) if values else None
 
     def picture_row(self, state, details):
+        """The benchmark's row on the model's note. Its numbers are of the full mode; while nothing was made in it, those
+        of the fast mode, each marked `fast`."""
+        plain = "fast" if self._picture_every(state, "fast") and not self._picture_every(state, "written") else "written"
+        written = self._picture_every(state, plain)
+        def marked(said):
+            return f"{said} fast" if plain == "fast" and said not in ("-", "?") else said
         def tally(version, marks="checks"):
             passed, asked = self._picture_tally(state, version, marks)
             return f"{passed}/{asked}" if asked else "-"
         def percent(value):
-            return "-" if value is None else f"{value}%"
+            return marked("-" if value is None else f"{value}%")
         def improved(part):
             took = next((made[part]["seconds"] for made in state["improved"].values() if made.get(part)), None)
             return (f"{took} s" if took is not None else
                     "could not" if any(unit.endswith("|" + part) for unit in state["failed"]) else "-")
-        written, each = self._picture_every(state, "written"), self._picture_mean(state, "seconds")
+        each = self._picture_mean(state, "seconds", plain)
+        rewritten = tally("rewritten")
+        if rewritten == "-" and tally("rewritten fast") != "-":
+            rewritten = f"{tally('rewritten fast')} fast"
         begins = f"| {state['stamp']} | {self._bench_suite_said(state)} "
         ends = f"| {round(state['worked'] / 3600, 1)} | {self.link(details, 'details')} |"
         if state["kind"] == "video":
             lengths = [shot["length"] for shot in written if shot.get("length")]
             per = round(each / (sum(lengths) / len(lengths)), 1) if each and lengths else None
-            return (begins + f"| {tally('written')} | {tally('rewritten')} | {tally('written', 'keeps')} "
+            return (begins + f"| {tally('written')} | {rewritten} | {tally('written', 'keeps')} "
                     f"| {percent(self._picture_mean(state, 'movement'))} | {percent(self._picture_mean(state, 'drift'))} "
                     f"| {_seconds(each)} | {_seconds(per)} " + ends)
         if state["kind"] == "edit":
-            return (begins + f"| {tally('written')} | {tally('rewritten')} | {tally('fast')} "
-                    f"| {percent(self._picture_changed(state, 'local'))} | {percent(self._picture_changed(state, 'whole'))} "
-                    f"| {_seconds(each)} " + ends)
+            return (begins + f"| {tally('written')} | {rewritten} | {tally('fast')} "
+                    f"| {percent(self._picture_changed(state, 'local', plain))} | {percent(self._picture_changed(state, 'whole', plain))} "
+                    f"| {marked(_seconds(each))} " + ends)
         steps = [shot["sampling"] / shot["steps"] for shot in written if shot.get("sampling") and shot.get("steps")]
         step = f"{sum(steps) / len(steps):.1f} s" if steps else "?"
-        return begins + f"| {_seconds(each)} | {step} | {improved('hands')} | {improved('finish')} " + ends
+        return begins + f"| {marked(_seconds(each))} | {marked(step)} | {improved('hands')} | {improved('finish')} " + ends
 
     @staticmethod
     def _picture_guides(state, coming):
@@ -636,8 +708,10 @@ class PictureBenchmarks:
                     f"The checks were answered by {' and '.join(map(self.model_link, seers))}, a vision model, which can be wrong: "
                     "look at the pictures. " if seers else "There was no vision model, so nothing was checked. ")
                  + (f"Prompts were rewritten by {' and '.join(map(self.model_link, writers))}, the Prompt writer, for the model's "
-                    "prompt guide." if writers else f"No prompt was rewritten: {NO_WRITER if state.get('guide') else NO_GUIDE}."), "",
-                 *self._picture_guides(state, [key for key in planned if to_come(key, "rewritten")]), "## In all", ""]
+                    "prompt guide." if writers else "No prompt was rewritten: "
+                    + f"{NOT_TICKED if not state.get('rewriting', True) else NO_WRITER if state.get('guide') else NO_GUIDE}."), "",
+                 *self._picture_guides(state, [key for key in planned if any(to_come(key, version) for version in REWRITTEN)]),
+                 "## In all", ""]
         lines += self._picture_in_all(state, planned, awaited, to_come)
         lines += self._picture_table(state, planned if seers else {}, to_come)
         first = next((shot["settings"] for shot in sorted(self._picture_every(state), key=lambda s: s.get("made") or 0)
@@ -696,12 +770,13 @@ class PictureBenchmarks:
         if fast is not None or awaited("fast"):
             lines.append(f"- In fast mode: {GAP if fast is None else f'{fast} s a picture.'}")
         if kind == "edit":
+            plain = "written" if each is not None or awaited() else "fast"
             for change, meant in (("local", "a part of the picture"), ("whole", "the whole picture")):
-                found = self._picture_changed(state, change)
+                found = self._picture_changed(state, change, plain)
                 if found is not None:
-                    lines.append(f"- The edits meant to change {meant} changed {found}% of it on average, as written: near 0 is an "
+                    lines.append(f"- The edits meant to change {meant} changed {found}% of it on average, {SAID[plain]}: near 0 is an "
                                  "edit that did nothing, near 100 a picture drawn afresh.")
-                elif any(to_come(key, "written") and p["change"] == change for key, p in planned.items()):
+                elif any(to_come(key, plain) and p["change"] == change for key, p in planned.items()):
                     lines.append(f"- The edits meant to change {meant} changed: {GAP}")
         if kind == "video":
             held, kept = self._picture_tally(state, "written", "keeps")
@@ -756,7 +831,7 @@ class PictureBenchmarks:
             took = next((done.get("seconds") for done in [rewrite, *(rewrite.get("earlier") or [])] if done.get("text") == text), None)
             which = "" if alone and numbers == list(range(1, len(numbers) + 1)) else f", {benchmark_page.seeds_said(numbers)}"
             return (f"**{said}**{which}: " + (f"`{text}`" if text else GAP)
-                    + (f" (rewritten in {took} s)" if version == "rewritten" and text and took is not None else ""))
+                    + (f" (rewritten in {took} s)" if version in REWRITTEN and text and took is not None else ""))
         def shown(files):
             return " ".join(f"![[{file}|300]]" for file in files)
         def stills(n, frames):
@@ -783,7 +858,7 @@ class PictureBenchmarks:
             other = self._bench_other_settings(state, first, one["settings"]) if one.get("settings") else None
             lines += [other, ""] if other else []
             lines += self._picture_marks(key, version, group, prompt, coming)
-        text = rewrite.get("text") if version == "rewritten" else (prompt or {}).get("prompt")
+        text = rewrite.get("text") if version in REWRITTEN else (prompt or {}).get("prompt")
         missed = [n for n in range(1, self.benchmark_seeds + 1) if f"{key}|{version}|{n}" in state["failed"]]
         if missed and not shots and text:
             lines += [heading(missed, text, True), ""]
@@ -796,18 +871,18 @@ class PictureBenchmarks:
         for (of, why, more), numbers in failed.items():
             lines += [f"{of}{benchmark_page.seeds_said(numbers)} {SAID[version]}".capitalize() + f" could not be made: {why}", "",
                       *([_AGAIN, ""] if more else [])]
-        if version == "rewritten":
-            unit = f"{key}|rewrite"
+        if version in REWRITTEN:
+            unit, once = f"{key}|rewrite", version == REWRITTEN[0]  # one rewriting, for both modes: said once
             if unit in state["failed"]:
-                lines += [f"Not drawn rewritten: {state['failed'][unit]}", "", *([_AGAIN, ""] if unit in again else [])]
+                lines += [f"Not drawn rewritten: {state['failed'][unit]}", "", *([_AGAIN, ""] if unit in again else [])] if once else []
                 return lines
-            if rewrite.get("unusable"):
+            if rewrite.get("unusable") and once:
                 lines += [f"Not drawn rewritten: the Prompt writer's answer could not be used: {rewrite['unusable']}.", ""]
         if not seeds:
             return lines
-        now = self._picture_rewrite_now(state, prompt, self._picture_can(state)) if version == "rewritten" else None
+        now = self._picture_rewrite_now(state, prompt, self._picture_can(state)) if version in REWRITTEN else None
         files = [self._picture_file(self._bench_home(state), state["kind"], key, version, n) for n in seeds]
-        lines += [heading(seeds, (now or {}).get("text") if version == "rewritten" else prompt["prompt"], not groups), "",
+        lines += [heading(seeds, (now or {}).get("text") if version in REWRITTEN else prompt["prompt"], not groups), "",
                   shown(map(self._bench_rel, files))]
         for n, file in zip(seeds, files) if state["kind"] == "video" else []:
             lines += stills(n, map(self._bench_rel, self._picture_stills(file)))

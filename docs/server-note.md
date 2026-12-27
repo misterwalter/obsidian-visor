@@ -58,8 +58,14 @@ Each on/off setting is a single box: ticked is on, unticked is off.
   `full-decoder` (the model's own), are the first choices
   ([Pictures](media.md)).
 - **Benchmark seeds:** how many times (2 to begin with, 1 to 8) a benchmark
-  makes each picture, edit or clip, each with a seed of its own; and
-  **Benchmarks catch up**, unticked to begin with: whether visor adds to
+  makes each picture, edit or clip, each with a seed of its own.
+- **Benchmark in fast mode**, **Benchmark in full mode** and **Benchmark
+  rewritten prompts**, all ticked to begin with: which modes a benchmark makes
+  each prompt in, and whether as the Prompt writer rewrites it too. With the
+  seeds, they are read while a benchmark runs as well as between jobs, and it
+  goes by a change after the picture it is on
+  ([Benchmarks](benchmarks.md#what-is-made-of-each-prompt)).
+- **Benchmarks catch up**, unticked to begin with: whether visor adds to
   finished benchmarks by itself, with how many are behind and about how many
   hours that is ([Benchmarks](benchmarks.md#adding-to-a-benchmark)).
 - **Safe search:** DuckDuckGo's level (off, moderate or strict; moderate to

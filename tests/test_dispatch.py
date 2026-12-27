@@ -2406,11 +2406,11 @@ class DispatchTest(unittest.TestCase):
             more["on_ready"](1.0)
             def on_each(path, seed, n):
                 on_image(path, seed, n)
-                if (did[-1], options["quality"], n) == ("A picture of one.", "full", 1):
+                if (did[-1], options["quality"], n) == ("A picture of one.", "fast", 1):
                     run, opened_now = results()
                     opened.append(opened_now)
                     pictures = os.listdir(os.path.join(self.tasks, "models", "benchmarks", "text to image", run, "pictures"))
-                    self.assertEqual(pictures, ["one written seed 1.png"], "the first is there before the second is drawn")
+                    self.assertEqual(pictures, ["one fast seed 1.png"], "the first is there before the second is drawn")
             return whole(settings, options, job, on_image=on_each, **more)
         self.d.watch_every = 0.05
         with mock.patch.object(dispatch.game, "stream", stream), mock.patch.object(dispatch.media, "generate", draw), \
@@ -2418,7 +2418,7 @@ class DispatchTest(unittest.TestCase):
             self.assertIn("cancelled while rewriting the prompt `three`; it goes on when", self.d.once())
             self.assertEqual(did, [("rewritten", "A picture of one.", 300), ("rewritten", "A picture of three.", 300)])
             run, stopped = results()
-            self.assertIn("**Cancelled while rewriting the prompt `three`.** Still to be made: 18 pictures", stopped)
+            self.assertIn("**Cancelled while rewriting the prompt `three`.** Still to be made: 24 pictures", stopped)
             # The second thing it does is cancelled no more.
             did[:] = ["", "its turn came again"]
             self.assertIn("photo-xl's benchmark: done", self.d.once())
@@ -2429,7 +2429,7 @@ class DispatchTest(unittest.TestCase):
         first, after_one, drawing = opened[0], opened[1], opened[-1]
         self.assertIn("**Running.**", first)
         at = f"models/benchmarks/text to image/{run}/pictures/"
-        for text in ("- A picture as written took: …", "- In fast mode: …", "## one", "## two", "## three", "**Rewritten**: …",
+        for text in ("- A picture as written took: …", "- In fast mode: …", "## one", "## two", "## three", "**Rewritten**: …", "**Rewritten, fast**: …",
                      f"**As written**: `A picture of two.`\n\n![[{at}two written seed 1.png|300]] "
                      f"![[{at}two written seed 2.png|300]]\n\nSize, steps and times: …\n",
                      f"![[{at}three fast seed 2.png|300]]"):
@@ -4972,7 +4972,7 @@ class DispatchTest(unittest.TestCase):
         self.d.once()
         self.assertTrue(os.path.isdir(os.path.join(top, "official 2026-12-02 10.00")), "once only")
 
-    def test_an_image_model_s_benchmark_draws_each_prompt_as_written_rewritten_and_fast_and_times_them(self):
+    def test_an_image_model_s_benchmark_draws_each_prompt_as_written_and_rewritten_in_both_modes_and_times_them(self):
         self.give_image_models("photo-xl")
         self.d.once()  # the model notes written in visor's form
         note = os.path.join(self.tasks, "models", "photo-xl.md")
@@ -5003,9 +5003,10 @@ class DispatchTest(unittest.TestCase):
             said = self.d.run_benchmark("photo-xl")
         self.assertIn("done", said)
         self.assertEqual([(d["prompt"], d["quality"], d["count"], d["size"]) for d in drawn],
-                         [("A man waving on a beach.", "full", "2", "832x1216"),
-                          ("1man, waving, beach, portrait", "full", "2", "832x1216"),
-                          ("A man waving on a beach.", "fast", "2", "832x1216")], "as written, rewritten, fast")
+                         [("A man waving on a beach.", "fast", "2", "832x1216"),
+                          ("1man, waving, beach, portrait", "fast", "2", "832x1216"),
+                          ("A man waving on a beach.", "full", "2", "832x1216"),
+                          ("1man, waving, beach, portrait", "full", "2", "832x1216")], "as written and rewritten, fast and then full")
         self.assertEqual(improved, [("hands", "A man waving on a beach."), ("finish", "A man waving on a beach.")])
         runs = [n for n in os.listdir(prompts) if n.startswith("photo-xl ")]
         self.assertEqual(len(runs), 1)
@@ -5026,7 +5027,7 @@ class DispatchTest(unittest.TestCase):
         self.assertEqual(grading.picture_prompts(prompts)[0]["prompt"], "A man waving on a beach.",
                          "the samples are never read as the prompt")
 
-    def test_an_edit_model_s_benchmark_edits_each_picture_as_written_rewritten_and_fast_and_measures_the_change(self):
+    def test_an_edit_model_s_benchmark_edits_each_picture_in_both_modes_and_measures_the_change(self):
         self.d.once()
         self.assertIn("quick-edit", self.d.media.edit_models)
         prompts = os.path.join(self.tasks, "models", "benchmarks", "image edits")
@@ -5056,17 +5057,18 @@ class DispatchTest(unittest.TestCase):
         self.assertIn("done", said)
         self.assertEqual([(e["prompt"], e["quality"], os.path.basename(e["pictures"][0]) if e["pictures"] else None)
                           for e in edited],
-                         [("Make the cup blue.", "full", "cup.png"), ("Change the cup's colour to blue.", "full", "cup.png"),
-                          ("Make the cup blue.", "fast", "cup.png")], "as written, rewritten, and fast with its LoRA")
+                         [("Make the cup blue.", "fast", "cup.png"), ("Change the cup's colour to blue.", "fast", "cup.png"),
+                          ("Make the cup blue.", "full", "cup.png"), ("Change the cup's colour to blue.", "full", "cup.png")],
+                         "as written and rewritten, fast with its LoRA and then full")
         runs = [n for n in os.listdir(prompts) if n.startswith("quick-edit ")]
         details = open(os.path.join(prompts, runs[0], "results.md")).read()
         self.assertIn("changed 12.5%, 12.5% of the picture (meant to change a part)", details)
         self.assertIn("From: ![[models/benchmarks/image edits/cup.png|300]]", details)
         for text in ("From: ![[models/benchmarks/image edits/cup.png|300]]\n\n**As written**: `Make the cup blue.`\n",
-                     "- The edits meant to change a part of the picture changed: …", "| blue | … | … | … |",
+                     "- The edits meant to change a part of the picture changed: …", "| blue | … | … | … | … |",
                      "- Is the cup blue? …"):
             self.assertIn(text, opened[0], "the results note from the start")
-        self.assertIn("| blue | 2/2 | … | … |", opened[1], "filled in as each is done")
+        self.assertIn("| blue | … | … | 2/2 | … |", opened[1], "filled in as each is done")
         self.assertEqual(opened[0].count("lost fast seed"), 0, "no gap for what will not be tried")
         self.assertIn("its picture, `nowhere.png`, is not beside the prompt note", details)
         written = self.read("models", "quick-edit.md")

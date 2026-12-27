@@ -226,9 +226,9 @@ ROWS = {
                                      "when they write one, and the Prompt writer chosen in `VISOR.md` rewrites "
                                      "characters' appearances to suit it.", ""),
         ("`Benchmark`, a box", "Ticked: visor tests the model when it is next idle: it draws each prompt in "
-                               "`models/benchmarks/text to image/` as many times as `Benchmark seeds` in `VISOR.md` says, "
-                               "as written and as the Prompt writer rewrites it for this model's prompt guide, and "
-                               "fast too if it has a fast mode; each is timed, and Fix hands and Finish on one. The "
+                               "`models/benchmarks/text to image/`, in the ways and as many times as `VISOR.md`'s benchmark "
+                               "settings say: in fast mode if it has one, in full mode, and as the Prompt writer rewrites it "
+                               "for this model's prompt guide; each is timed, and Fix hands and Finish on one. The "
                                "pictures are for you to judge: nothing checks them. The result is a row under "
                                "`## Benchmarks`, with a link to the pictures. The box is unticked as it begins: each tick "
                                "is a new benchmark. Hours, on a processor ([Benchmarks](docs/benchmarks.md)).", "Unticked")],
@@ -257,9 +257,9 @@ ROWS = {
                                      "tags, as long as you like. The Prompt writer chosen in `VISOR.md` rewrites "
                                      "characters' appearances to match.", ""),
         ("`Benchmark`, a box", "Ticked: visor tests the model when it is next idle: it makes each edit in "
-                               "`models/benchmarks/image edits/` as many times as `Benchmark seeds` in `VISOR.md` says, "
-                               "as written and as the Prompt writer rewrites it for this model's prompt guide, and "
-                               "fast too if it has a fast LoRA; the vision model answers each edit's `Check:` questions, "
+                               "`models/benchmarks/image edits/`, in the ways and as many times as `VISOR.md`'s benchmark "
+                               "settings say: in fast mode if it has a fast LoRA, in full mode, and as the Prompt writer "
+                               "rewrites it for this model's prompt guide; the vision model answers each edit's `Check:` questions, "
                                "and how much of the picture changed is measured. "
                                "The result is a row under `## Benchmarks`, with a link to the pictures. The box is unticked "
                                "as it begins: each tick is a new benchmark ([Benchmarks](docs/benchmarks.md)).", "Unticked")],
@@ -276,8 +276,9 @@ ROWS = {
         *_FILE_ROWS,
         ("`## Prompt guide`, below", "How to write a prompt for it, in your words and as long as you like.", ""),
         ("`Benchmark`, a box", "Ticked: visor tests the model when it is next idle: it makes each clip in "
-                               "`models/benchmarks/text to video/` as many times as `Benchmark seeds` in `VISOR.md` says, "
-                               "as written and as the Prompt writer rewrites it for this model's prompt guide; the "
+                               "`models/benchmarks/text to video/`, as many times as `VISOR.md`'s benchmark settings say, as "
+                               "written and as the Prompt writer rewrites it for this model's prompt guide. A video model has "
+                               "full mode only, so with that unticked there it waits. The "
                                "vision model answers each prompt's `Check:` questions of the last frame and `Keep:` "
                                "questions of the first, middle and last, "
                                "and how much the clip moves is measured. The result is a row under `## Benchmarks`, "

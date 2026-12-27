@@ -27,8 +27,8 @@ TITLE = re.compile(rf"\A# Benchmark of (.+), ({STAMP})[ \t]*$", re.MULTILINE)
 _BODY = re.compile(r"^(?:Pictures suite|Suite) version ", re.MULTILINE)
 # The first line a benchmark not over had, before it could be frozen.
 _NOT_OVER = re.compile(r"^\*\*(Running|Waiting|Cancelled)\b.*$", re.MULTILINE)
-VERSIONS = {"As written": "written", "Rewritten": "rewritten", "As written, fast": "fast"}
-_VERSION = re.compile(r"^\*\*(As written, fast|As written|Rewritten)\*\*(?:, seeds? ([\d, and]+))?: (.*)$")
+VERSIONS = {"As written": "written", "Rewritten": "rewritten", "As written, fast": "fast", "Rewritten, fast": "rewritten fast"}
+_VERSION = re.compile(r"^\*\*(As written, fast|As written|Rewritten, fast|Rewritten)\*\*(?:, seeds? ([\d, and]+))?: (.*)$")
 _IMPROVED = re.compile(r"^\*\*(Fix hands|Finish)\*\* on the first picture as written(.*)$")
 _PARTS = {"Fix hands": "hands", "Finish": "finish"}
 _EMBED = re.compile(r"!\[\[([^\]|#]+)[^\]]*\]\]|!\[[^\]]*\]\(<?([^)>]+)>?\)")

@@ -73,8 +73,12 @@ RETAIN = (retention.LINE, "retain_logs", 0, retention.MOST,
 # How many seeds a picture benchmark draws each prompt with (dispatcher/picture_benchmarks.py).
 SEEDS = "Benchmark seeds"
 SEEDS_LOW, SEEDS_HIGH = 1, 8
+# What such a benchmark makes of each prompt: in which modes, and whether the Prompt writer's rewriting of it too.
+FAST_MODE, FULL_MODE, REWRITES = "Benchmark in fast mode", "Benchmark in full mode", "Benchmark rewritten prompts"
 # Whether finished benchmarks are added to by themselves (dispatcher/benchmark_runs.py).
 CATCH_UP = "Benchmarks catch up"
+# The settings a benchmark takes in as it runs (server.heed_benchmark_settings); the others wait until a job is over.
+BENCHMARKS = ("benchmark_seeds", "benchmarks_fast", "benchmarks_full", "benchmarks_rewritten", "benchmarks_catch_up")
 DIRECT = "Allow non-VPN web traffic"
 OWN = "Own Ollama"
 # The Prompt writer choice that has no model rewrite appearances.
@@ -87,12 +91,15 @@ PREFERRED, PRONOUNS = "Preferred name", "Pronouns"
 KEYS = (PREFERRED.lower(), PRONOUNS.lower(), "auto-update", "update now", "pause", "restart", "default model", "review", "galleries", "reviewer",
         "prompt writer",
         "fast decoder", "full decoder", "safe search", HOUSE.lower(),
-        DIRECT.lower(), OWN.lower(), CATCH_UP.lower(), retention.KEY, latents.KEY, SEEDS.lower()) + tuple(line.lower() for line, *_ in TIMING)
+        DIRECT.lower(), OWN.lower(), FAST_MODE.lower(), FULL_MODE.lower(), REWRITES.lower(), CATCH_UP.lower(),
+        retention.KEY, latents.KEY, SEEDS.lower()) + tuple(line.lower() for line, *_ in TIMING)
 # DuckDuckGo's levels of safe search, and what each does.
 SAFE_SEARCH = board.SAFE_SEARCH_SAYS
 # A server's on/off settings: (the box, the setting it is).
 SWITCHES = (("auto-update", "auto"), ("pause", "paused"), ("review", "review"), (DIRECT.lower(), "direct"),
-            ("galleries", "galleries"), (OWN.lower(), "own_ollama"), (CATCH_UP.lower(), "benchmarks_catch_up"))
+            ("galleries", "galleries"), (OWN.lower(), "own_ollama"), (FAST_MODE.lower(), "benchmarks_fast"),
+            (FULL_MODE.lower(), "benchmarks_full"), (REWRITES.lower(), "benchmarks_rewritten"),
+            (CATCH_UP.lower(), "benchmarks_catch_up"))
 
 
 def network(state, allowed):
@@ -304,13 +311,23 @@ def render(said, version, health, models, problems=(), reading=({}, {}, ()), net
               "hands redrawn, without drawing it afresh. About 100 to 250 KB each, kept outside the notes. 0 keeps "
               f"none. Whole days from 0 to {latents.MOST}.", ""]
     lines += [f"{SEEDS}: {said.get('benchmark_seeds', 2)}", "",
-              "How many seeds each picture prompt in a benchmark is drawn with: a picture model's benchmark draws "
-              f"every prompt as written, rewritten and fast, this many seeds each. More is a fairer test; fewer is "
-              f"quicker. Whole numbers from {SEEDS_LOW} to {SEEDS_HIGH}.", "",
+              "How many times an image, edit or video model's benchmark makes each prompt, in each way ticked here, each "
+              f"with a seed of its own. More is a fairer test; fewer is quicker. Whole numbers from {SEEDS_LOW} to "
+              f"{SEEDS_HIGH}.", "",
+              settings.toggle(FAST_MODE, said.get("benchmarks_fast", True), "for the models that have a fast mode"),
+              settings.toggle(FULL_MODE, said.get("benchmarks_full", True),
+                              "full quality; a model with one mode has only this"),
+              settings.toggle(REWRITES, said.get("benchmarks_rewritten", True),
+                              "each prompt also as the Prompt writer rewrites it for the model, in the modes ticked"), "",
+              "These and the seeds are what a benchmark goes by. A prompt is always made as you wrote it, in each mode "
+              "ticked: with both, everything fast comes first. Fix hands and Finish are timed in full mode only. Change "
+              "them at any time: a benchmark that is running goes by the change once it has finished the picture it is on. "
+              "Nothing already made is taken away. A model with nothing to make under them waits, and `STATUS.md` says why.",
+              "",
               settings.toggle(CATCH_UP, said.get("benchmarks_catch_up", False),
                               "visor adds to finished benchmarks by itself, when it is next idle"), "",
-              "A benchmark falls behind when you add a prompt or raise the seeds, when something it made is gone, or when "
-              "something it could not make has become possible. Ticked, visor makes what is missing after its other idle "
+              "A benchmark falls behind when you add a prompt, raise the seeds or tick one of the boxes above, when something "
+              "it made is gone, or when something it could not make has become possible. Ticked, visor makes what is missing after its other idle "
               "work, an hour after your last change, for the newest benchmark of each model. Unticked, tick "
               f"`Make them now` in a benchmark's `results.md`. {said.get('benchmarks_behind') or ''}".rstrip(), ""]
     lines += ["How what searches the web here searches: a character on the board, and a run given the web, "
@@ -380,7 +397,7 @@ def read(text, said, models, decoders=()):
     standing.update({key: "yes" if said.get(setting) else "no" for key, setting in SWITCHES})
     # The on/off settings are single boxes; an older note's groups of yes and no are read below.
     switched = settings.toggles(text, ("Auto-update", "Update now", "Pause", "Restart", "Review", DIRECT, "Galleries",
-                                       OWN, CATCH_UP))
+                                       OWN, FAST_MODE, FULL_MODE, REWRITES, CATCH_UP))
     for key, setting in SWITCHES:
         if key in switched:
             found[setting] = switched[key]

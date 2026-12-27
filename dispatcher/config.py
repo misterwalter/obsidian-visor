@@ -106,6 +106,8 @@ class Config:
         self.keep_latents = latents.DEFAULT if said is None else said
         # How many seeds a picture benchmark draws each prompt with; VISOR.md changes it.
         self.benchmark_seeds = 2
+        # Which modes it is drawn in, and whether as the Prompt writer rewrites it too; VISOR.md changes them.
+        self.benchmarks_fast = self.benchmarks_full = self.benchmarks_rewritten = True
         # Whether finished benchmarks are added to by themselves (dispatcher/benchmark_runs.py), as VISOR.md says; and how
         # far behind they are, which it shows.
         self.benchmarks_catch_up, self.benchmarks_behind = False, ""

@@ -164,7 +164,8 @@ class Status:
         items += sorted(later[SCHEDULED], key=lambda i: i["last"])
         idle = memories + sorted(later[IDLE], key=lambda i: i["last"])
         for work in self.benchmark_queue():
-            idle.append(item("benchmark", IDLE, work["model"], work["said"], how=IDLE, run=work["run"]))
+            idle.append(item("benchmark", IDLE, work["model"], work["said"], not work["held"], f"because {work['held']}",
+                             how=IDLE, run=work["run"]))
         if self._inbox_waiting():
             # A note in inbox/ still settling stops an idle run the moment it starts: so none starts, only to be
             # cut off, one after another, until the note is taken.

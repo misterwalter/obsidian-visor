@@ -399,6 +399,8 @@ class Server:
                 "direct": self.allow_direct, "own_ollama": self.own_ollama,
                 "safe_search": self.safe_search, "retain_logs": self.retain_logs,
                 "keep_latents": self.keep_latents, "benchmark_seeds": self.benchmark_seeds,
+                "benchmarks_fast": self.benchmarks_fast, "benchmarks_full": self.benchmarks_full,
+                "benchmarks_rewritten": self.benchmarks_rewritten,
                 "benchmarks_catch_up": self.benchmarks_catch_up, "benchmarks_behind": self.benchmarks_behind,
                 "fast_decoder": self.fast_decoder or "none",
                 "full_decoder": self.full_decoder or "none",
@@ -437,6 +439,9 @@ class Server:
             self.keep_latents = int(said["keep_latents"])
         if "benchmark_seeds" in said:
             self.benchmark_seeds = int(said["benchmark_seeds"])
+        self.benchmarks_fast = said.get("benchmarks_fast", self.benchmarks_fast)
+        self.benchmarks_full = said.get("benchmarks_full", self.benchmarks_full)
+        self.benchmarks_rewritten = said.get("benchmarks_rewritten", self.benchmarks_rewritten)
         self.benchmarks_catch_up = said.get("benchmarks_catch_up", self.benchmarks_catch_up)
         self.timing.update({setting: said[setting] for setting in server_note.DEFAULTS
                             if setting in said and setting != "live_log_every"})
@@ -464,6 +469,33 @@ class Server:
                               for name in list(self.reading) + [sources.BUILT_IN]}
         self._reading_looked = (json.dumps(self.reading, sort_keys=True), self.health_at)
 
+    def _take_server_settings(self, text, only=None):
+        """Take the settings VISOR.md's text says, or `only` these of them: (what its boxes ask visor to do, what could
+        not be read)."""
+        was = self._server_said()
+        found, asked, problems = server_note.read(text, was, sorted(self.models), sorted(self.media.decoders))
+        changed = {key: value for key, value in found.items() if value != was[key] and (only is None or key in only)}
+        for key, value in changed.items():
+            self.log(f"{server_note.NAME}: {key.replace('_', ' ')} {was[key]} -> {value}")
+        if changed:
+            self._server_set(changed)
+            kept = self._server_kept()
+            kept.update({key: value for key, value in self._server_said().items() if key in kept or key in changed})
+            write_file(self.server_state, json.dumps(kept, indent=2))
+        return asked, problems
+
+    def heed_benchmark_settings(self):
+        """Take what VISOR.md says of benchmarks while one runs, once the owner has left the note alone: what is left to
+        make is worked out from it before each thing is made. The rest of the note is for sync_server_note, between jobs."""
+        path = os.path.join(self.tasks, server_note.NAME)
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            return
+        if text != self._server_written and self.settled(path, "settle_settings"):
+            self._take_server_settings(text, server_note.BENCHMARKS)
+
     def sync_server_note(self):
         """Bring VISOR.md and visor into step: take what the owner set there, act on what they
         asked for, and write the note back once it has been left alone a while."""
@@ -477,16 +509,7 @@ class Server:
         except FileNotFoundError:
             text = None
         if text is not None and text != self._server_written:
-            was = self._server_said()
-            found, asked, self._server_problems = server_note.read(text, was, models, sorted(self.media.decoders))
-            changed = {key: value for key, value in found.items() if value != was[key]}
-            for key, value in changed.items():
-                self.log(f"{server_note.NAME}: {key.replace('_', ' ')} {was[key]} -> {value}")
-            if changed:
-                self._server_set(changed)
-                kept = self._server_kept()
-                kept.update({key: value for key, value in self._server_said().items() if key in kept or key in changed})
-                write_file(self.server_state, json.dumps(kept, indent=2))
+            asked, self._server_problems = self._take_server_settings(text)
             self._take_house(text)
             if "update now" in asked:
                 self.update_asked = True

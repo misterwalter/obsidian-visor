@@ -219,7 +219,7 @@ class Benchmarks:
             running = self.load_state(owner)
             running["running"] = None
             self.save_state(running)
-        said = said or self._bench_end(state, prompts)
+        said = said or self._bench_waits(state) or self._bench_end(state, prompts)
         self._bench_put_down(state)
         return said
 
@@ -239,6 +239,12 @@ class Benchmarks:
         self._write_model_note(name, note, problems, path)
         self.log(f"benchmark of {name}: starting, {'' if kind == 'language' else 'pictures '}suite version {version}")
         return state
+
+    def _bench_waits(self, state):
+        """What to log of a benchmark not done that VISOR.md's boxes, changed as it ran, left nothing to make for: it goes
+        on by itself once they do. None for any other."""
+        held = None if state["done"] else self._bench_held(state)
+        return held and f"{state['model']}'s benchmark: waits, with what it has: {held}"
 
     def _bench_put_down(self, state):
         """A benchmark no longer runs: its record kept, and the notes and the queue brought into step with it."""
@@ -504,7 +510,8 @@ class Benchmarks:
         name, left = state["model"], self._bench_left(state, prompts)
         # Whatever is left was given up, or waits on what was: nothing goes round for ever for a reason not foreseen.
         stuck = [u["id"] for u in left if self._bench_tries(state, u) > RETRIES] or [u["id"] for u in left]
-        state.update(done=True, going=False, known=sorted(set(state["known"]) | {p["name"] for p in prompts}))
+        state.update(done=True, going=False, known=sorted(set(state["known"]) | {p["name"] for p in prompts}),
+                     versions=self._picture_boxes())
         state.pop("asked", None)
         if stuck:
             why = self._bench_failures_said(state, stuck)

@@ -55,6 +55,7 @@ class NoteTest(unittest.TestCase):
 class Writer(Benchmarks, BenchmarkRuns, PictureBenchmarks):
     """What writes a benchmark up, on a record alone. coming: the prompts and the units still to come."""
     tasks, benchmark_seeds, prompt_writer = "/nowhere", 2, None
+    benchmarks_fast = benchmarks_full = benchmarks_rewritten = True
 
     def __init__(self, coming=((), ())):
         self.coming, self.media = coming, types.SimpleNamespace(image_models={}, edit_models={}, video_models={})
@@ -308,6 +309,30 @@ class PicturesTest(unittest.TestCase):
         self.assertIn("**As written**: `a dog`\n\nSeeds 1, 2 as written could not be made: ComfyUI failed: KSampler: OOM\n\n"
                       "It is tried again after everything else.\n", text)
         self.assertIn("Fix hands could not run: no pose tracer\n\nIt is tried again after everything else.\n", text)
+
+    def test_a_row_of_fast_pictures_alone_says_fast_and_the_full_ones_take_their_place(self):
+        shots = {"cat|fast": [self.shot(1, steps=8, checks=[True], change="local", changed=9.0)],
+                 "cat|rewritten fast": [self.shot(1, steps=8, checks=[False])]}
+        def cells(kind, **more):
+            return [c.strip() for c in Writer().picture_row(self.state(kind, pictures={**shots, **more}), "d/results.md").split("|")[3:-3]]
+        self.assertEqual(cells("image"), ["20.0 s fast", "3.2 s fast", "-", "-"])
+        self.assertEqual(cells("edit"), ["-", "0/1 fast", "1/1", "9.0% fast", "-", "20.0 s fast"])
+        full = {"cat|written": [self.shot(2, checks=[True], change="local", changed=5.0)], "cat|rewritten": [self.shot(1, checks=[True])]}
+        self.assertEqual(cells("image", **full), ["40.0 s", "1.0 s", "-", "-"])
+        self.assertEqual(cells("edit", **full), ["1/1", "1/1", "1/1", "5.0%", "-", "40.0 s"])
+
+    def test_how_long_the_other_mode_takes_is_worked_out_from_its_steps(self):
+        writer = Writer()
+        writer.media.image_models = {"pony": {"kind": "sdxl", "file": "x", "fast": True, "steps": 30, "cfg": 5.0}}
+        fast = self.state(pictures={"cat|fast": [self.shot(1, seconds=240.0, sampling=200.0, steps=8)]})
+        def pace(state, version):
+            return writer._picture_pace(state, {"id": f"cat|{version}|1", "what": "thing"})
+        self.assertEqual(pace(fast, "rewritten fast"), 240.0)
+        self.assertEqual(pace(fast, "written"), 40.0 + 200.0 * 30 * 2 / 8, "30 steps of twice the work, against 8")
+        full = self.state(pictures={"cat|written": [self.shot(1, seconds=1240.0, sampling=1200.0, steps=30)]})
+        self.assertEqual(pace(full, "rewritten"), 1240.0)
+        self.assertEqual(pace(full, "fast"), 200.0)
+        self.assertIsNone(pace(self.state(), "fast"))
 
     def test_pictures_made_alike_are_shown_together_and_others_apart_with_what_was_different(self):
         state = self.state(settings={"a": {"Steps": "26"}, "b": {"Steps": "30", "Prefix": "best"}}, pictures={"cat|written": [

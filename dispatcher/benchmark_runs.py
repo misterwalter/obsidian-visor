@@ -7,10 +7,11 @@ the owner asked. The note is written from the record (_bench_write), whole, when
 and ticks in the note is taken into the record first (_bench_heed; benchmark_page.py says what is theirs).
 
 What is still to be made is worked out afresh each time, by looking (_bench_left, and for each kind _story_left or
-_picture_left): a prompt added since, more seeds asked for, what failed, a file that is gone, and what was not possible
-then and is now (a prompt guide written, a fast mode). Changing a prompt's words, the guide or the Prompt writer asks for
+_picture_left): a prompt added since, more seeds asked for, a box ticked in VISOR.md that asks for more of each prompt, what
+failed, a file that is gone, and what was not possible then and is now (a prompt guide written, a fast mode). Changing a prompt's words, the guide or the Prompt writer asks for
 nothing. So a benchmark's first run, one carried on after it was stopped and one added to a year later are the same work:
-make what is left. It runs because (sync_benchmarks):
+make what is left. VISOR.md's seeds and boxes are read again before each thing is made (_bench_look), so a change to them
+reaches a benchmark that is running through what is left of it. It runs because (sync_benchmarks):
 
 - its box on the model's note was ticked: that always begins a new one, which runs until it is done;
 - the owner ticked `Make them now` on its results note, even when it is frozen, or unfroze it with something left;
@@ -18,7 +19,8 @@ make what is left. It runs because (sync_benchmarks):
 
 Only a model's newest benchmark runs by itself, and only while its `Freeze Benchmark` box is unticked. What fails is
 tried again RETRIES times, after everything else; a benchmark with something that still fails is frozen by visor, which
-says why in the note, under the owner's own notes. A result the owner may not like (a bad picture, a refusal, a step
+says why in the note, under the owner's own notes. One whose model VISOR.md's boxes leave nothing to make for is held
+(_bench_held): it waits, not done, and goes on by itself once one of them is ticked. A result the owner may not like (a bad picture, a refusal, a step
 whose tests fail) is no failure: it is what the benchmark is for, and is never made again.
 
 A unit is one thing to make: {"id": its name (`<prompt>|<version>|<seed>`, `<prompt>|rewrite`, `story|<prompt>`,
@@ -297,6 +299,10 @@ class BenchmarkRuns:
                    "The model is not on this server now, so nothing more can be made until it is." if place == "away" else "")
         def sum_of(why):
             return [u for u in left if u["why"] == why]
+        held = self._bench_held(state)
+        if held and not nowhere and not left:
+            return (f"Nothing more is made for it now: {held}." if state["done"] else
+                    f"**Not finished.** It waits: {held}. It goes on once that is changed."), False
         if state["done"] and not left:
             return nowhere or (f"No {prompts} prompts have been added since this benchmark last ran, and nothing it made is "
                                "missing."), False
@@ -317,6 +323,8 @@ class BenchmarkRuns:
         if sum_of("seeds"):
             n = len(sum_of("seeds"))
             parts.append(f"`Benchmark seeds` now asks for {n} more {one if n == 1 else many}")
+        if sum_of("boxes"):
+            parts.append(f"`VISOR.md`'s boxes now also ask for {self._bench_things(state, sum_of('boxes'))}")
         for why, what, whats in (("possible", *["could not be made before, and can be now"] * 2), ("failed", *["failed"] * 2),
                                  ("missing", "is no longer where this page had it", "are no longer where this page had them")):
             units = sum_of(why)
@@ -330,6 +338,11 @@ class BenchmarkRuns:
         if self.benchmarks_catch_up and newest and not state["frozen"]:
             return said + ("Visor makes it by itself when the server is next idle, an hour after the last change."), True
         return (said + ("It is frozen, so visor does not make it by itself." if state["frozen"] else "")).rstrip(), True
+
+    def _bench_held(self, state):
+        """Why VISOR.md's boxes leave nothing to make for a benchmark's model, or None. They say nothing of a language
+        model's."""
+        return None if state["kind"] == "language" else self._picture_held(state)
 
     def _bench_place(self, state):
         """Whether more can be made for a benchmark: `here`; `away`, its model is not on this server; `gone`, no note
@@ -373,13 +386,14 @@ class BenchmarkRuns:
         prompts = self._bench_prompts if running else self.benchmark_prompts(state["kind"])
         return prompts, self._bench_left(state, prompts)
 
-    def _bench_why(self, state, unit, key, made, others=False):
+    def _bench_why(self, state, unit, key, made, others=False, was=True):
         """Why a unit is still to be made, or None when it is there. made: what the record has of it, a file's path or
-        True. others: whether the same prompt's other seeds were made."""
+        True. others: whether the same prompt's other seeds were made. was: whether VISOR.md's boxes asked for its like
+        when the benchmark was last done."""
         if made is True or made and self._bench_there(made):
             return None
         return ("missing" if made else "failed" if unit in state["failed"] else "first" if not state["done"] else
-                "new" if key not in state["known"] else "seeds" if others else "possible")
+                "new" if key not in state["known"] else "seeds" if others else "possible" if was else "boxes")
 
     def _bench_rested(self, state, left):
         """Whether it has been REST since the last change that left something to make: until then the owner may be
@@ -390,13 +404,15 @@ class BenchmarkRuns:
                 last = max(last, seen["prompts"].get(state["kind"], {}).get(unit["key"], [None, 0])[1])
             elif unit["why"] == "seeds":
                 last = max(last, seen["seeds"][1])
+            elif unit["why"] == "boxes":
+                last = max(last, seen["boxes"][1])
             elif unit["why"] == "missing":
                 last = max(last, state["missing"].get(unit["id"], 0))
         return self.now() - last >= REST
 
     def _bench_seen(self):
-        """When each prompt's own words, and how many seeds are asked for, last changed: {"prompts": {kind: {name:
-        [what it says, when]}}, "seeds": [how many, when]}. A prompt's note changes too when visor adds samples to it,
+        """When each prompt's own words, how many seeds are asked for and which boxes are ticked last changed: {"prompts":
+        {kind: {name: [what it says, when]}}, "seeds": [how many, when], "boxes": [the versions, when]}. A prompt's note changes too when visor adds samples to it,
         which is no change of the prompt."""
         if "_bench_seen_kept" not in self.__dict__:
             try:
@@ -411,6 +427,8 @@ class BenchmarkRuns:
         before = json.dumps(seen)
         if seen["seeds"][0] != self.benchmark_seeds:
             seen["seeds"] = [self.benchmark_seeds, self.now()]
+        if (seen.get("boxes") or [None])[0] != self._picture_boxes():
+            seen["boxes"] = [self._picture_boxes(), self.now()]
         for kind in models.BENCHMARKED:
             had, has = seen["prompts"].get(kind), {}
             for prompt in self.benchmark_prompts(kind):
@@ -454,16 +472,18 @@ class BenchmarkRuns:
                 behind["frozen" if state["frozen"] else "runs"] += 1
                 if not state["frozen"] and takes is not None:
                     behind["seconds"] = (behind["seconds"] or 0) + takes
+            # One that VISOR.md's boxes leave nothing to make for is in the queue to say so, behind those that can run.
+            held = None if state["done"] or left[run] else self._bench_held(state)
             alone = newest and not state["frozen"] and (
                 not state["done"] or self.benchmarks_catch_up and left[run]
                 and (state.get("going") or self._bench_rested(state, left[run])))
             if here and (by_hand or alone):
                 things = self._bench_things(state, left[run]) + ("" if takes is None else f", {benchmark_page.about(takes)}")
                 asked = by_hand or not state["done"]
-                queue.append({"model": state["model"], "run": run,
+                queue.append({"model": state["model"], "run": run, "held": held,
                               # A cancelled one goes behind the rest; then what the owner asked for, one begun first;
                               # then what is soonest done.
-                              "order": (state.get("cancelled") or "", 0 if asked else 1, 0 if state.get("going") else 1,
+                              "order": (1 if held else 0, state.get("cancelled") or "", 0 if asked else 1, 0 if state.get("going") else 1,
                                         takes or 0, run),
                               "said": f"{self.model_link(state['model'])}, its benchmark of {state['stamp']}, "
                                       + ("to finish: " if not state["done"] else "what you asked for: " if by_hand else
@@ -484,10 +504,14 @@ class BenchmarkRuns:
 
     def benchmark_queue(self):
         """The benchmarks to run, in order: [{"model", "run": which one of its benchmarks, or None for a new one,
-        "said"}]. New ones the owner asked for come with the begun ones they asked for, before any that catches up."""
+        "said", "held": why it cannot run as VISOR.md's boxes are, or None}]. New ones the owner asked for come with the
+        begun ones they asked for, before any that catches up."""
         waiting = [w for w in self.__dict__.get("_bench_waiting") or [] if w["run"] != self.__dict__.get("_bench_going")]
-        new = [{"model": name, "run": None, "order": ("", 0, 1, -1, name), "said": f"{self.model_link(name)}, its benchmark"}
-               for name in self.benchmarks_asked()]
+        new = []
+        for name in self.benchmarks_asked():
+            held = self._bench_held({"model": name, "kind": self.model_notes[name][0]["kind"]})
+            new.append({"model": name, "run": None, "held": held, "order": (1 if held else 0, "", 0, 1, -1, name),
+                        "said": f"{self.model_link(name)}, its benchmark"})
         return sorted(waiting + new, key=lambda work: work["order"])
 
     def _bench_find_pages(self):
@@ -673,10 +697,15 @@ class BenchmarkRuns:
         first = next((line.strip() for line in str(error).splitlines() if line.strip()), "nothing said why")
         return first.rstrip(":.")[:300]
 
+    def _bench_look(self, state):
+        """What the owner has changed since: in the benchmark's note, and of what VISOR.md asks of every benchmark."""
+        self._bench_heed(state)
+        self._upkeep(self.heed_benchmark_settings)
+
     def _bench_may_go_on(self, state):
         """Before each thing is made, and after: stop when the owner has frozen the benchmark, or for any reason there
         is. One frozen already when they asked for it goes on, until they cancel it."""
-        self._bench_heed(state)
+        self._bench_look(state)
         if state["frozen"] and not self._bench_by_hand:
             self.stop.now(FROZEN)
         if self.stop.why:
@@ -691,7 +720,7 @@ class BenchmarkRuns:
             return "the speed test"
         if len(parts) == 2:
             return {"rewrite": "the rewriting of", "hands": "Fix hands on", "finish": "Finish on"}[parts[1]] + f" `{parts[0]}`"
-        said = {"written": "as written", "rewritten": "rewritten", "fast": "as written, fast"}[parts[1]]
+        said = {said: version.lower() for version, said in benchmark_page.VERSIONS.items()}[parts[1]]
         of = {"stills": "the still frames of ", "checks": "the checks of "}.get(parts[3] if len(parts) > 3 else "", "")
         return f"{of}`{parts[0]}` {said}, seed {parts[2]}"
 

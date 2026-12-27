@@ -282,6 +282,21 @@ def stop(job):
             _end(process)
 
 
+def enough(job):
+    """Have a job that makes several things end after the one it has just made, from the callback it gives that to. What
+    it runs on is not ended: a ComfyUI kept warm for the next job goes on, once go_on has cleared this."""
+    with open(os.path.join(job, "stop"), "w") as f:
+        f.write("enough")
+
+
+def go_on(job):
+    """Let a job's folder be used again after enough."""
+    try:
+        os.remove(os.path.join(job, "stop"))
+    except FileNotFoundError:
+        pass
+
+
 def stopped(job):
     """Whether a job was told to stop: itself, or the job it is a step of, one or two folders up."""
     return any(os.path.exists(os.path.join(job, *up, "stop")) for up in ((), ("..",), ("..", "..")))

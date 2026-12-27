@@ -86,8 +86,9 @@ This is the same for every kind of model.
 - a prompt note added since, known by its name. Changing a prompt's words asks for nothing, nor does changing the
   model's prompt guide or `VISOR.md`'s Prompt writer; renaming a prompt makes it a new one. One you delete is not
   made again, and what was made of it stays;
-- more seeds, when `Benchmark seeds` is raised. Lowered, nothing is taken away: the seeds beyond it stay, and are not
-  made again if you delete them;
+- more seeds, when `Benchmark seeds` is raised, and more versions, when you tick one of `VISOR.md`'s boxes
+  ([What is made of each prompt](#what-is-made-of-each-prompt)). Lowered or unticked, nothing is taken away: what they
+  no longer ask for stays, and is not made again if you delete it;
 - what failed;
 - a picture, clip or story whose file is gone. If a link leads to any file of the right kind, that counts as the one
   made, so you can move them, rename them, or put another in its place;
@@ -122,6 +123,32 @@ nothing else waiting it goes on at once. To have it stay stopped, freeze it firs
 Benchmarks from before visor could add to them are taken in as they are: what they made and when is read from their
 `results.md` and the dates of their files.
 
+## What is made of each prompt
+
+For an image, edit or video model, `VISOR.md` says, for every benchmark alike:
+
+- **`Benchmark seeds`** (2 to begin with, 1 to 8): how many times each prompt is made in each way below, each with a
+  seed of its own, the same seeds for every model.
+- **`Benchmark in fast mode`**: in the model's fast mode, for the models that have one: an SDXL image model with `Fast`
+  ticked, an edit model with a `Fast LoRA:`.
+- **`Benchmark in full mode`**: at full quality. A model with only one mode, as every video model is, has this one.
+- **`Benchmark rewritten prompts`**: in each mode ticked, the prompt also as the Prompt writer rewrites it for the
+  model's `## Prompt guide`: whether that helps the model follow a prompt.
+
+All three are ticked to begin with. The prompt as you wrote it is always made, in each mode ticked. The soonest done
+comes first: every prompt is rewritten, then everything fast is made, then everything full, then Fix hands and Finish,
+which are for full pictures. So for a first look at many models, untick `Benchmark in full mode`, and tick it again when
+you know which are worth the hours: each benchmark is then behind by its full pictures, to be [added](#adding-to-a-benchmark)
+like anything else.
+
+A change reaches a benchmark that is running, once you have left `VISOR.md` alone for a minute and the picture it is on
+is done. A model the boxes leave nothing to make for waits: its place in `STATUS.md`'s queue says why, and it begins, or
+goes on, by itself once a box it can use is ticked.
+
+While a benchmark has fast pictures only, its row on the model's note gives their times and says `fast` after each; the
+full ones take their place. About how long is left is worked out from what the benchmark has made; in a mode it has made
+nothing in yet, from the other's times and how many steps each takes.
+
 ## Files
 
 `suite/` is the fixed material, `grading.py` prepares a step and grades it, `dispatcher/benchmarks.py` is the
@@ -135,22 +162,22 @@ benchmark's life: begun, stopped, frozen, tried again, added to.
 
 An image model's note has the `Benchmark` box too. Its benchmark draws each prompt note in
 `models/benchmarks/text to image/` (fifteen to begin with, from `suite/pictures/`: among them counted objects, words on
-a sign, which colour goes with which thing, open hands, and what to leave out), each with the same seeds for every
-model, as many as `Benchmark seeds` in `VISOR.md` says (2):
+a sign, which colour goes with which thing, open hands, and what to leave out), as `VISOR.md` says
+([What is made of each prompt](#what-is-made-of-each-prompt)):
 
-- **As written**, at full quality.
-- **Rewritten** by `VISOR.md`'s Prompt writer for the model's `## Prompt guide` (`prompt_writer.rewrite_prompt`),
-  at full quality: whether the rewrite helps the model follow a prompt. Left out, and said why, when there is no
+- **As written** and **As written, fast**: at full quality, and in the model's fast mode when it has one. Beside each
+  other they show what the speed costs.
+- **Rewritten** and **Rewritten, fast**: the same, of the prompt as `VISOR.md`'s Prompt writer rewrites it for the
+  model's `## Prompt guide` (`prompt_writer.rewrite_prompt`). Left out, and said why, when there is no
   writer, the note has no guide or the writer's answer could not be used. The guide, folded, exactly as the writer was
-  given it, the rewritten
-  prompt and the time it took are in the details. Every prompt is rewritten first, before anything is drawn, so the
-  writer is loaded once and has the memory to itself; an edit or video model's benchmark does all the same.
-- **As written, fast**, when the model has a fast mode: what the speed costs.
+  given it, the rewritten prompt and the time it took are in the details. Every prompt is rewritten once, before
+  anything is drawn, so the writer is loaded once and has the memory to itself; an edit or video model's benchmark does
+  all the same.
 
 The pictures are for you to judge: no vision model looks at them, as one does at an edit or a clip.
 
 A prompt note is a `Size:` line (portrait, landscape or square, at the family's own size), `Improve: yes` on one (Fix
-hands, then Finish, timed on its first picture), and the prompt. The default ones also have `Tests:` and `Check:`
+hands, then Finish, timed on its first full picture), and the prompt. The default ones also have `Tests:` and `Check:`
 lines, which say what to look for; visor does nothing with them for an image model. Visor adds a line under
 `## Samples` at its end for each model benchmarked, with that model's pictures of it, so the prompt note is where
 models are compared by eye. Every picture is decoded with the server's fast decoder and timed by ComfyUI's own stages.
@@ -166,8 +193,8 @@ An edit model's note has the `Benchmark` box too. Its benchmark makes each edit 
 (ten to begin with, from `suite/edits/`, with the three pictures they start from: a cafe table, a portrait and a
 shop front, drawn for this by an image model): changing a colour, adding and removing something, changing an
 expression or a pose, moving a person into another scene, restyling the whole picture, and changing a word on a sign.
-Each is made as written, rewritten by the Prompt writer for the model's prompt guide, and fast when the model has a
-fast LoRA, with the same seeds for every model (`Benchmark seeds`).
+Each is made as `VISOR.md` says ([What is made of each prompt](#what-is-made-of-each-prompt)): as written and
+rewritten by the Prompt writer for the model's prompt guide, at full quality, and fast when the model has a fast LoRA.
 
 An edit note is a `Picture:` line (the picture, embedded, kept beside the note), a `Change:` line (`local` for an
 edit meant to change a part of the picture, `whole` for one meant to change all of it), `Check:` lines (each a question
@@ -180,7 +207,8 @@ row gives that for the local edits and the whole ones apart.
 ## Video models
 
 A video model's note has the `Benchmark` box too. Its benchmark makes each clip in `models/benchmarks/text to
-video/`, as written and rewritten by the Prompt writer, with the same seeds for every model. A video prompt note is an
+video/`, as written and rewritten by the Prompt writer, in full mode, the only one a video model has
+([What is made of each prompt](#what-is-made-of-each-prompt)). A video prompt note is an
 optional `Start:` line (a picture beside the note that the clip starts from; without it, the clip comes from the words alone),
 `Seconds:` (how long), `Check:` lines (asked of the last frame, where the clip arrives), `Keep:` lines (asked of the
 first, middle and last frames: one holds only when it holds on all three, which catches a subject that vanishes or

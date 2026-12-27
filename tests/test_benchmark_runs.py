@@ -164,8 +164,9 @@ class RunsTest(unittest.TestCase):
             said = self.d.once()
         self.assertIn("photo-xl's benchmark: done", said)
         self.assertEqual(boxes, [1] * 8, "the box is unticked from the start")
-        self.assertEqual(self.asked, [("A cat.", "full", 1), ("A cat.", "full", 2), ("A cat.", "fast", 1), ("A cat.", "fast", 2),
-                                      ("A dog.", "full", 1), ("A dog.", "full", 2), ("A dog.", "fast", 1), ("A dog.", "fast", 2)])
+        self.assertEqual(self.asked, [("A cat.", "fast", 1), ("A cat.", "fast", 2), ("A dog.", "fast", 1), ("A dog.", "fast", 2),
+                                      ("A cat.", "full", 1), ("A cat.", "full", 2), ("A dog.", "full", 1), ("A dog.", "full", 2)],
+                         "everything fast first: the soonest done")
         self.assertEqual(self.improved, [("hands", "A cat.", "one written seed 1.png"), ("finish", "A cat.", "one hands fixed.png")])
         self.assertEqual(self.servers, [0], "one ComfyUI for all the pictures")
         self.assertEqual(self.said(), "No image prompts have been added since this benchmark last ran, and nothing it made is missing.")
@@ -195,7 +196,7 @@ class RunsTest(unittest.TestCase):
             self.assertEqual(self.queue(), [f"[[models/photo-xl|photo-xl]], its benchmark of {self.runs()[0][9:]}, what you asked for: "
                                             "4 pictures, about a minute"])
             self.assertIn("photo-xl's benchmark: done", self.d.once())
-        self.assertEqual(self.asked, [("A dog.", "full", 1), ("A dog.", "full", 2), ("A dog.", "fast", 1), ("A dog.", "fast", 2)])
+        self.assertEqual(self.asked, [("A dog.", "fast", 1), ("A dog.", "fast", 2), ("A dog.", "full", 1), ("A dog.", "full", 2)])
         self.assertEqual(len(self.runs()), 1, "the same benchmark")
         self.assertEqual(len(self.row()), 1, "and the same row")
         self.assertEqual(self.row()[0].split("|")[1], row[0].split("|")[1])
@@ -220,7 +221,7 @@ class RunsTest(unittest.TestCase):
             self.assertIn("**`Benchmark seeds` now asks for 2 more pictures.**", self.said())
             self.tick("Make them now", self.results_note())
             self.d.once()
-            self.assertEqual(self.asked, [("A cat.", "full", 3), ("A cat.", "fast", 3)], "each with the seed it would have had")
+            self.assertEqual(self.asked, [("A cat.", "fast", 3), ("A cat.", "full", 3)], "each with the seed it would have had")
             self.assertIn("one written seed 3.png|300]]", self.page())
             self.edit_server_note("Benchmark seeds: 3", "Benchmark seeds: 1")
             self.d.once()
@@ -301,10 +302,11 @@ class RunsTest(unittest.TestCase):
                 self.assertIn("No image prompts", self.said(), "a guide, and no writer yet")
                 self.d.chosen_prompt_writer = "official"
                 self.d.once()
-                self.assertEqual(self.said(), "**2 pictures could not be made before, and can be now.** In all: 2 pictures, about a minute.")
+                self.assertEqual(self.said(), "**4 pictures could not be made before, and can be now.** In all: 4 pictures, about a minute.")
                 self.tick("Make them now", self.results_note())
                 self.d.once()
-                self.assertEqual(self.asked, [("cat, tags", "full", 1), ("cat, tags", "full", 2)])
+                self.assertEqual(self.asked, [("cat, tags", "fast", 1), ("cat, tags", "fast", 2),
+                                              ("cat, tags", "full", 1), ("cat, tags", "full", 2)])
                 self.change(self.model_note(), "Tags.", "Sentences.")
                 self.d.chosen_prompt_writer = "second"
                 self.d.once()
@@ -317,10 +319,11 @@ class RunsTest(unittest.TestCase):
                 self.tick("Make them now", self.results_note())
                 with mock.patch.object(self.d, "_ask_writer", lambda *_, **__: "A cat sits."):
                     self.d.once()
-        self.assertEqual(self.asked[2:], [("A cat.", "full", 3), ("A cat sits.", "full", 3), ("A cat.", "fast", 3)])
+        self.assertEqual(self.asked[4:], [("A cat.", "fast", 3), ("A cat sits.", "fast", 3), ("A cat.", "full", 3), ("A cat sits.", "full", 3)])
         page = self.page()
         self.assertIn("**Rewritten**, seeds 1, 2: `cat, tags` (rewritten in ", page)
         self.assertIn("**Rewritten**, seed 3: `A cat sits.` (rewritten in ", page)
+        self.assertIn("**Rewritten, fast**, seeds 1, 2: `cat, tags` (rewritten in ", page)
         self.assertEqual(page.count("> [!quote]- The prompt guide, as the Prompt writer was given it, for `one`"), 2)
         self.assertIn("rewritten by [[models/official|official]] and [[models/second|second]]", page)
 
@@ -336,6 +339,175 @@ class RunsTest(unittest.TestCase):
         self.assertIn("Made after the model's settings changed: `Steps: 12` (none before).", self.page().split("## two")[1])
         self.assertNotIn("settings changed", self.page().split("## two")[0])
 
+    # VISOR.md's boxes
+
+    def box(self, name, on, settled=True):
+        """The owner ticks or unticks one of VISOR.md's boxes; settled: and has left the note alone since."""
+        self.edit_server_note(f"- [{' ' if on else 'x'}] {name} (", f"- [{'x' if on else ' '}] {name} (")
+        if not settled:
+            self.clock = dispatch._changed(os.path.join(self.tasks, "VISOR.md")) + 5
+
+    def test_the_boxes_say_what_is_made_and_one_ticked_later_adds_to_what_there_is(self):
+        self.bench(one="Improve: yes\n\nA cat.\n", two="A dog.\n")
+        self.box("Benchmark in full mode", False)
+        self.tick()
+        fast = [("A cat.", "fast", 1), ("A cat.", "fast", 2), ("A dog.", "fast", 1), ("A dog.", "fast", 2)]
+        with self.working():
+            self.assertIn("benchmark: done", self.d.once())
+            self.assertEqual((self.asked, self.improved), (fast, []), "Fix hands and Finish are for the full pictures")
+            self.assertIn("nothing it made is missing", self.said())
+            self.assertRegex(self.row()[0], r"^\| [^|]+ \| 1 \| [\d.]+ s fast \| ")
+            self.assertNotIn("**As written**", self.page())
+            self.assertNotIn("…", self.page())
+            self.assertEqual(self.d.benchmarks_behind, "No benchmark is behind.")
+            self.box("Benchmark in full mode", True)
+            self.d.once()
+            self.d.once()
+            self.assertIn("**`VISOR.md`'s boxes now also ask for 4 pictures and 2 Fix hands or Finish passes.**", self.said())
+            self.assertEqual(self.queue(), [], "for you to ask for, as anything added is")
+            del self.asked[:]
+            self.tick("Make them now", self.results_note())
+            self.assertIn("benchmark: done", self.d.once())
+            self.assertEqual(self.asked, [(prompt, "full", seed) for prompt, _, seed in fast])
+            self.assertEqual([part for part, _, _ in self.improved], ["hands", "finish"])
+            self.assertNotIn(" s fast |", self.row()[0])
+            self.assertEqual((len(self.runs()), len(self.row())), (1, 1))
+            # Unticked again, what is there stays, and is not made again when it is gone.
+            self.box("Benchmark in full mode", False)
+            os.remove(glob.glob(os.path.join(self.top, "*", "pictures", "one written seed 2.png"))[0])
+            self.later()
+            self.d.once()
+            self.d.once()
+        self.assertIn("nothing it made is missing", self.said())
+        self.assertIn("two written seed 2.png|300]]", self.page())
+
+    def test_the_rewritten_prompt_is_made_in_the_modes_ticked(self):
+        self.bench(one="A cat.\n")
+        self.change(self.model_note(), dispatch.models.GUIDE_HINT, "Tags.")
+        self.d.chosen_prompt_writer, asked = "official", []
+        self.d.once()  # VISOR.md says who the Prompt writer is
+        self.box("Benchmark in full mode", False)
+        self.box("Benchmark rewritten prompts", False)
+        self.tick()
+        with self.working(), mock.patch.object(self.d, "_ask_writer", lambda *_, **__: asked.append(1) or "cat, tags"):
+            self.d.once()
+            self.assertEqual((self.asked, asked), ([("A cat.", "fast", 1), ("A cat.", "fast", 2)], []))
+            self.assertIn("No prompt was rewritten: `Benchmark rewritten prompts` was not ticked in VISOR.md.", self.page())
+            self.box("Benchmark rewritten prompts", True)
+            self.d.once()
+            self.d.once()
+            self.assertIn("**`VISOR.md`'s boxes now also ask for 2 pictures.**", self.said())
+            self.tick("Make them now", self.results_note())
+            self.d.once()
+            self.assertEqual((self.asked[2:], asked), ([("cat, tags", "fast", 1), ("cat, tags", "fast", 2)], [1]))
+            self.box("Benchmark in full mode", True)
+            self.d.once()
+            self.d.once()
+            self.tick("Make them now", self.results_note())
+            self.d.once()
+        self.assertEqual((self.asked[4:], asked), ([("A cat.", "full", 1), ("A cat.", "full", 2), ("cat, tags", "full", 1),
+                                                    ("cat, tags", "full", 2)], [1]), "rewritten once, for both modes")
+        page = self.page()
+        self.assertIn("**Rewritten, fast**: `cat, tags` (rewritten in ", page)
+        self.assertIn("one rewritten fast seed 2.png|300]]", page)
+        self.assertIn("rewritten by [[models/official|official]]", page)
+        self.assertEqual(benchmark_page.media_links(page)["one|rewritten fast|2"].rsplit("/", 1)[1], "one rewritten fast seed 2.png")
+
+    def test_a_change_reaches_a_benchmark_that_is_running_after_the_picture_it_is_on(self):
+        self.bench(one="A cat.\n", two="A dog.\n")
+        self.box("Benchmark in fast mode", False)
+        self.d.once()
+        self.tick()
+        shown = []
+        def change(this):
+            if this == ("A cat.", "full", 1):
+                self.edit_server_note("- [ ] Benchmark in fast mode (", "- [x] Benchmark in fast mode (")
+                self.edit_server_note("- [x] Benchmark in full mode (", "- [ ] Benchmark in full mode (")
+                self.edit_server_note("- [ ] Pause (", "- [x] Pause (")
+            elif this == ("A dog.", "fast", 1):
+                shown.append((self.page(), self.d.paused))
+                self.edit_server_note("Benchmark seeds: 2", "Benchmark seeds: 3")
+            elif this == ("A dog.", "fast", 3):
+                self.edit_server_note("Benchmark seeds: 3", "Benchmark seeds: 1")
+        with self.working():
+            self.hook = change
+            self.assertIn("benchmark: done", self.d.once())
+        self.assertEqual(self.asked, [("A cat.", "full", 1), ("A cat.", "fast", 1), ("A cat.", "fast", 2), ("A dog.", "fast", 1),
+                                      ("A dog.", "fast", 2), ("A cat.", "fast", 3), ("A dog.", "fast", 3)])
+        self.assertEqual(self.servers, [0], "and ComfyUI is not started again for it")
+        self.assertIn("one written seed 1.png|300]]", shown[0][0], "the full picture made before stays")
+        self.assertNotIn("one written seed 2.png", shown[0][0], "the other is no longer to come")
+        self.assertFalse(shown[0][1], "the rest of VISOR.md waits until the job is over")
+        self.assertIn("one fast seed 3.png|300]]", self.page())
+        self.assertEqual(json.load(open(self.d.server_state))["benchmark_seeds"], 1, "kept across a restart")
+
+    def test_a_change_still_being_written_waits_until_it_is_left_alone(self):
+        self.bench(one="A cat.\n")
+        self.box("Benchmark in fast mode", False)
+        self.d.once()
+        self.tick()
+        with self.working():
+            self.hook = lambda this: len(self.asked) == 1 and self.box("Benchmark in full mode", False, settled=False)
+            self.d.once()
+        self.assertEqual(self.asked, [("A cat.", "full", 1), ("A cat.", "full", 2)])
+
+    def test_a_model_with_one_mode_waits_for_full_mode_and_says_so(self):
+        self.bench("ltx", one="A wave.\n")
+        self.box("Benchmark in full mode", False)
+        self.tick()
+        why = "it has no fast mode, and `Benchmark in full mode` is not ticked in `VISOR.md`"
+        with self.working():
+            self.assertIsNone(self.d.once())
+            self.assertEqual((self.runs(), self.asked), ([], []))
+            self.assertIn("- [x] Benchmark (", self.read("models", "ltx.md"), "still asked for")
+            self.assertIn(f"[[models/ltx|ltx]], its benchmark · idle · waits because {why}", self.read("", "STATUS.md"))
+            self.box("Benchmark in full mode", True)
+            # Unticked as it runs: it waits with what it has, not done, and goes on by itself.
+            self.hook = lambda this: len(self.asked) == 1 and self.box("Benchmark in full mode", False)
+            self.assertIn(f"ltx's benchmark: waits, with what it has: {why}", self.d.once())
+            self.assertEqual(self.said(), f"**Not finished.** It waits: {why}. It goes on once that is changed.")
+            self.assertIn("one written seed 1.mp4|300]]", self.page())
+            self.hook = None
+            self.assertIsNone(self.d.once())
+            self.assertIn(f"waits because {why}", self.read("", "STATUS.md"))
+            self.box("Benchmark in full mode", True)
+            self.assertIn("benchmark: done", self.d.once())
+            self.assertEqual(self.asked, [("A wave.", "full", 1), ("A wave.", "full", 2)])
+            for name in ("Benchmark in fast mode", "Benchmark in full mode"):
+                self.box(name, False)
+                self.d.once()
+            self.d.once()
+        self.assertIn("Nothing more is made for it now: neither `Benchmark in fast mode` nor `Benchmark in full mode` is ticked", self.said())
+
+    def test_one_that_waits_for_a_box_holds_up_no_other(self):
+        self.bench(one="A cat.\n")
+        self.note("models/benchmarks/text to video", "wave.md", "A wave.\n")
+        self.box("Benchmark in full mode", False)
+        self.tick(path=os.path.join(self.tasks, "models", "ltx.md"))
+        self.tick()
+        with self.working():
+            self.assertIn("photo-xl's benchmark: done", self.d.once())
+            self.assertEqual([(work["model"], bool(work["held"])) for work in self.d.benchmark_queue()], [("ltx", True)])
+        self.assertEqual({how for _, how, _ in self.asked}, {"fast"})
+
+    def test_a_benchmark_from_before_the_boxes_is_behind_by_what_they_add(self):
+        self.bench(one="A cat.\n")
+        self.change(self.model_note(), dispatch.models.GUIDE_HINT, "Tags.")
+        self.d.chosen_prompt_writer = "official"
+        self.tick()
+        with self.working(), mock.patch.object(self.d, "_ask_writer", lambda *_, **__: "cat, tags"):
+            self.d.once()
+            (state,) = self.d._bench_records().values()
+            del state["versions"], state["pictures"]["one|rewritten fast"]
+            self.d.benchmarks_catch_up = True
+            self.d._bench_seen().pop("boxes")
+            self.d.sync_benchmarks()
+            self.assertIn("**`VISOR.md`'s boxes now also ask for 2 pictures.**", self.said())
+            self.assertEqual(self.queue(), [], "an hour to choose, before it catches up")
+            self.later(3700)
+            self.d.sync_benchmarks()
+            self.assertEqual(len(self.queue()), 1)
+
     # Failures
 
     def test_what_fails_is_tried_three_times_more_after_everything_else_and_then_the_benchmark_is_frozen(self):
@@ -346,7 +518,7 @@ class RunsTest(unittest.TestCase):
             said = self.d.once()
             self.assertIn("frozen, with 1 that failed", said)
             broken = ("A cat.", "full", 2)
-            self.assertEqual(self.asked[:2], [("A cat.", "full", 1), broken])
+            self.assertEqual(self.asked[4:6], [("A cat.", "full", 1), broken])
             self.assertEqual(self.asked[-3:], [broken] * 3, "after everything else")
             self.assertEqual((self.asked.count(broken), len(self.asked)), (4, 11))
             self.assertEqual(self.servers, [0, 8, 9, 10], "each try on a ComfyUI of its own")
@@ -423,7 +595,8 @@ class RunsTest(unittest.TestCase):
         with self.working(), mock.patch.object(self.d, "_ask_writer", writer):
             self.assertIn("benchmark: done", self.d.once())
         self.assertEqual(asked, ["A cat.", "A dog.", "A cat.", "A cat."])
-        self.assertEqual([a for a in self.asked if a[0] == "cat"], [("cat", "full", 1), ("cat", "full", 2)])
+        self.assertEqual([a for a in self.asked if a[0] == "cat"], [("cat", "fast", 1), ("cat", "fast", 2), ("cat", "full", 1), ("cat", "full", 2)])
+        self.assertEqual(self.page().count("Not drawn rewritten: "), 1, "said once, for both modes")
         self.assertIn("Not drawn rewritten: the Prompt writer's answer could not be used: it answered with more than the prompt.",
                       self.page())
         self.assertIn("No image prompts have been added", self.said())
@@ -449,14 +622,14 @@ class RunsTest(unittest.TestCase):
         self.bench(one="A cat.\n", two="A dog.\n")
         self.tick()
         def freeze(this):
-            if this == ("A cat.", "fast", 1) and "- [x] Freeze" not in self.page():
+            if this == ("A dog.", "fast", 1) and "- [x] Freeze" not in self.page():
                 self.tick("Freeze Benchmark", self.results_note())
         with self.working():
             self.hook = freeze
             said = self.d.once()
-            self.assertIn("frozen, and stopped after drawing `one` as written, fast, seed 1", said)
-            self.assertEqual(self.asked, [("A cat.", "full", 1), ("A cat.", "full", 2), ("A cat.", "fast", 1)])
-            self.assertIn("one fast seed 1.png|300]]", self.page())
+            self.assertIn("frozen, and stopped after drawing `two` as written, fast, seed 1", said)
+            self.assertEqual(self.asked, [("A cat.", "fast", 1), ("A cat.", "fast", 2), ("A dog.", "fast", 1)])
+            self.assertIn("two fast seed 1.png|300]]", self.page())
             self.assertIn("**Not finished.** Still to be made: 5 pictures, about a minute. It is frozen: untick the box", self.said())
             self.assertIn("| 1 (unfinished) |", self.row()[0])
             self.assertNotIn("visor froze", self.page(), "you did")
@@ -464,8 +637,8 @@ class RunsTest(unittest.TestCase):
             self.assertIsNone(self.d.once())
             self.tick("Freeze Benchmark", self.results_note(), on=False)
             self.assertIn("benchmark: done", self.d.once())
-        self.assertEqual(self.asked[3:], [("A cat.", "fast", 2), ("A dog.", "full", 1), ("A dog.", "full", 2), ("A dog.", "fast", 1),
-                                          ("A dog.", "fast", 2)])
+        self.assertEqual(self.asked[3:], [("A dog.", "fast", 2), ("A cat.", "full", 1), ("A cat.", "full", 2), ("A dog.", "full", 1),
+                                          ("A dog.", "full", 2)])
         self.assertEqual(len(self.row()), 1)
         self.assertIn("| 1 |", self.row()[0])
 
@@ -482,16 +655,16 @@ class RunsTest(unittest.TestCase):
                 self.cancelled()
         with self.working():
             self.hook = cancel
-            self.assertIn("cancelled while drawing `one` as written, seed 2", self.d.once())
+            self.assertIn("cancelled while drawing `one` as written, fast, seed 2", self.d.once())
             self.assertIn("A benchmark then goes to the back of the queue, and goes on when its turn comes again: to have it stay "
                           "stopped, tick **Freeze Benchmark** in [[", shown[0])
-            self.assertIn("**Cancelled while drawing `one` as written, seed 2", self.said())
+            self.assertIn("**Cancelled while drawing `one` as written, fast, seed 2", self.said())
             self.assertIn("It goes on when the server is next idle and its turn comes.", self.said())
             self.assertIn("to finish: 3 pictures", self.queue()[0])
             said = self.d.once()
-            self.assertIn("cancelled while drawing `one` as written, fast, seed 1", said)
+            self.assertIn("cancelled while drawing `one` as written, seed 1", said)
             self.assertIn("it is frozen, and stays so", said)
-            self.assertEqual(self.asked, [("A cat.", "full", 1), ("A cat.", "full", 2), ("A cat.", "full", 2), ("A cat.", "fast", 1)])
+            self.assertEqual(self.asked, [("A cat.", "fast", 1), ("A cat.", "fast", 2), ("A cat.", "fast", 2), ("A cat.", "full", 1)])
             self.assertEqual(self.queue(), [])
 
     def test_your_own_work_goes_first_and_the_benchmark_goes_on_after_it(self):
@@ -499,11 +672,11 @@ class RunsTest(unittest.TestCase):
         self.tick()
         with self.working():
             self.hook = lambda this: len(self.asked) == 2 and self.d.stop.now(GAVE_WAY)
-            self.assertIn("gave way to your work while drawing `one` as written, seed 2", self.d.once())
+            self.assertIn("gave way to your work while drawing `one` as written, fast, seed 2", self.d.once())
             self.assertIn("**It gave way to your work while drawing", self.said())
-            self.assertIn("**As written, fast**: `A cat.`\n\n![[", self.page(), "what is to come is still shown")
+            self.assertIn("**As written**: `A cat.`\n\n![[", self.page(), "what is to come is still shown")
             self.assertIn("benchmark: done", self.d.once())
-        self.assertEqual(self.asked[2:], [("A cat.", "full", 2), ("A cat.", "fast", 1), ("A cat.", "fast", 2)])
+        self.assertEqual(self.asked[2:], [("A cat.", "fast", 2), ("A cat.", "full", 1), ("A cat.", "full", 2)])
 
     def test_frozen_it_can_still_be_asked_for_what_is_missing_once(self):
         with self.working():
@@ -851,8 +1024,8 @@ class RunsTest(unittest.TestCase):
                         self.tick("Freeze Benchmark", self.results_note(), on=False)
                         said = self.d.once()
                 self.assertIn("benchmark: done", said)
-                self.assertEqual(self.asked, [("A cat.", "fast", 1), ("A cat.", "fast", 2), ("A dog.", "full", 1), ("A dog.", "full", 2),
-                                              ("A dog.", "fast", 1), ("A dog.", "fast", 2)], "from where it was")
+                self.assertEqual(self.asked, [("A cat.", "fast", 1), ("A cat.", "fast", 2), ("A dog.", "fast", 1), ("A dog.", "fast", 2),
+                                              ("A dog.", "full", 1), ("A dog.", "full", 2)], "from where it was")
                 self.assertEqual(len(self.runs()), 1, "no new one: the box asked for this one")
 
     def test_a_note_that_cannot_be_read_as_a_benchmark_is_left_as_it_is(self):
