@@ -32,11 +32,12 @@ HARNESS_OUTPUT="agent-output.jsonl"
 harness_command() {
   # Everything pi would otherwise discover for itself is switched off: extensions,
   # skills, prompt templates, themes, the project's own instruction files (they are
-  # already in the system prompt) and anything in the project's .pi folder.
+  # already in the system prompt) and anything in the project's .pi folder. The one extension is visor's own, which
+  # runs a reply's commands in order (pi/in-order.ts).
   COMMAND=(pi --mode json --provider ollama --model "$MODEL" --thinking "${THINKING:-off}"
     --system-prompt "$(cat "$OUT/system-prompt.txt")"
     --tools "$(jq -r 'join(",")' <<< "$HARNESS_TOOLS")"
-    --no-extensions --no-skills --no-prompt-templates --no-themes
+    --no-extensions -e /home/agent/.pi/agent/in-order.ts --no-skills --no-prompt-templates --no-themes
     --no-context-files --no-approve --offline
     --session-dir "$OUT/harness-log")
   # A copy of the earlier part's conversation, as a new conversation in this run's folder.
@@ -55,4 +56,12 @@ harness_final_message() {
           | if $n == 0 then empty else
               ([range([$n - 3, 0] | max; $n)] | map(select(($t[.] | length) >= 400)) | last // ($n - 1)) as $i
               | $t[$i:] | join("\n\n") end' "$OUT/$HARNESS_OUTPUT"
+}
+
+# Prints what the agent last thought, if it ended on that: a last reply with no words and no call in it, as when a
+# model writes its answer as a thought. An empty line if it thought nothing either; nothing if it ended in words.
+harness_last_thought() {
+  jq -rs '[.[] | select(.type == "message_end" and .message.role == "assistant") | [.message.content[]?]] | last // []
+          | if any(.type == "toolCall" or (.type == "text" and (.text | test("\\S")))) then empty
+            else map(select(.type == "thinking") | .thinking) | join("\n") end' "$OUT/$HARNESS_OUTPUT"
 }

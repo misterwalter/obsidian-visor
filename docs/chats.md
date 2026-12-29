@@ -68,6 +68,10 @@ prompt (`pictures.jsonl` in the run's results), and the dispatcher puts that
 prompt under the picture in the note as a comment, `%%picture: ...%%`: hidden
 in the notes app, there for the other characters, and never read aloud.
 
+**Handing over a file.** A character has `show` too, as an agent does: a list or
+a letter it wrote comes into the note's folder in `media/` and is embedded under
+its turn (see [Showing files](dispatcher.md)). Its memory is never shown.
+
 **Memory** is a small wiki the character keeps: the front page, `memory.md`, is
 put in front of it every turn; longer pages in `memory/` are linked from it by
 name and read when the talk turns to them. It adds a line with `remember` and

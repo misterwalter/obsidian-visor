@@ -201,7 +201,12 @@ def _rows(ctx, *extra, project_row=None):
              "| `Tools: my-tool` | Tools of yours from GitHub the agent may use, each a note in `tools/` "
              "that visor has installed: their commands in its wall, and their guides in its instructions. What it "
              "saves that a tool checks is checked as it works, and what it made is checked again after the round, "
-             "with what that found in the reply. | None. |"]
+             "with what that found in the reply. | None. |",
+             "| `Must show: *.png` | Files the agent has to show you before it can finish: names, `*` standing for "
+             "anything, with commas between (`chair.png, *.md`), at least one file for each. It must have made or "
+             "changed the file in this run, and a picture must be a real one; what is in it, visor cannot judge. "
+             "An agent that ends without them is sent back, in the same conversation, up to 5 times, and the reply "
+             "says at its top what never came. | It shows what it thinks you should see. |"]
     return "\n".join(rows)
 
 
@@ -299,7 +304,8 @@ def agent(ctx):
         "one left it. "
         "What it should hand you (a picture, a list, a page it found) it shows: each comes into "
         "`tasks/media/<this note's name>/` and is embedded in the reply. With a project, what it changes stays in "
-        "the project, and what it shows goes in the project's `shown/` folder. `Repeat: daily` with `Web` ticked "
+        "the project, and what it shows goes in the project's `shown/` folder. To be sure of one, ask for it by name: "
+        "`Must show: *.png`. `Repeat: daily` with `Web` ticked "
         "makes a daily errand, each run starting afresh, with `On repeat:` for what each run is told besides.",
         CANON, PROJECT_SETTINGS, BOXES, DAILY,
         AFTERWARDS + "\n\nA reply to an answer sends the agent on the errand again, with what you said.",

@@ -20,6 +20,7 @@ request. The sandbox makes it a fact, enforced by the kernel.
 | The account list | root, nobody, and the agent's account as `agent`, home `/home/agent` |
 | The machine's name and identity | generic: `visor`, and /etc's hostname, hosts and machine-id replaced |
 | The harness and visor's own programs | at `/opt/visor`, not where they really are |
+| `/tmp` | writable: a folder of the run's own, looked through for a file the agent named and did not show, then deleted |
 | `/run/show` | writable, for `show`: the one way out for a file, checked again outside |
 | `/run/reading` | read-only, for a note with `Browse:`: a copy of what it may read, never the folder itself |
 | `/opt/tools/<name>` | read-only, for a note with `Tools:`: each tool's installed folder, its commands on the `PATH`, and its flatpak apps as commands that ask the app door ([Tools](tools.md#in-a-run)) |

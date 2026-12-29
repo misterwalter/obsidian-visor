@@ -30,7 +30,13 @@ three files, and the first run failed for that reason.
   could cause.
 - **Nothing discovered from the project.** pi runs with its extensions, skills
   and project settings switched off: an agent loop that starts whatever a
-  project names would be downloading and running a package nobody approved.
+  project names would be downloading and running a package nobody approved. The
+  one extension it is given is visor's own, `pi/in-order.ts`.
+- **A reply's commands in order.** pi runs all the tool calls of one reply at the
+  same time; `pi/in-order.ts` has them run one after another. A model that made a
+  file, showed it and finished in one reply lost the file. Under a pi that no
+  longer has what the extension uses, it says so in the run's `agent.err` and
+  the commands run as pi runs them.
 - **Usage reporting off.** The harness's own web tools are among those
   excluded: a run given the web fetches pages with `curl`, through the net door.
 - **Tool output truncated** at 16,000 characters, so one large file cannot fill

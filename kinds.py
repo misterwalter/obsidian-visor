@@ -112,7 +112,7 @@ def agent(round_, *more):
     return [line(round_.capitalize(), given=True), line("Project", given=round_ != "agent"),
             line("Model", models="language"), line("Character"),
             line("Thinking"), WEB, line("LAN"), line("Loopback"), line("Chan"), line("Chan as"),
-            line("Browse"), line("Tools")] + list(more)
+            line("Browse"), line("Tools"), line("Must show")] + list(more)
 
 
 BRANCH = line("Branch", when=repository)

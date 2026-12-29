@@ -188,6 +188,10 @@ FAKE_RUNNER = textwrap.dedent('''\
             os.symlink(text[2:], os.path.join(out, "shown", name))
         else:
             open(os.path.join(out, "shown", name), "w").write(text)
+    # What the runner keeps of the files a note asked for (showing.py), and of those the owner did not get (autoshow.py).
+    for name, text in given("FAKE_LEFT", {}).items():
+        os.makedirs(os.path.dirname(os.path.join(out, name)), exist_ok=True)
+        open(os.path.join(out, name), "w").write(text)
     for kept, text in given("FAKE_REMEMBERS", {}).items():
         os.makedirs(os.path.dirname(os.path.join(args[0], kept)), exist_ok=True)
         open(os.path.join(args[0], kept), "w").write(text)
@@ -261,7 +265,7 @@ class DispatchTest(unittest.TestCase):
         os.environ.pop("FAKE_POSTS", None)
         os.environ.pop("FAKE_TOOLS_FOUND", None)
         os.environ.pop("FAKE_REMEMBER", None)
-        for given in ("FAKE_REPLIES", "FAKE_PICTURES", "FAKE_QUEUED", "FAKE_REMEMBERS", "FAKE_SHOWN", "FAKE_TESTS_AFTER"):
+        for given in ("FAKE_REPLIES", "FAKE_PICTURES", "FAKE_QUEUED", "FAKE_REMEMBERS", "FAKE_SHOWN", "FAKE_LEFT", "FAKE_TESTS_AFTER"):
             os.environ.pop(given, None)
         self.state = os.path.join(root, "state")
         self.other_run = False
@@ -339,7 +343,7 @@ class DispatchTest(unittest.TestCase):
         self.assertIn("--plan-only", call)
         self.assertNotIn("--notes", call, "a fresh task has nothing to add")
         note = self.read("output", "task.md")
-        self.assertTrue(note.startswith("Project: game\nModel:\n- [ ] [[models/official|official]]\n- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nCharacter:\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\nBranch:\nRetain Logs (days):\nRepeat: no\nOn repeat:\nMake the thing.\n"),
+        self.assertTrue(note.startswith("Project: game\nModel:\n- [ ] [[models/official|official]]\n- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nCharacter:\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\nMust show:\nBranch:\nRetain Logs (days):\nRepeat: no\nOn repeat:\nMake the thing.\n"),
                         "the owner's text is kept, with the lines a Plan reads added to its top")
         self.assertIn("## Plan, ", note)
         self.assertIn("official model", note)
@@ -351,7 +355,7 @@ class DispatchTest(unittest.TestCase):
         self.note("inbox", "task.md", "Project: game\nMake the thing.\n")
         self.d.once()
         with open(self.calls_made()[0][1]) as f:
-            self.assertEqual(f.read(), "Project: game\nModel:\n- [ ] [[models/official|official]]\n- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nCharacter:\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\nBranch:\nRetain Logs (days):\nRepeat: no\nOn repeat:\nMake the thing.\n")
+            self.assertEqual(f.read(), "Project: game\nModel:\n- [ ] [[models/official|official]]\n- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nCharacter:\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\nMust show:\nBranch:\nRetain Logs (days):\nRepeat: no\nOn repeat:\nMake the thing.\n")
 
     def test_an_analysis_question_gets_an_analysis_round(self):
         self.note("inbox", "q.md", "Project: textgame\nModel: official\nAnalysis: why is it slow?\n")
@@ -1377,6 +1381,16 @@ class DispatchTest(unittest.TestCase):
         note = self.read("output", "a.md")
         self.assertIn("*(the turn failed: Stopped as stuck: the same call 8 times.)*", note, "the cause, not a path")
         self.assertTrue(note.rstrip().endswith("## You"))
+
+    def test_a_turn_without_a_word_says_so_and_still_gives_the_file_it_made(self):
+        self.given("FAKE_REPLIES", [""])
+        self.given("FAKE_SHOWN", [{"packing.md": "- tent"}])
+        self.character("Mara")
+        self.note("inbox", "a.md", "Chat: Mara\n\n## You\nA list?\n")
+        self.d.once()
+        note = self.read("output", "a.md")
+        self.assertIn("## Mara\n\n*(the turn failed: it ended without writing an answer)*\n\n", note)
+        self.assertIn("packing", note.split("without writing an answer")[1])
 
     @unittest.skipIf(os.geteuid() == 0, "root can write anywhere")
     def test_a_folder_closed_to_visor_is_said_in_status_and_nothing_crashes(self):
@@ -3701,14 +3715,100 @@ class DispatchTest(unittest.TestCase):
         self.note("inbox", "cells.md", "Project: textgame\nModel: official\nAnalysis: render 200 generations\n")
         self.d.once()
         shown = os.path.join(self.tasks, "projects", "textgame", "shown")
-        self.assertEqual(sorted(os.listdir(shown)), ["cells chair.py.md", "cells frame-200.png", "cells notes.txt"])
+        self.assertEqual(sorted(os.listdir(shown)), ["cells chair.py.md", "cells frame-200.png", "cells notes.txt.md"])
         note = self.read("output", "cells.md")
-        self.assertIn("Shown:\n\n![[cells chair.py.md]]\n![[cells frame-200.png]]\n![[cells notes.txt]]\n", note)
+        self.assertIn("Shown:\n\n![[cells chair.py.md]]\n![[cells frame-200.png]]\n![[cells notes.txt.md]]\n", note)
         self.assertIn("- `secret.md` was not brought out: it is not a plain file.", note)
         self.assertIn("- `tool.exe` was not brought out: notes cannot show that kind of file.", note)
         # A script, of a kind notes do not show, comes in as a note: the script whole, in a code block.
         with open(os.path.join(shown, "cells chair.py.md"), encoding="utf-8") as f:
             self.assertEqual(f.read(), "```py\nimport kit\nkit.box('Seat')\n```\n")
+
+    def test_text_the_notes_app_does_not_show_comes_in_as_a_note_and_a_very_long_one_as_it_is(self):
+        self.given("FAKE_SHOWN", [{"list.txt": "# One\ntwo\n", "table.csv": "a,b\n1,2\n", "drawing.svg": "<svg/>",
+                                   "long.log": "x" * (1024 * 1024 + 1), ".tried": "{}"}])
+        self.note("inbox", "n.md", "Agent: make them\n")
+        self.d.once()
+        home = os.path.join(self.tasks, "media", "n")
+        self.assertEqual(sorted(n for n in os.listdir(home) if n != "_gallery.md"),
+                         ["n drawing.svg", "n list.txt.md", "n long.log", "n table.csv.md"])
+        read = lambda name: open(os.path.join(home, name), encoding="utf-8").read()
+        self.assertEqual(read("n list.txt.md"), "# One\ntwo\n")
+        self.assertEqual(read("n table.csv.md"), "```csv\na,b\n1,2\n```\n")
+        note = self.read("output", "n.md")
+        self.assertIn("![[n drawing.svg]]\n![[n list.txt.md]]\n- `long.log` is too long to show in a note: it is "
+                      "`n long.log`, in `media/n/`.\n![[n table.csv.md]]\n", note)
+
+    def test_what_the_owner_did_not_get_is_said_and_what_two_parts_both_showed_comes_once(self):
+        os.environ["FAKE_PAUSES"] = "1"
+        self.addCleanup(os.environ.pop, "FAKE_PAUSES")
+        self.given("FAKE_SHOWN", [{"a.png": "one", "b.png": "b"}, {"a.png": "one", "a 2.png": "two"}])
+        self.given("FAKE_LEFT", [{}, {"not-shown.json": json.dumps(
+            [["out/never`.png", "there is no such file, or it is a link"]] + [[f"{n}.png", "over 50 MB"] for n in range(11)])}])
+        self.note("inbox", "n.md", "Agent: make them\n")
+        self.d.once()
+        note = self.read("output", "n.md")
+        self.assertIn("Shown:\n\n![[n a.png]]\n![[n b.png]]\n![[n a 2.png]]\n- `out/never .png` was not shown: there "
+                      "is no such file, or it is a link.\n- `0.png` was not shown: over 50 MB.\n", note)
+        self.assertIn("- `8.png` was not shown: over 50 MB.\n- and 2 more were not shown.\n", note)
+
+    def test_files_a_note_says_must_be_shown_are_asked_of_every_part_and_said_when_they_never_came(self):
+        os.environ["FAKE_PAUSES"], os.environ["FAKE_SESSION"] = "2", "1"
+        self.addCleanup(os.environ.pop, "FAKE_PAUSES")
+        self.addCleanup(os.environ.pop, "FAKE_SESSION")
+        self.given("FAKE_LEFT", [{}, {}, {"must-show/tries": "2\n", "must-show/left": "*.png: nothing shown has such a name\n"}])
+        self.note("inbox", "chair.md", "Agent: draw a chair\nMust show: png, `Report.md`\n")
+        self.d.once()
+        calls = self.calls_made()
+        self.assertEqual([call[call.index("--must-show") + 1] for call in calls], ["*.png, Report.md"] * 3)
+        self.assertNotIn("--after", calls[0])
+        self.assertEqual(calls[2][calls[2].index("--after") + 1], calls[2][calls[2].index("--fork") + 1])
+        note = self.read("output", "chair.md")
+        self.assertIn("in 3 parts: sent back 2 times to show what you asked for", note)
+        self.assertNotIn("restarting the model", note)
+        self.assertIn("> [!warning] Not all you asked for was shown\n> No `*.png` was shown, after 2 more tries: nothing "
+                      "shown has such a name.\n", note)
+        self.assertLess(note.index("[!warning]"), note.index("Answer from"), "said before the answer")
+
+    def test_what_never_came_is_said_when_the_last_part_died_before_its_agent_started(self):
+        os.environ["FAKE_PAUSES"], os.environ["FAKE_SESSION"] = "1", "1"
+        self.addCleanup(os.environ.pop, "FAKE_PAUSES")
+        self.addCleanup(os.environ.pop, "FAKE_SESSION")
+        self.given("FAKE_LEFT", [{"must-show/again": "*.png: a.png is empty or broken, or not a real .png file\n"},
+                                 {"must-show/tries": "1\n"}])
+        self.note("inbox", "chair.md", "Agent: draw a chair\nMust show: png\n")
+        self.d.once()
+        self.assertIn("> No `*.png` was shown, after 1 more try: a.png is empty or broken, or not a real .png file.\n",
+                      self.read("output", "chair.md"))
+
+    def test_a_note_that_asks_for_a_file_no_note_can_show_is_handed_back_before_anything_runs(self):
+        self.note("inbox", "chair.md", "Agent: model a chair\nMust show: chair.blend\n")
+        self.d.once()
+        self.assertEqual(self.calls_made(), [])
+        self.assertIn("`chair.blend` is a kind of file a note cannot show", self.read("output", "chair.md"))
+
+    def test_a_note_that_asks_for_no_file_has_the_line_and_its_run_is_asked_for_none(self):
+        self.note("inbox", "q.md", "Agent: how many?\n")
+        self.d.once()
+        self.assertNotIn("--must-show", self.calls_made()[0])
+        note = self.read("output", "q.md")
+        self.assertIn("\nMust show:\n", note)
+        self.assertNotIn("[!warning]", note)
+
+    def test_a_run_that_ended_with_no_report_still_brings_out_what_it_showed(self):
+        said = self.d._section("agent", "official", "a-run", 1, {"report": "", "summary": "", "log": "[1] gone", "message": "",
+                                                                 "pull_request": "none", "stopped": None}, ["a-run"],
+                               files=["![[n a.png]]"])
+        self.assertIn("Shown:\n\n![[n a.png]]", said)
+
+    def test_a_character_shows_a_file_under_their_turn_and_the_next_one_hears_of_it(self):
+        self.given("FAKE_SHOWN", [{"letter.txt": "Dear all\n"}])
+        self.note("inbox", "talk.md", "Chat: Mara\n\n## You\n\nWrite me a letter?\n")
+        os.makedirs(os.path.join(self.tasks, "characters", "Mara"))
+        self.d.once()
+        self.assertTrue(os.path.exists(os.path.join(self.tasks, "media", "talk", "talk letter.txt.md")))
+        note = self.read("output", "talk.md")
+        self.assertRegex(note, r"## Mara\n\nAnswer from [^\n]+\n\n!\[\[talk letter\.txt\.md\]\]\n\n## You")
 
     def test_a_folder_project_s_shown_files_go_beside_its_files_and_a_name_is_never_reused(self):
         self.given("FAKE_SHOWN", [{"map.png": "one"}, {"map.png": "two"}])
@@ -3735,7 +3835,7 @@ class DispatchTest(unittest.TestCase):
         note = self.read("output", "president.md")
         self.assertTrue(os.path.exists(os.path.join(self.tasks, "output", "agent", "president.md")))
         self.assertTrue(note.startswith("Agent: who was the 19th president?\nUNUSED Branch: x\nUNUSED Canon only: yes\n"
-                                        "Project:\nModel:\n- [ ] [[models/official|official]]\n- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nCharacter:\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\n"
+                                        "Project:\nModel:\n- [ ] [[models/official|official]]\n- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nCharacter:\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\nMust show:\n"
                                         "- [ ] Persistent Workspace\n\nRetain Logs (days):\nRepeat: no\nOn repeat:\n"), note)
         self.assertIn("## Answer, ", note)
         self.assertIn("Answer from official.", note)
@@ -6278,7 +6378,7 @@ class DispatchTest(unittest.TestCase):
         note = self.read("output", "a.md")
         self.assertTrue(note.startswith("Project: story\nModel:\n- [x] [[models/official|official]]\n"
                                         "- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nWrite: five\nUNUSED Branch: tidy\n"
-                                        "UNUSED Voice: bf_emma\nCharacter:\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\n"
+                                        "UNUSED Voice: bf_emma\nCharacter:\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\nMust show:\n"
                                         "- [x] Canon only\n\nRetain Logs (days):\nRepeat: no\nOn repeat:\n\nDarker.\n"), note)
         self.assertEqual(call[2], "official")
         self.assertNotIn("--thinking", call, "an empty line is the project's setting, which is none")

@@ -13,7 +13,8 @@
 | `notefiles.py` | Which files in the notes are notes: `.md`, not hidden, not a gallery. Every part of visor that looks through a folder for notes asks it. Tests: `test_gallery.py`. |
 | `gallery.py`, `dispatcher/galleries.py` | Galleries: a `_gallery.md` in every folder of the notes that holds media (pictures, sound, video), embedding what it holds, kept up to date each pass, or taken away when VISOR.md's `Galleries` box is unticked. A file of that name is never read as anything else. Tests: `test_gallery.py`. |
 | `media.py`, `media_wall.sh`, `media/speak.py` | Transcription, speech and images: fixed programs, walled in. Tests: `test_media.py`. |
-| `autoshow.py` | After a run, brings out what the agent made for the owner to see and did not `show`. |
+| `showing.py` | What an agent may show the owner (the kinds of file, the limits), and what a note says it must (`Must show:`): asked by `show` and `finish` inside the sandbox, and by the runner, `autoshow.py` and the dispatcher outside it. Tests: `test_showing.py`, `test_show.py`, and whole rounds with pi in `test_show_rounds.py`. |
+| `autoshow.py` | After a run, brings out what the agent made for the owner to see and did not `show`, and lists what the owner did not get. Tests: `test_autoshow.py`. |
 | `sources.py` | Browse's sources: what each holds, said in VISOR.md, and the copy a run is given to read. Tests: `test_browse.py`. |
 | `opera.py` | Opera: what a note asks for, what happens next in a game, what each character is told, what their commands do in a turn, and the map as they may ask about it. Tests: `test_opera.py`, `test_opera_games.py`. |
 | `opera_engine.py` | Opera's board and rules, the `diplomacy` package, run in its own Python and asked one thing at a time. |
@@ -39,7 +40,7 @@
 | `owner.py` | The person the server is for, as the models are told of them: `## You` in VISOR.md, their name in place of "the owner" in visor's words, and their pronouns. Tests: `test_owner.py`. |
 | `memory.py` | A character's memory: the tags on what they know (`#from/journal`), the copy of it a run may know, and what the run changed put back; their journal entries; and who they are, for an agent's round done by them. Tests: `test_memory.py`. |
 | `inside/remember`, `inside/journal`, `inside/search` | A character's commands: a line on their memory's front page, their words for the run's journal entry, and finding a line in their memory, journal and records and in what the run may read. Tests: `test_wall.py`. |
-| `inside/finish` | The agent's way to end its round with a command: its final message, through `/run/finish`, which the runner watches. Tests: `test_finish.py`. |
+| `inside/finish` | The agent's way to end its round with a command: its final message, through `/run/finish`, which the runner watches; refused while a file the note asks for (`Must show:`) has not been shown. Tests: `test_finish.py`. |
 | `server_note.py` | `VISOR.md`, the server's own note: version, settings, timing and health. |
 | `samples.py` | The sample notes kept in the notes folder, one for each kind of job, each with its guide folded beneath it. |
 | `visor-run.sh` | One run: fresh clone (or for an errand with no project, an empty folder), new branch, baseline tests, agent, tests again, report. |
@@ -71,6 +72,7 @@
 | `prompts/chan.md`, `prompts/chan-post.md` | What a run given `Chan:` adds: the forum, and posting on it when it may. |
 | `harness/pi.sh` | How the agent loop is started, and the tools it may offer. |
 | `pi/settings.json`, `pi/models.json` | Settings for pi, and where it finds the model. `pi/models.json` is a template: its list of models is made from the model notes. |
+| `pi/in-order.ts` | The one extension pi is run with: a reply's commands run one after another, in the order the model wrote them. Tests: `test_show_rounds.py`. |
 | `systemd/visor-dispatch.service` | Keeps the dispatcher running. |
 | `systemd/visor-vpn.service` | Keeps the VPN tunnel running. |
 

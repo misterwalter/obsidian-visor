@@ -1,5 +1,5 @@
 # This round: plan only
-Do not edit any files in this round; the repository is read-only. Scratch files, such as a script to count or tabulate something, can go in /tmp; they are thrown away when the round ends. Read the files the task needs, then reply with a plan the owner can approve or correct.
+Do not edit any files in this round; the repository is read-only. Scratch files, such as a script to count or tabulate something, can go in /tmp; they are thrown away when the round ends, so `show` any the owner should have. Read the files the task needs, then reply with a plan the owner can approve or correct.
 
 # Final message
 Your plan is your final message, written out whole: as your reply, or given to `finish`. Finish with:

@@ -1,45 +1,87 @@
-#!/usr/bin/env bash
+#!/usr/bin/env python3
 # Put files in front of the owner: each is copied out of the wall when the run ends,
 # into the owner's notes, and embedded in the reply.
 #
 #   show FILE...
+#   show FOLDER        every file in it
 #
 # Pictures, video, audio, PDF and text: what the notes app shows. Each file up to
 # 50 MB. Other text, such as a script, up to 1 MB, comes in as a note of its own
 # (chair.py as chair.py.md, the script in a code block). A file is copied as it is
 # when `show` runs; showing it again after a change shows the new one beside the old.
-[ "${1:-}" = --help ] && { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0; }  # its header, above, says how
-set -u
-OUT=/run/show
-LIMIT=$((50 * 1024 * 1024))
-[ -d "$OUT" ] && [ -w "$OUT" ] || { echo "show: nothing can be shown from this run" >&2; exit 2; }
-[ $# -gt 0 ] || { echo "show: name the files to show: show out/frame-200.png [more files]" >&2; exit 2; }
-status=0
-for file in "$@"; do
-  if [ -L "$file" ] || [ ! -f "$file" ]; then
-    echo "show: not a file: $file" >&2; status=1; continue
-  fi
-  case "${file,,}" in
-    *.png|*.jpg|*.jpeg|*.gif|*.webp|*.mp4|*.webm|*.mov|*.mp3|*.wav|*.ogg|*.m4a|*.flac|*.pdf|*.md|*.txt|*.csv|*.json|*.log) ;;
-    *) # Other text (a script, say) comes into the notes as a note of its own, NAME.py.md: up to 1 MB.
-       if [ "$(stat -c %s "$file")" -le $((1024 * 1024)) ] && grep -qI . "$file"; then
-         :
-       else
-         echo "show: $file: only pictures, video, audio, PDF and text can be shown: png, jpg, jpeg, gif, webp," \
-              "mp4, webm, mov, mp3, wav, ogg, m4a, flac, pdf, md, txt, csv, json, log, or other text up to 1 MB" \
-              "(a script). Save it as one of those first." >&2
-         status=1; continue
-       fi ;;
-  esac
-  if [ "$(stat -c %s "$file")" -gt "$LIMIT" ]; then
-    echo "show: $file is over 50 MB" >&2; status=1; continue
-  fi
-  name="$(basename "$file")"; target="$OUT/$name"; n=2
-  while [ -e "$target" ]; do target="$OUT/${name%.*} $n.${name##*.}"; n=$((n + 1)); done
-  if cp -- "$file" "$target"; then
-    echo "shown: $(basename "$target") (in the owner's note when this run ends)"
-  else
-    echo "show: could not copy $file" >&2; status=1
-  fi
-done
-exit "$status"
+import glob
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+sys.dont_write_bytecode = True
+import showing  # noqa: E402
+
+OUT = "/run/show"
+
+
+def told():
+    """The header above, which is what --help says."""
+    with open(os.path.realpath(__file__), encoding="utf-8") as f:
+        lines = f.read().splitlines()[1:]
+    for line in lines:
+        if not line.startswith("#"):
+            break
+        print(line[2:])
+
+
+def files(asked):
+    """What one argument names: itself, the files in it when it is a folder, or what a quoted `*.png` fits."""
+    if os.path.isdir(asked) and not os.path.islink(asked):
+        found = []
+        for top, dirs, names in os.walk(asked):
+            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            found += [os.path.join(top, name) for name in sorted(names) if not name.startswith(".")]
+        return found
+    if not os.path.lexists(asked) and any(c in asked for c in "*?["):
+        return sorted(p for p in glob.glob(asked, recursive=True) if os.path.isfile(p)) or [asked]
+    return [asked]
+
+
+def main(argv):
+    if argv[:1] == ["--help"]:
+        told()
+        return 0
+    if not (os.path.isdir(OUT) and os.access(OUT, os.W_OK)):
+        print("show: nothing can be shown from this run", file=sys.stderr)
+        return 2
+    if not argv:
+        print("show: name the files to show: show out/frame-200.png [more files]", file=sys.stderr)
+        return 2
+    status = 0
+    # What was asked and how it went, for the reply to say what the owner did not get.
+    with open(os.path.join(OUT, showing.TRIED), "a", encoding="utf-8") as record:
+        for asked in argv:
+            found = files(asked)
+            if not found:
+                print(f"show: {asked} is an empty folder", file=sys.stderr)
+                status = 1
+            for path in found:
+                why = showing.refused(path)
+                name = None
+                if why is None:
+                    try:
+                        name = showing.put(path, OUT)
+                        print(f"shown: {name} (in the owner's note when this run ends)")
+                    except OSError as error:
+                        why = f"could not be copied: {error.strerror or error}"
+                if why == "not a file":
+                    print(f"show: not a file: {path}", file=sys.stderr)
+                elif why in ("a kind that cannot be shown", "too large for its kind"):
+                    print(f"show: {path}: {showing.KINDS_SAID}. Save it as one of those first.", file=sys.stderr)
+                elif why:
+                    print(f"show: {path} is {why}" if why.startswith("over") else f"show: {path}: {why}",
+                          file=sys.stderr)
+                status = 1 if why else status
+                record.write(json.dumps({"path": os.path.abspath(path), "name": name, "why": why}) + "\n")
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

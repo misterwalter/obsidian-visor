@@ -11,9 +11,10 @@
 # rw | ro      whether the workspace can be written (ro for a plan-only round)
 #
 # What is visible inside, and how:
-#   read-only   /usr and /etc, the harnesses, their settings from this repo, inside/
-#               (the harnesses and inside/ at /opt/visor, not where they really are)
-#   writable    the workspace (its .git read-only), the log dir, an empty home, /tmp,
+#   read-only   /usr and /etc, the harnesses, their settings from this repo, inside/ and showing.py
+#               (the harnesses and these at /opt/visor, not where they really are)
+#   writable    the workspace (its .git read-only), the log dir, an empty home, /tmp (gone with the wall, or kept in
+#               the folder VISOR_TMP_DIR names, for what the agent left there to be looked at after it),
 #               and /run/show when VISOR_SHOW_DIR names a folder: what `show` copies
 #               out for the owner; /run/tell when VISOR_TELL_DIR names one: the messages
 #               `tell` sends the owner while the run goes; /run/finish when VISOR_FINISH_DIR
@@ -83,6 +84,7 @@ listed() { if [ -n "$made" ] && [ -f "$made/$1" ]; then echo "$made/$1"; else ec
 settings=(
   --dir "$INSIDE_HOME/.pi/agent"
   --ro-bind "$HERE/pi/settings.json" "$INSIDE_HOME/.pi/agent/settings.json"
+  --ro-bind "$HERE/pi/in-order.ts" "$INSIDE_HOME/.pi/agent/in-order.ts"
   --ro-bind "$(listed pi/models.json)" "$INSIDE_HOME/.pi/agent/models.json"
 )
 
@@ -117,6 +119,10 @@ for name in $(compgen -v PI_); do
   environment+=(--setenv "$name" "${!name}")
 done
 
+# The agent's /tmp: its own memory-backed one, or a folder outside that outlives the wall.
+tmp=(--tmpfs /tmp)
+[ -n "${VISOR_TMP_DIR:-}" ] && [ -d "$VISOR_TMP_DIR" ] && tmp=(--bind "$(realpath "$VISOR_TMP_DIR")" /tmp)
+
 # What the agent shows the owner goes out through one folder of its own (inside/show).
 shown=()
 [ -n "${VISOR_SHOW_DIR:-}" ] && [ -d "$VISOR_SHOW_DIR" ] && shown=(--bind "$(realpath "$VISOR_SHOW_DIR")" /run/show)
@@ -148,11 +154,12 @@ exec bwrap \
   --ro-bind "$WALL/passwd" /etc/passwd --ro-bind "$WALL/group" /etc/group \
   "${masked[@]}" \
   "${hidden[@]}" \
-  --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run \
+  --proc /proc --dev /dev "${tmp[@]}" --tmpfs /run \
   --tmpfs "$INSIDE_HOME" \
   --ro-bind "$HARNESSES" /opt/visor/npm-global \
   "${settings[@]}" \
   --ro-bind "$HERE/inside" /opt/visor/inside \
+  --ro-bind "$HERE/showing.py" /opt/visor/showing.py \
   --ro-bind "$WALL" /run/visor \
   "${tools[@]}" \
   "${shown[@]}" \

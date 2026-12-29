@@ -12,8 +12,8 @@ echo "Besides your tools, this run has the commands below. They are programs, no
      "with your bash tool, as you would run \`ls\`. \`COMMAND --help\` says how each works."
 for command in "$@"; do
   case "$command" in
-    show) echo "- \`show FILE...\`: put files in front of the owner: each is copied into their notes and shown in" \
-               "your reply. Pictures, video, audio, PDF and text, each up to 50 MB." ;;
+    show) echo "- \`show FILE...\` (or a folder): put files in front of the owner: each is copied into their notes and shown" \
+               "in your reply. Pictures, video, audio, PDF and text, each up to 50 MB." ;;
     tell) echo "- \`tell \"message\"\`: tell the owner something now, while you work: it appears in their note at once." ;;
     finish) echo "- \`finish \"message\"\` (or \`finish < file\`): end the round now, with that as your final message." ;;
     browse) echo "- \`browse SOURCE ...\`: read what the owner lets this run read, by date." ;;

@@ -3,7 +3,9 @@
 (bin/commands-said), and each command's --help (inside/)."""
 
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -13,7 +15,7 @@ INSIDE = ("show", "tell", "finish", "chan", "image", "message", "check", "confir
 
 
 def run(*command, env=None, cwd=None):
-    return subprocess.run(["bash"] + list(command), capture_output=True, text=True, env=env, cwd=cwd)
+    return subprocess.run(list(command), capture_output=True, text=True, env=env, cwd=cwd)
 
 
 class CommandsTest(unittest.TestCase):
@@ -21,7 +23,7 @@ class CommandsTest(unittest.TestCase):
         said = run(os.path.join(HERE, "bin", "commands-said"), "show", "tell", "finish").stdout
         self.assertTrue(said.startswith("# Your commands\n"))
         self.assertIn("They are programs, not tools of their own: run each with your bash tool", said)
-        self.assertIn("- `show FILE...`: put files in front of the owner", said)
+        self.assertIn("- `show FILE...` (or a folder): put files in front of the owner", said)
         self.assertIn("- `finish \"message\"`", said)
         self.assertNotIn("browse", said)
         self.assertNotIn("godot", said)
@@ -43,16 +45,19 @@ class CommandsTest(unittest.TestCase):
             os.makedirs(out)
             with open(os.path.join(tmp, "chart.bin"), "wb") as f:
                 f.write(b"MZ\x00\x01")   # not text: other text (a script) is taken, up to 1 MB
-            # inside/show writes to /run/show: here, a copy of it pointed at a folder of the test's own.
+            # inside/show writes to /run/show: here, a copy of it pointed at a folder of the test's own, with
+            # showing.py in the folder above it, as in the wall.
             with open(os.path.join(HERE, "inside", "show")) as f:
-                script = f.read().replace("OUT=/run/show", f"OUT={out}")
-            with open(os.path.join(tmp, "show"), "w") as f:
+                script = f.read().replace('OUT = "/run/show"', f'OUT = "{out}"')
+            os.makedirs(os.path.join(tmp, "inside"))
+            with open(os.path.join(tmp, "inside", "show"), "w") as f:
                 f.write(script)
-            done = run(os.path.join(tmp, "show"), "chart.bin", cwd=tmp)
+            shutil.copy(os.path.join(HERE, "showing.py"), tmp)
+            done = run(sys.executable, os.path.join(tmp, "inside", "show"), "chart.bin", cwd=tmp)
             self.assertEqual(done.returncode, 1)
-            self.assertIn("png, jpg, jpeg, gif, webp, mp4, webm, mov, mp3, wav, ogg, m4a, flac, pdf, md, txt, csv, "
-                          "json, log, or other text up to 1 MB (a script). Save it as one of those first.",
-                          done.stderr)
+            self.assertIn("png, jpg, jpeg, gif, webp, svg, avif, bmp, mp4, webm, mov, mkv, ogv, mp3, wav, ogg, m4a, "
+                          "flac, pdf, md, txt, csv, json, log, or other text up to 1 MB (a script). Save it as one of "
+                          "those first.", done.stderr)
 
 
 if __name__ == "__main__":

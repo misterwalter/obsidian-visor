@@ -44,6 +44,11 @@
 #               was paused, instead of starting a new one (harnesses that can)
 # --carry FILE  carry on the conversation in FILE, a plain file the dispatcher keeps (a player's in a game of
 #               Opera), instead of starting a new one; the dispatcher moves this run's back over it after
+# --after RUN   this is a later part of a round, and RUN the part before it, which was paused or sent back: what it left
+#               in /tmp, what it tried to show and what is still to be shown are carried on
+# --must-show PATTERNS  files the owner asked to be shown, as a note's `Must show: *.png, report.md` (showing.py): the
+#               agent cannot `finish` before it has shown one for each, and when it ends without them it is sent back,
+#               in the same conversation and folder, up to VISOR_SHOW_TRIES times (5)
 # --live-log FILE  append a readable account of the run to FILE as it goes (livelog.py)
 # --thinking LEVEL  ask the model to think first: low, medium or high (pi only)
 # --chat        a chat turn: <repo> is the character's folder (its memory and anything
@@ -92,7 +97,7 @@ REPO_SRC="${1:?repo required}"; [ "$REPO_SRC" = - ] || REPO_SRC="$(realpath "$RE
 SCRATCH=no; [ "$REPO_SRC" = - ] && SCRATCH=yes
 TASK="$(realpath "${2:?task file required}")"
 MODEL="${3:?model required}"; HARNESS="${4:?harness required: pi}"; shift 4
-ROUND="build"; NOTES=""; CONTINUE=""; BRANCH=""; FORK=""; CARRY=""; TESTS=""; LIVE_LOG=""; FOLDER=no; CANON=no; SETTING=""; THINKING=""; WEB=no; SAFE_SEARCH=moderate; LAN=""; LOOPBACK=""; CHAN=""; CHAN_AS=""; PERSONA=""; DRAW=""; NARRATOR=no; READING=""; SELF=no; PREPARED=""; KEEP=""; CHARACTER=""; OPERA=""; TOOLS=()
+ROUND="build"; NOTES=""; CONTINUE=""; BRANCH=""; FORK=""; CARRY=""; TESTS=""; LIVE_LOG=""; FOLDER=no; CANON=no; SETTING=""; THINKING=""; WEB=no; SAFE_SEARCH=moderate; LAN=""; LOOPBACK=""; CHAN=""; CHAN_AS=""; PERSONA=""; DRAW=""; NARRATOR=no; READING=""; SELF=no; PREPARED=""; KEEP=""; CHARACTER=""; OPERA=""; PART_AFTER=""; MUST_SHOW=""; TOOLS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --plan-only) ROUND="plan" ;;
@@ -107,6 +112,8 @@ while [ $# -gt 0 ]; do
     --branch) BRANCH="$2"; shift ;;
     --fork) FORK="$2"; shift ;;
     --carry) CARRY="$2"; shift ;;
+    --after) PART_AFTER="$2"; shift ;;
+    --must-show) MUST_SHOW="$2"; shift ;;
     --live-log) LIVE_LOG="$2"; shift ;;
     --thinking) THINKING="$2"; shift ;;
     --web) WEB=yes ;;
@@ -241,6 +248,16 @@ if [ -n "$SETTING" ] && { [ "$ROUND" != chat ] || [ ! -d "$SETTING" ]; }; then
 fi
 if [ ${#TOOLS[@]} -gt 0 ] && [ "$ROUND" = chat ]; then
   say "--tool is for an agent's round, not a chat"; exit 2
+fi
+if [ -n "$MUST_SHOW" ] && { [ "$ROUND" = chat ] || [ "$ROUND" = opera ]; }; then
+  say "--must-show is for an agent's round, not a chat or a turn of Opera"; exit 2
+fi
+# The part of this round before this one, when there was one: where its results are.
+EARLIER=""
+if [ -n "$PART_AFTER" ]; then
+  [[ "$PART_AFTER" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || { say "--after names an earlier run, not a path: $PART_AFTER"; exit 2; }
+  if [ -d "$RESULTS/$PART_AFTER" ]; then EARLIER="$RESULTS/$PART_AFTER"
+  else say "WARNING: the results of $PART_AFTER, the part before this one, are gone"; fi
 fi
 TOOL_NAMES=""
 [ ${#TOOLS[@]} -gt 0 ] && TOOL_NAMES="$(printf '%s\n' "${TOOLS[@]}" | cut -d= -f1 | paste -sd, - | sed 's/,/, /g')"
@@ -389,6 +406,11 @@ else
 fi
 # Where this run's own work begins, for the checks on it afterwards.
 START="$(git rev-parse --verify --quiet HEAD || echo none)"
+# Where the round began, and when, which for a later part is where and when its first did: what is new since is the
+# round's own (autoshow.py).
+mkdir -p "$OUT/round"
+if [ -n "$EARLIER" ] && [ -f "$EARLIER/round/base" ]; then cp -p "$EARLIER/round/base" "$EARLIER/round/started" "$OUT/round/"
+else echo "$START" > "$OUT/round/base"; touch "$OUT/round/started"; fi
 
 if [ "$WRITES" = yes ]; then ACCESS="rw"; else ACCESS="ro"; fi
 
@@ -443,9 +465,17 @@ TESTED=no
 
 
 # visor's own commands this run has (inside/): said in its instructions (bin/commands-said), and set up below.
-# A chat talks and draws in its own ways; a folder project's files are all in the owner's notes already.
+# A chat talks in its own way, and a turn of Opera hands nothing over but its moves.
 TALKS=no; [ "$ROUND" != chat ] && [ "$ROUND" != opera ] && TALKS=yes
-SHOWS=no; [ "$TALKS" = yes ] && [ "$FOLDER" != yes ] && SHOWS=yes
+SHOWS=no; [ "$ROUND" != opera ] && SHOWS=yes
+# The files the owner asked to be shown (`Must show:`), less what the parts before this one have shown (showing.py).
+MUST_TRY=0; MUST_SAID=""
+if [ -n "$MUST_SHOW" ]; then
+  python3 "$HERE/showing.py" asked "$OUT/must-show" "$WORK" "$EARLIER" "$MUST_SHOW" 2> "$OUT/must-show.log" \
+    || { say "could not work out what must be shown: $(tail -n 2 "$OUT/must-show.log" | paste -sd' ' -)"; exit 1; }
+  [ -s "$OUT/must-show/tries" ] && MUST_TRY="$(cat "$OUT/must-show/tries")"
+  MUST_SAID="$(sed 's/.*/`&`/' "$OUT/must-show/patterns" | paste -sd, - | sed 's/,/, /g')"
+fi
 COMMANDS=()
 [ "$SHOWS" = yes ] && COMMANDS+=(show)
 [ "$TALKS" = yes ] && COMMANDS+=(tell finish)
@@ -556,10 +586,11 @@ fi
     # What becomes of an errand's work on a project.
     if [ "$ROUND" = agent ] && [ "$KIND" = folder ]; then
       echo "What you write in the folder comes back to the owner as drafts. Files for your own use (a script, a page" \
-           "you fetched) go in /tmp, which is thrown away when the round ends."
+           "you fetched) go in /tmp, which is thrown away when the round ends: \`show\` what the owner should have of it."
     elif [ "$ROUND" = agent ]; then
       echo "What you leave changed in the repository is committed, on a branch of its own, for the owner to look" \
-           "over. Files for your own use (a script, a page you fetched) go in /tmp, which is thrown away when the round ends."
+           "over. Files for your own use (a script, a page you fetched) go in /tmp, which is thrown away when the round ends:" \
+           "\`show\` what the owner should have of it."
     fi
     if [ "$CANON" = yes ]; then
       echo "This round is shown the project's canon alone: the files in canon/, which the owner has settled on" \
@@ -620,6 +651,19 @@ elif [ -n "$FORK" ] && [ "$ROUND" = chat ]; then
     echo
     cat "$TASK"
   } > "$OUT/prompt.txt"
+elif [ -n "$FORK" ] && [ -f "$RESULTS/$FORK/must-show/again" ]; then
+  # The agent said it was done, and had not shown what the owner asked to be shown (showing.py).
+  {
+    echo "YOU ARE NOT DONE YET. The owner asked for files, and you ended without showing them. Still missing:" | owned
+    echo
+    sed 's/^/- /' "$RESULTS/$FORK/must-show/again"
+    echo
+    echo "Make each one, run \`show PATH\` on it, and read what \`show\` answers before you finish. If the way you tried"
+    echo "did not work, read its error and try another. Carry on with the files you have; do not start again."
+    PLACE="The repository"; [ "$KIND" = folder ] && PLACE="The folder"; [ "$KIND" = scratch ] && PLACE="Your folder"
+    echo "$PLACE is now at $WORK, with the same files, and /tmp is as you left it."
+    echo "Paths above that begin $WORKS/$FORK now begin $WORK."
+  } > "$OUT/prompt.txt"
 elif [ -n "$FORK" ] && [ -f "$RESULTS/$FORK/tools/still.md" ]; then
   # The agent said it was done, and the tools' checks still found something in what it made (tools.py recheck).
   {
@@ -676,6 +720,16 @@ if [ "$ROUND" != chat ] && [ "$ROUND" != opera ]; then
     fi
   } > "$OUT/task.txt"
   {
+    if [ -n "$MUST_SAID" ]; then
+      echo
+      {
+        echo "# What you must show"
+        echo "The owner asked for files, and this round is not done until you have shown them, with \`show PATH\`: at"
+        echo "least one whose name fits each of these: $MUST_SAID. It must be a file you made or changed in this round;"
+        echo "one that was here before does not count. \`finish\` is refused until then, and a round that ends without"
+        echo "them is sent back to you."
+      } | owned
+    fi
     echo
     {
       echo "# Your task"
@@ -815,11 +869,20 @@ doors_open || { say "the doors did not open: $(for door in "${DOOR_LOGS[@]}"; do
 # Nothing the agent must not see may be visible from inside, and each door must
 # pass what it should and refuse the rest. Checked before every run.
 # What the agent shows the owner (inside/show) lands here; the dispatcher copies it into the notes.
-# A chat has its own ways of showing, so it gets no such folder; nor does a folder project, whose
-# files are all in the owner's notes already.
+# With it, what the part before this one tried to show and could not, to be looked for again at the end. And what
+# `finish` asks before it ends the round, in the folder the wall shows read-only.
 if [ "$SHOWS" = yes ]; then
   mkdir -p "$OUT/shown"
   export VISOR_SHOW_DIR="$OUT/shown"
+  [ -n "$EARLIER" ] && [ -f "$EARLIER/shown/.tried" ] && [ ! -L "$EARLIER/shown/.tried" ] \
+    && cp "$EARLIER/shown/.tried" "$OUT/shown/.tried"
+fi
+[ -z "$MUST_SHOW" ] || cp -rp "$OUT/must-show" "$WALL/must-show"
+# The agent's /tmp, in a folder that outlives the wall: what it made there and named or forgot to show can still be
+# brought out, and the next part of the round finds it as this one left it. Deleted with the round.
+if [ "$SHOWS" = yes ]; then
+  [ -n "$EARLIER" ] && [ -d "$EARLIER/tmp" ] && mv "$EARLIER/tmp" "$OUT/tmp"
+  mkdir -p -m 700 "$OUT/tmp"
 fi
 WALLED=("$HERE/wall.sh" "$WORK" "$WALL" "$OUT/harness-log" "$ACCESS")
 HIDDEN=("$HOME/.ssh" "$TASK" "$OUT/run.log" "$HERE/visor-run.sh"); [ "$SCRATCH" = yes ] || HIDDEN+=("$REPO_SRC")
@@ -911,6 +974,7 @@ if [ ${#TOOLS[@]} -gt 0 ]; then
   echo "$TOOL_TRY" > "$OUT/tools/tries"
 fi
 T0=$(date +%s)
+[ -z "$MUST_SHOW" ] || touch "$OUT/must-show/started" "$WALL/must-show/started"
 harness_command
 NOT_STARTED=""
 if [ -n "$STOPPED" ]; then
@@ -920,7 +984,7 @@ if [ -n "$STOPPED" ]; then
   (exit 143) > "$OUT/$HARNESS_OUTPUT" 2> "$OUT/agent.err" &
 else
   # stdin must be readable: under nohup it is not, and a harness dies with EBADF.
-  "${WALLED[@]}" "${COMMAND[@]}" < /dev/null > "$OUT/$HARNESS_OUTPUT" 2> "$OUT/agent.err" &
+  VISOR_TMP_DIR="$OUT/tmp" "${WALLED[@]}" "${COMMAND[@]}" < /dev/null > "$OUT/$HARNESS_OUTPUT" 2> "$OUT/agent.err" &
 fi
 AGENT_PID=$!
 LIVE_LOG_PID=""
@@ -991,7 +1055,7 @@ fi
 # Memory watch: one line a minute, so a run can be read afterwards as memory
 # against context size. A machine that swaps hard for three minutes running is
 # no longer doing useful work, and the run is paused: its work is committed and pushed, the model is unloaded,
-# and the dispatcher carries on from the branch with a fresh one. Besides the tools' send-back, below, it is the only pause: no clock puts one in.
+# and the dispatcher carries on from the branch with a fresh one. Besides being sent back, below, it is the only pause: no clock puts one in.
 SWAP_LIMIT="${VISOR_SWAP_LIMIT:-50}"   # MB per second, in and out together
 (
   swapped() { awk -v kb="$(( $(getconf PAGESIZE) / 1024 ))" '/^pswp(in|out) /{n += $2} END{print n * kb}' /proc/vmstat; }
@@ -1044,7 +1108,7 @@ PAUSED=""
 # Done, by the agent's account, while a tool's check still finds something in what it made: the round carries on,
 # in the same conversation and folder, told what was found (tools.py recheck), up to VISOR_TOOL_TRIES times more.
 # A small model ends its turn on "let me fix that" as often as on the fix. Nothing is drawn until it is done.
-TOOLS_AGAIN=""
+SENT_BACK=""
 if [ -z "$PAUSED" ] && [ "$AGENT" = 0 ] && [ ${#TOOLS[@]} -gt 0 ] && [ "$WRITES" = yes ] \
    && [ "${HARNESS_FORKS:-no}" = yes ] && [ "$(jq length "$OUT/tools/checks.json")" -gt 0 ] \
    && [ "$TOOL_TRY" -lt "${VISOR_TOOL_TRIES:-2}" ]; then
@@ -1056,14 +1120,36 @@ if [ -z "$PAUSED" ] && [ "$AGENT" = 0 ] && [ ${#TOOLS[@]} -gt 0 ] && [ "$WRITES"
   if [ "${left:-0}" -gt 0 ]; then
     TOOL_TRY=$(( TOOL_TRY + 1 )); echo "$TOOL_TRY" > "$OUT/tools/tries"
     PAUSED="the tools' checks still found something in $left file$([ "$left" = 1 ] || echo s) it made, so it carries on to fix $([ "$left" = 1 ] && echo it || echo them) (try $TOOL_TRY of ${VISOR_TOOL_TRIES:-2})"
-    TOOLS_AGAIN=yes
+    SENT_BACK=yes
+  fi
+fi
+# What autoshow.py is told of the round: what kind of place it worked in, where and when it began, and its /tmp.
+case "$ROUND:$KIND" in chat:*) PLACE_KIND=chat ;; *:scratch) PLACE_KIND=scratch ;; *:folder) PLACE_KIND=folder ;; *) PLACE_KIND=repository ;; esac
+autoshow() {
+  python3 "$HERE/autoshow.py" "$WORK" "$OUT/final-message.md" "$OUT/shown" --round "$PLACE_KIND" \
+    --base "$(cat "$OUT/round/base")" --since "$OUT/round/started" --tmp "$OUT/tmp" \
+    --thought "$OUT/last-thought.txt" "$@" 2>> "$OUT/autoshow.log"
+}
+# Done, by the agent's account, without having shown what the owner asked to be shown: what it made and did not show
+# is shown for it; with none, the round carries on in the same way, told what is missing, up to VISOR_SHOW_TRIES times.
+MUST_TRIES="${VISOR_SHOW_TRIES:-5}"
+still_to_show() { python3 "$HERE/showing.py" missing "$OUT/must-show" "$OUT/shown"; }
+if [ -n "$MUST_SHOW" ] && [ -z "$PAUSED" ] && [ "$AGENT" = 0 ]; then
+  FOUND="$(autoshow --must "$OUT/must-show" | paste -sd' ' -)"
+  [ -z "$FOUND" ] || say "shown for the agent, which made what was asked for and did not show it: $FOUND"
+  LEFT="$(still_to_show)"
+  if [ -n "$LEFT" ] && [ "$MUST_TRY" -lt "$MUST_TRIES" ] && [ "${HARNESS_FORKS:-no}" = yes ]; then
+    MUST_TRY=$(( MUST_TRY + 1 )); echo "$MUST_TRY" > "$OUT/must-show/tries"
+    printf '%s\n' "$LEFT" > "$OUT/must-show/again"
+    PAUSED="it ended without showing $(printf '%s\n' "$LEFT" | sed 's/: .*//; s/.*/`&`/' | paste -sd, - | sed 's/,/, /g'), which the note asks for, so it carries on to do that (try $MUST_TRY of $MUST_TRIES)"
+    SENT_BACK=yes
   fi
 fi
 if [ -n "$PAUSED" ]; then
   say "PAUSED: $PAUSED"
-  # The point of a pause: the next part starts with a fresh model. Not one for the tools' checks: the model is
+  # The point of a pause: the next part starts with a fresh model. Not one that was sent back: the model is
   # fine, and loading it again only costs time.
-  [ -n "$TOOLS_AGAIN" ] || "$OLLAMA" stop "$MODEL" || say "WARNING: could not unload $MODEL"
+  [ -n "$SENT_BACK" ] || "$OLLAMA" stop "$MODEL" || say "WARNING: could not unload $MODEL"
 elif [ "$AGENT" != 0 ]; then
   say "AGENT FAILED: $(grep -v '^[[:space:]]*$' "$OUT/agent.err" | tail -n 1)"
 fi
@@ -1086,11 +1172,15 @@ if [ -s "${VISOR_FINISH_DIR:-/nonexistent}/message" ]; then
     || say "WARNING: $unread"
 fi
 [ -s "$OUT/final-message.md" ] || say "WARNING: the agent left no closing message"
+# Ended on a thought: the closing message is then something it said earlier, or none, and what it thought is what
+# names the files it meant to show ("both files are ready"). autoshow.py reads it.
+harness_last_thought > "$OUT/last-thought.txt" 2> /dev/null
+[ ! -s "$OUT/last-thought.txt" ] || say "the agent ended on a thought, with no words to the owner"
 # What the round made, checked once more by each tool that covers it (its final check, else its check), outside
 # the agent's account of it: what that found goes in the reply. An errand's own folder goes with the round, so
 # what was checked is shown, and kept, unless a later part carries on in the folder.
 TOOL_FINAL=0
-if [ ${#TOOLS[@]} -gt 0 ] && [ "$WRITES" = yes ] && [ -z "$TOOLS_AGAIN" ] \
+if [ ${#TOOLS[@]} -gt 0 ] && [ "$WRITES" = yes ] && [ -z "$SENT_BACK" ] \
    && [ "$(jq length "$OUT/tools/finals.json")" -gt 0 ]; then
   say "the tools check what the round made"
   final_args=()
@@ -1109,10 +1199,12 @@ fi
 # tools' pictures are: a paused part's folder is the next part's, and each part showing what it found showed
 # the same picture once a part.
 if [ -z "$PAUSED" ] && [ -n "${VISOR_SHOW_DIR:-}" ] && [ -d "$VISOR_SHOW_DIR" ]; then
-  AUTOSHOWN="$(python3 "$HERE/autoshow.py" "$WORK" "$OUT/final-message.md" "$VISOR_SHOW_DIR" 2> "$OUT/autoshow.log" \
-               | tr '\n' ' ')"
+  AUTOSHOWN="$(autoshow --not-shown "$OUT/not-shown.json" | tr '\n' ' ')"
   [ -z "$AUTOSHOWN" ] || say "shown for the agent, which made them and did not show them: $AUTOSHOWN"
+  [ ! -s "$OUT/autoshow.log" ] || say "WARNING: looking for what the agent did not show: $(tail -n 1 "$OUT/autoshow.log")"
 fi
+# What the owner asked for and still has not got, for the reply; what the tools' last steps drew counts too.
+[ -z "$MUST_SHOW" ] || [ -n "$PAUSED" ] || still_to_show > "$OUT/must-show/left"
 
 AFTER="n/a"; PUSHED="nothing to push"; PULL_REQUEST="none"
 if [ "$ROUND" = chat ]; then
@@ -1195,7 +1287,7 @@ fi
   echo "# $RUN"
   echo
   if [ -n "$PAUSED" ]; then
-    echo "**PAUSED: $PAUSED.** Not finished and not failed: the model was restarted, and the work carries on from this branch."
+    echo "**PAUSED: $PAUSED.** Not finished and not failed: $([ -n "$SENT_BACK" ] && echo "it was sent back" || echo "the model was restarted"), and the work carries on from here."
     echo
   elif [ "$AGENT" != 0 ]; then
     echo "**AGENT FAILED (exit $AGENT).** Anything below is what it left behind, not a finished result."
@@ -1394,6 +1486,8 @@ if [ -n "$LIVE_LOG" ]; then
 $(cat "$OUT/drafts.md")
 "; fi
 fi
+# The agent's /tmp goes with the round, whatever kind it is; a paused part leaves it for the next.
+[ -n "$PAUSED" ] || rm -rf "$OUT/tmp"
 # An errand's own folder goes with the round; a paused part leaves it for the next, which carries on in it.
 if [ "$SCRATCH" = yes ] && [ -z "$PAUSED" ]; then
   if [ -n "$PREPARED" ]; then

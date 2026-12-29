@@ -60,7 +60,7 @@ import time
 
 import notefiles
 import settings
-from autoshow import MEDIA, contents
+from showing import MEDIA, digest
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 # In a tool's installed folder, visor's own: what it read of the note, and the files it wrote from it.
@@ -1399,9 +1399,9 @@ def final(out, work, since, show=None, apps=None, shims=None, pictures=None):
 def _keep(path, show):
     """An errand's file, into the show folder so it is kept: not again when the agent showed it as it is now; a
     file of the same name and other contents beside it, named as `show` names one ("story.comic 2.json")."""
-    held = contents(path)
+    held = digest(path)
     for other in os.listdir(show):
-        if os.path.isfile(os.path.join(show, other)) and contents(os.path.join(show, other)) == held:
+        if os.path.isfile(os.path.join(show, other)) and digest(os.path.join(show, other)) == held:
             return
     stem, ext = os.path.splitext(os.path.basename(path))
     target, n = os.path.join(show, os.path.basename(path)), 2

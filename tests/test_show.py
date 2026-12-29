@@ -7,10 +7,13 @@
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, HERE)
+import showing  # noqa: E402
 
 
 @unittest.skipUnless(shutil.which("bwrap"), "needs bubblewrap")
@@ -32,6 +35,9 @@ class ShowTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def there(self):
+        return sorted(name for name in os.listdir(self.shown) if name != showing.TRIED)
+
     def show(self, *files, shown=True):
         """inside/show as an agent runs it: in a wall with a read-only workspace."""
         bind = ["--bind", self.shown, "/run/show"] if shown else []
@@ -46,12 +52,12 @@ class ShowTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("shown: frame.png", done.stdout)
         self.show("out/frame.png")
-        self.assertEqual(sorted(os.listdir(self.shown)), ["frame 2.png", "frame.png", "run.log"])
+        self.assertEqual(self.there(), ["frame 2.png", "frame.png", "run.log"])
 
     def test_a_script_is_text_and_shown(self):
         done = self.show("out/chair.py")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(os.listdir(self.shown), ["chair.py"])
+        self.assertEqual(self.there(), ["chair.py"])
 
     def test_links_other_kinds_of_file_and_large_ones_stay_in(self):
         done = self.show("out/passwd.txt", "out/tool.exe", "out/huge.png", "out/none.png")
@@ -60,7 +66,30 @@ class ShowTest(unittest.TestCase):
         self.assertIn("only pictures, video, audio, PDF and text can be shown", done.stderr)
         self.assertIn("show: out/huge.png is over 50 MB", done.stderr)
         self.assertIn("show: not a file: out/none.png", done.stderr)
-        self.assertEqual(os.listdir(self.shown), [])
+        self.assertEqual(self.there(), [])
+        # What it could not show is kept, for the reply to say (showing.tried).
+        self.assertEqual({os.path.basename(path): why for path, why in showing.tried(self.shown).items()},
+                         {"passwd.txt": "not a file", "tool.exe": "a kind that cannot be shown",
+                          "huge.png": "over 50 MB", "none.png": "not a file"})
+
+    def test_a_folder_or_a_quoted_pattern_shows_the_files_in_it(self):
+        done = self.show("out")
+        self.assertEqual(done.returncode, 1, "not all of it can be shown")
+        self.assertEqual(self.there(), ["chair.py", "frame.png", "run.log"])
+        done = self.show("out/*.log")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertIn("run 2.log", self.there())
+
+    def test_a_file_that_could_not_be_shown_and_then_was_is_not_said_to_be_lost(self):
+        self.show("later.png")
+        self.assertEqual(list(showing.tried(self.shown).values()), ["not a file"])
+        with open(os.path.join(self.work, "later.png"), "wb") as f:
+            f.write(b"png")
+        self.show("later.png")
+        self.assertEqual(showing.tried(self.shown), {})
+        os.remove(os.path.join(self.shown, showing.TRIED))
+        os.symlink("/etc/passwd", os.path.join(self.shown, showing.TRIED))
+        self.assertEqual(showing.tried(self.shown), {}, "a link left in its place is not followed")
 
     def test_a_run_without_the_folder_shows_nothing(self):
         done = self.show("out/frame.png", shown=False)

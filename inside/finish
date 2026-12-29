@@ -4,12 +4,22 @@
 #   finish "your final message"        or        finish < report.md
 #
 # A reply with no command in it ends the round too; this is for saying so with a command.
-# Up to 100000 characters.
+# Up to 100000 characters. When the owner asked for files, they must have been shown first.
 [ "${1:-}" = --help ] && { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; exit 0; }  # its header, above, says how
 set -u
 OUT=/run/finish
 LIMIT=100000
 [ -d "$OUT" ] && [ -w "$OUT" ] || { echo "finish: this round ends when you reply without a command" >&2; exit 2; }
+# What the note asks to be shown (`Must show:`), not shown yet: the round is not done.
+if [ -d /run/visor/must-show ]; then
+  left="$(python3 "$(dirname "$(dirname "$(realpath "$0")")")/showing.py" missing /run/visor/must-show /run/show 2>/dev/null)"
+  if [ -n "$left" ]; then
+    { echo "finish: not yet. The owner asked for these files, and you have not shown them:"
+      printf '%s\n' "$left" | sed 's/^/  /'
+      echo "Make what is missing, run \`show PATH\` on it, and then finish."; } >&2
+    exit 1
+  fi
+fi
 if [ $# -gt 0 ]; then text="$*"; else text="$(cat)"; fi
 [ -n "${text//[[:space:]]/}" ] || { echo "finish: give it your final message: finish \"what you did\"" >&2; exit 2; }
 [ "${#text}" -le "$LIMIT" ] || { echo "finish: that is over $LIMIT characters; put the rest in a file and show it" >&2; exit 2; }

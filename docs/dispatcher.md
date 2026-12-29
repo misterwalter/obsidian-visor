@@ -96,23 +96,55 @@ whose tests passed before it and fail after it is tried again at once, on its
 own branch, with the end of the test output as its instructions, up to the
 note's `Tries:` times (default 2); each try is its own section in the note.
 
-**Showing files.** Inside the wall a round has `show FILE...` (`inside/show`),
-which copies pictures, video, audio, PDF and text, each up to 50 MB, into a
-folder of the run's own, bound in at `/run/show` and writable even on a
-read-only round. Afterwards the dispatcher checks each again (a regular file,
-a kind the notes app shows, at most 200 MB and 40 files a round; other text up
-to 1 MB, a script say, comes in as a note of its own, `chair.py.md`, the script
-in a code block), copies it into
-the project's folder in the notes under `shown/`, named after the note, and
-embeds it in the reply; an errand with no project's go in the note's own folder
-in `media/`. A round on a folder project has no `show`: its files are all in
-the notes already. An agent that forgets to show what it made is
-covered after it finishes (`autoshow.py`, outside the wall): the files its
-closing message names, of any kind `show` takes, and the pictures, video, sound
-and PDFs it made or changed outside hidden folders, at most ten, none it showed
-itself, and never a link or a path out of the workspace, go the same way. In a
-round of several parts, once the last part is done: the parts before it leave
-their folder to the next.
+**Showing files.** Inside the wall a run has `show FILE...` (`inside/show`),
+or a folder for every file in it, which copies pictures, video, audio, PDF and
+text, each up to 50 MB, into a folder of the run's own, bound in at `/run/show`
+and writable even on a read-only round. Every round has it, on any project, and
+so does a character in a chat; a turn of Opera does not. Afterwards the
+dispatcher checks each again (a regular file, a kind the notes app shows, at
+most 200 MB and 40 files a round), copies it into the project's folder in the
+notes under `shown/`, named after the note, and embeds it in the reply. An
+errand with no project's, and a chat's, go in the note's own folder in
+`media/`; a chat's are embedded under the turn. Text the notes app does not show
+comes in as a note of its own: a `.txt` as it is (`list.txt.md`), a `.csv`,
+`.json`, `.log` or script in a code block (`chair.py.md`). One over 1 MB comes in
+as the file it is, and the reply says where. The kinds and limits are in one
+file, `showing.py`, which the wall shows to `show` and `finish` too.
+
+An agent that forgets to show what it made is covered after it finishes
+(`autoshow.py`, outside the wall): a file it tried to show before it was there;
+one it made that its closing message names, by path or by name; and the
+pictures, video, sound and PDFs it made or changed outside hidden folders and
+installed packages. Files in its `/tmp` count when named: `/tmp` is a folder of
+the run's own, kept until this has looked and then deleted. On a folder project
+what it wrote is its drafts already, so there only the first and `/tmp` count.
+An agent may end on a thought, without a word: it meant to show a file and
+stopped, or wrote its whole answer as a thought. The files that thought names
+count too, and if nothing at all was shown even so, an errand or a chat turn
+brings out all the media and text it made, since its folder goes with it.
+In a round of several parts it looks once the last part is done, back to where
+the first began, and each part finds `/tmp` as the one before left it. What the
+agent tried to show and could not, and what there was no room for, the reply
+says, file by file.
+
+A reply's commands run one after another, in the order the model wrote them
+(`pi/in-order.ts`, a small extension of pi's). pi by itself runs them all at
+once: a model that made a file, showed it and finished in one reply had `show`
+look before the file was there, and the round was over before it could read so.
+
+**Files a round must show.** `Must show: *.png, report.md` on a note is names of
+files, `*` standing for anything, and the round is not done until at least one
+file for each is shown. One counts when its name fits, it is not empty, a
+picture, film, sound or PDF is one by its first bytes (a PNG is read to its end:
+one cut short does not count), and the round made or changed it. What the file
+shows, or which program made it, visor cannot tell; an exact name asks for more
+than `*.png` does. The agent is told so at the start, and `finish` is refused
+until then. One that ends with a reply instead has what
+it made and did not show shown for it; with nothing that fits, it is sent back,
+in the same conversation and folder, as a tool's check sends one back, up to 5
+times (`VISOR_SHOW_TRIES` for the runner). The reply says how often, and at its
+top what never came. A name no note can show (`*.blend`) is handed back before
+anything runs.
 
 **What a run cost.** Each reply says how many tokens the model read and wrote,
 and in how many minutes, from the model door's record of every call: the

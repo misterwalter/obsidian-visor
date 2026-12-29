@@ -429,7 +429,8 @@ class Chats:
 
     def _run_chat(self, name, path, state, key, who, model, home, persona, heard, cast, extra, own):
         """One run of a chat: a character's turn, or a narrator's stretch. key is whose
-        conversation it carries on. Returns (run, exit, result, reply with its pictures described)."""
+        conversation it carries on. Returns (run, exit, result, reply with its pictures described, what it showed, as
+        lines for the note)."""
         persona_file = os.path.join(self.tasks_state, slug(name) + "-persona.md")
         write_file(persona_file, persona + (self._prompt_guides(cast, who) if cast else ""))
         task_file = os.path.join(self.tasks_state, slug(name) + ".md")
@@ -492,7 +493,7 @@ class Chats:
         except (OSError, ValueError, KeyError):
             pass
         reply = chat.with_pictures_described((result["message"] or "").strip(), pictures)
-        return run_name, exit_code, result, reply
+        return run_name, exit_code, result, reply, "\n".join(self._bring_out_shown(name, None, [run_name]))
 
     def _chat_known(self, plan):
         """What a chat knows besides what anyone may (memory.py): the world it is set in, when its project is
@@ -640,9 +641,10 @@ class Chats:
             return f"*(the turn failed: {self.why_failed(result, exit_code)})*"
         return ""
 
-    def _add_turns(self, path, name, turns_made, voices, unthought=""):
+    def _add_turns(self, path, name, turns_made, voices, unthought="", shown=""):
         """Put turns into the note where it now is, each read aloud if its speaker has a voice. unthought: what to
-        say of a model that was not asked to think, under them, once in a chat."""
+        say of a model that was not asked to think, under them, once in a chat. shown: the files the run showed
+        (inside/show), as lines, under the last of them."""
         path = self._wherever_the_owner_put(path)
         with open(path, encoding="utf-8") as f:
             text = f.read()
@@ -651,6 +653,8 @@ class Chats:
             spoken = self._speak_turn(name, voice, said_) if voice.lower() not in ("no", "off", "") and not said_.startswith("*(") else ""
             more = f"\n- [ ] {game.MORE}\n" if game.PICTURE.search(said_) else ""
             text = text.rstrip() + f"\n\n## {who}\n\n{said_}\n{more}{spoken}"
+        if shown:
+            text = text.rstrip() + f"\n\n{shown}\n"
         if unthought and f"*({unthought}.)*" not in text:
             text = text.rstrip() + f"\n\n*({unthought}.)*"
         write_file(path, text.rstrip() + "\n")
@@ -674,17 +678,17 @@ class Chats:
             heard = lambda carries_on: chat.since(conversation, who) if carries_on else conversation
             run_name = None
             try:
-                run_name, exit_code, result, reply = self._run_chat(
+                run_name, exit_code, result, reply, shown_files = self._run_chat(
                     name, path, state, who, who, own["model"], home, persona, heard,
                     self._cast_file(name, who, [who], plan), self._setting_flags(plan), own)
             finally:
                 self._merge_chat_self(who, home, shown, self._chat_known(plan), run_name)
             failed = self._failed(run_name, exit_code, result, reply)
             said_ = "\n\n".join(part for part in (reply, failed) if part)
-            conversation.append((who, said_))
+            conversation.append((who, "\n\n".join(part for part in (said_, shown_files) if part)))
             spoken += 1
             path = self._add_turns(path, name, [(who, said_)], {who: own["speak"]},
-                                   self._thinking(own["thinking"], own["model"])[1])
+                                   self._thinking(own["thinking"], own["model"])[1], shown_files)
             self._chat_seen(state, path, who)
             if failed or self.stop.why:
                 break
@@ -705,7 +709,7 @@ class Chats:
             return conversation[last + 1:]
         run_name = None
         try:
-            run_name, exit_code, result, reply = self._run_chat(
+            run_name, exit_code, result, reply, shown_files = self._run_chat(
                 name, path, state, "narrator", "narrator", host["model"], room,
                 chat.cast(present, people, plan["scene"], plan["turns"], plan.get("setting")), heard,
                 self._cast_file(name, present[0], present, plan), ["--narrator"] + self._setting_flags(plan), host)
@@ -719,7 +723,7 @@ class Chats:
         elif not speeches:
             speeches = [(present[0], "*(the narrator wrote no turn visor could read. Its whole answer is in the live log.)*")]
         path = self._add_turns(path, name, speeches, {who: plan["each"][who]["speak"] for who in present},
-                               self._thinking(host["thinking"], host["model"])[1])
+                               self._thinking(host["thinking"], host["model"])[1], shown_files)
         self._chat_seen(state, path, "narrator")
         return len(speeches)
 

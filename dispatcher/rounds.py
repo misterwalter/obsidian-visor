@@ -25,6 +25,7 @@ import notefiles
 import projects
 import runs
 import settings
+import showing
 import sources
 import talk
 import tools
@@ -44,17 +45,17 @@ NO_KIND = ("This note has no job type. Its first line says what kind of job it i
            "`Video:`; "
            "`Game:`; or `New project: <name>`. The sample notes in `samples/` (`sample-plan.md` and the others) are each "
            "kind ready to copy.")
-# What a run may show the owner (inside/show): the kinds of file, and how much.
-SHOWABLE = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4", ".webm", ".mov", ".mp3", ".wav", ".ogg", ".m4a",
-            ".flac", ".pdf", ".md", ".txt", ".csv", ".json", ".log")
-SHOW_FILE_LIMIT, SHOW_RUN_LIMIT, SHOW_COUNT_LIMIT = 50 * 1024 * 1024, 200 * 1024 * 1024, 40
-SHOW_TEXT_LIMIT = 1024 * 1024   # a text file notes do not show, brought in as a note, at most
+# Files the owner did not get, named in a reply, at most; the rest are counted.
+NOT_SHOWN_NAMED = 10
 
 
 def _as_note(source, name):
-    """A text file of a kind notes do not show (a script), as a note: the file whole in a code block, its
-    language named by its extension. None when it is no text, or too long to read as a note."""
-    return notefiles.code_block(source, name, SHOW_TEXT_LIMIT)
+    """A text file of a kind the notes app does not show, as a note: plain text as it is, anything else (a table, a
+    script) whole in a code block, its language named by its extension. None when it is no text, or too long to read
+    as a note."""
+    if name.lower().endswith(showing.AS_TEXT):
+        return notefiles.text_of(source, showing.CODE_LIMIT)
+    return notefiles.code_block(source, name, showing.CODE_LIMIT)
 
 
 # What a note's Canon only: line may say. Left out, it is yes.
@@ -179,6 +180,9 @@ class Rounds:
         problem = self._reading_asked(header)[1] or self._tools_asked(header, project)[1]
         if problem:
             return None, None, None, problem
+        problem = showing.patterns(header["must show"])[1]
+        if problem:
+            return None, None, None, f"`Must show: {header['must show']}` cannot be done: {problem}."
         chan_as = (header["chan as"] or "").strip()
         if chan_as and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._'-]{0,40}", chan_as):
             return None, None, None, (f"`Chan as: {chan_as}` cannot be a name on the forum: use letters, digits, spaces, "
@@ -319,7 +323,7 @@ class Rounds:
             run_name, exit_code, result, parts, log, continue_build = self._run_in_parts(
                 path, name, state, round_, model, project, task_file, rest, fix, continue_build,
                 (thinking, web, chan, branch, canon, reading, own, chan_as, lan, loopback, given_tools, keep,
-                 (who, character, known)))
+                 (who, character, known), ", ".join(showing.patterns(header["must show"])[0])))
             path = self._wherever_the_owner_put(path)
             broke = (round_ == "build" and exit_code == 0 and result["pushed"] and result["tests_before"] == "0"
                      and result["tests_after"] not in ("0", "none", "n/a"))
@@ -363,8 +367,8 @@ class Rounds:
         """One try of a round: a part after another, each a run of visor-run.sh carrying on the one
         before (its conversation, or a note on where it got to), until one ends or is stopped: as
         many parts as the work takes. asked: (thinking, web, chan, branch, canon, reading, own, chan_as, lan, loopback, tools,
-        keep, (character's name, character, tags known)) as the note has them. Returns (run_name, exit_code, result, parts, log, continue_build) of the last part."""
-        thinking, web, chan, branch, canon, reading, own, chan_as, lan, loopback, given_tools, keep, (who, character, known) = asked
+        keep, (character's name, character, tags known), the files that must be shown) as the note has them. Returns (run_name, exit_code, result, parts, log, continue_build) of the last part."""
+        thinking, web, chan, branch, canon, reading, own, chan_as, lan, loopback, given_tools, keep, (who, character, known), must_show = asked
         settings_ = self.project_settings(project)
         parts = []
         resume, fork = "", ""
@@ -404,6 +408,10 @@ class Rounds:
             selfie = self._stage_self(name, who, character, known) if who else None
             if selfie:
                 flags += ["--character", selfie]
+            if must_show:
+                flags += ["--must-show", must_show]
+            if parts:
+                flags += ["--after", parts[-1]]
             if fork:
                 # The task and the discussion are in the conversation it carries on.
                 flags += ["--fork", fork]
@@ -510,32 +518,42 @@ class Rounds:
     def _bring_out_shown(self, note, project, parts):
         """Copy what the runs of a round showed (inside/show) into the notes: each a regular file
         of a kind the notes app shows, within the limits. Returns the reply's lines: an embed
-        for each file brought out, and a line for each left behind and why."""
-        lines, total, count = [], 0, 0
+        for each file brought out, and a line for each left behind and why, those the agent tried to show and
+        could not among them (autoshow.py)."""
+        lines, total, count, seen, home = [], 0, 0, set(), self._shown_folder(project, note)
         stem = os.path.splitext(note)[0]
         for run_name in parts:
             folder = os.path.join(self.results, run_name or "", "shown")
             try:
-                names = sorted(os.listdir(folder))
+                names = sorted(n for n in os.listdir(folder) if not n.startswith("."))
             except FileNotFoundError:
                 continue
             for name in names:
                 source = os.path.join(folder, name)
                 size = os.lstat(source).st_size
                 plain = not os.path.islink(source) and os.path.isfile(source)
+                if plain:
+                    # A later part of the round, or one sent back, may show again what an earlier one did.
+                    same = (re.sub(r" \d+(\.\w+)?$", r"\1", name), showing.digest(source))
+                    if same in seen:
+                        continue
+                    seen.add(same)
                 # Text of a kind notes do not show (a script, say) comes in as a note of its own: NAME.py.md.
-                as_note = _as_note(source, name) if plain and not name.lower().endswith(SHOWABLE) else None
+                shows_as_is = name.lower().endswith(showing.MEDIA + (".md",))
+                as_note = _as_note(source, name) if plain and not shows_as_is else None
+                # Too long for a note, or not plain text: it comes in all the same, and the reply says where it is.
+                as_file = as_note is None and name.lower().endswith(showing.TEXT) and not shows_as_is
                 if as_note is not None:
                     name, size = name + ".md", len(as_note.encode("utf-8"))
                 why = ("it is not a plain file" if not plain else
-                       "notes cannot show that kind of file" if not name.lower().endswith(SHOWABLE) else
-                       "it is over 50 MB" if size > SHOW_FILE_LIMIT else
-                       "the round showed more than 200 MB" if total + size > SHOW_RUN_LIMIT else
-                       f"the round showed more than {SHOW_COUNT_LIMIT} files" if count >= SHOW_COUNT_LIMIT else None)
+                       "notes cannot show that kind of file" if as_note is None and not as_file and not shows_as_is else
+                       "it is over 50 MB" if size > showing.FILE_LIMIT else
+                       "the round showed more than 200 MB" if total + size > showing.ROUND_LIMIT else
+                       f"the round showed more than {showing.COUNT_LIMIT} files" if count >= showing.COUNT_LIMIT else None)
                 if why:
                     lines.append(f"- `{name}` was not brought out: {why}.")
                     continue
-                target_dir = self._shown_folder(project, note)
+                target_dir = home
                 for missing in (os.path.dirname(target_dir), target_dir):
                     if not os.path.isdir(missing):
                         os.makedirs(missing)
@@ -549,8 +567,51 @@ class Rounds:
                 else:
                     copy_in(source, os.path.join(target_dir, target))
                 total, count = total + size, count + 1
-                lines.append(f"![[{target}]]")
-        return lines
+                unread = "too long to show in a note" if size > showing.CODE_LIMIT else "not plain text a note can show"
+                lines.append(f"- `{name}` is {unread}: it is `{target}`, in `{self._place_said(target_dir)}/`."
+                             if as_file else f"![[{target}]]")
+        return lines + self._not_shown(parts)
+
+    def _place_said(self, folder):
+        """A folder as the owner knows it: from the top of the notes, or whole when it is outside them."""
+        rel = os.path.relpath(folder, self.tasks)
+        return folder if rel.startswith("..") else rel.replace(os.sep, "/")
+
+    def _not_shown(self, parts):
+        """What the agent tried to show and could not, or made and there was no room for (autoshow.py), a line each:
+        the owner is told of every file they did not get."""
+        try:
+            with open(os.path.join(self.results, (parts or [""])[-1] or "", "not-shown.json"), encoding="utf-8") as f:
+                left = [(str(name), str(why)) for name, why in json.load(f)]
+        except (OSError, ValueError, TypeError):
+            return []
+        # A file's name is the agent's to choose: on one line, and unable to close the code marks around it.
+        plain = lambda text: re.sub(r"[\x00-\x1f`]", " ", text)[:200]
+        lines = [f"- `{plain(name)}` was not shown: {plain(why)}." for name, why in left[:NOT_SHOWN_NAMED]]
+        more = len(left) - NOT_SHOWN_NAMED
+        return lines + ([f"- and {more} more {'were' if more > 1 else 'was'} not shown."] if more > 0 else [])
+
+    def _must_show_said(self, parts):
+        """What the note asked to be shown and never was (`Must show:`, showing.py), for the top of the reply; "" when
+        all of it was. And how many times the round was sent back for it."""
+        folder = os.path.join(self.results, (parts or [""])[-1] or "", "must-show")
+        try:
+            with open(os.path.join(folder, "tries"), encoding="utf-8") as f:
+                tries = int(f.read().strip() or 0)
+        except (OSError, ValueError):
+            tries = 0
+        left = []
+        # A last part that died before its agent started left no word of it: what the one before was sent back for stands.
+        for run, name in [(run, "left") for run in parts[-1:]] + [(run, "again") for run in parts[-2:-1]]:
+            try:
+                with open(os.path.join(self.results, run or "", "must-show", name), encoding="utf-8") as f:
+                    left = [line.partition(": ") for line in f.read().splitlines() if line.strip()]
+                break
+            except OSError:
+                pass
+        after = f", after {tries} more tr{'ies' if tries > 1 else 'y'}" if tries else ""
+        return "\n".join(["> [!warning] Not all you asked for was shown"] * bool(left) + [
+            f"> No `{pattern}` was shown{after}: {why.replace('`', ' ')}." for pattern, _, why in left]), tries
 
     def _canon_only(self, header, project):
         """Whether a run on a folder project is shown its canon/ alone: when the note does not
@@ -957,6 +1018,8 @@ class Rounds:
         runner's last words."""
         stopped = re.findall(r"^Stopped (?:because|as stuck|by the)\b.*$", result.get("report") or "", re.MULTILINE)
         said = stopped[0] if stopped else last_said(self._agent_said(result))
+        if not said and exit_code in (0, PAUSED_EXIT):
+            return "it ended without writing an answer"   # the runner's last words are then of a round that went well
         said = said or re.sub(r"^\[[\d:]+\] ", "", last_said(result.get("log") or ""))
         return said or f"exit {exit_code}, and nothing said"
 
@@ -1157,10 +1220,13 @@ class Rounds:
                     sent_back = int(f.read().strip() or 0)
             except (OSError, ValueError):
                 sent_back = 0
-            restarts = len(parts) - 1 - sent_back
-            facts.append(f"in {len(parts)} parts" + ": " * bool(sent_back or restarts) + ", ".join(
+            sent_to_show = self._must_show_said(parts)[1]
+            restarts = len(parts) - 1 - sent_back - sent_to_show
+            facts.append(f"in {len(parts)} parts" + ": " * bool(sent_back or sent_to_show or restarts) + ", ".join(
                 [f"sent back {sent_back} time{'s' if sent_back != 1 else ''} to fix what the tools' checks still "
-                 "found"] * bool(sent_back) + ["restarting the model between them"] * bool(restarts)))
+                 "found"] * bool(sent_back)
+                + [f"sent back {sent_to_show} time{'s' if sent_to_show != 1 else ''} to show what you asked for"]
+                * bool(sent_to_show) + ["restarting the model between them"] * bool(restarts)))
         if canon:
             facts.append(canon)
         if unthought:
@@ -1174,13 +1240,17 @@ class Rounds:
         lines += [" · ".join(facts), ""]
         if warning:
             lines += [warning, ""]
+        unshown = self._must_show_said(parts)[0]
+        if unshown:
+            lines += [unshown, ""]
+        shown = ["Shown:", "", *files, ""] if files else []
         if not result["report"]:
             # The runner stopped before the agent was started: its last line says why, and the lines before how.
             said = re.sub(r"^\[[\d:]+\] ", "", last_said(result["log"]) or "it left no log")
             lines += [f"> **THE RUN STOPPED BEFORE THE AGENT STARTED (exit {exit_code}):** {said}", "",
                       "> [!quote]- The runner's last lines", "\n".join("> " + l for l in last_lines(result["log"], 15)
                                                                      .splitlines()), ""]
-            return "\n".join(lines)
+            return "\n".join(lines + shown)
         failed = re.search(r"^\*\*(AGENT FAILED|PAUSED).*$", result["report"], re.MULTILINE)
         if result["stopped"]:
             kept = " A build's commits so far are on its branch." if round_ == "build" else ""
@@ -1211,6 +1281,4 @@ class Rounds:
         if found:
             lines += ["**What the tools found:**", "", found.group(1).strip(), ""]
         lines += [result["message"] or "(The agent left no closing message.)", ""]
-        if files:
-            lines += ["Shown:", ""] + [line for line in files] + [""]
-        return "\n".join(lines)
+        return "\n".join(lines + shown)
