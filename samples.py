@@ -434,12 +434,25 @@ def chat_note(ctx):
     return "\n".join(lines) + "\n" + guide("How a chat note works", body + "\n\n" + WAITS_SAID) + "\n" + YOU + "\n\n"
 
 
+# What a note that draws says of ticking several models, and of `Rewrite prompt` (dispatcher/several_models.py).
+SEVERAL = """**Several models.** Tick more than one and each {what} in turn, all from the same seed: two models with
+`Count: 3` make six, three from each, under a heading for each model. The quickest by its benchmark goes first, and
+those with no benchmark last. A line a model cannot use, such as a pose, is left out for that model, and the reply says
+so beside what it made. A model that fails leaves the others to go on. **While it runs**, visor reads the boxes again
+after each model: untick one still to come to drop it, or tick another to add it."""
+REWRITE = ("Ticked: the model chosen as `Prompt writer` in `VISOR.md` rewrites your prompt for each ticked model, in the "
+           "style that model's note asks for under `## Prompt guide`. The reply shows each rewriting. A model whose note "
+           "has no guide gets your own words.")
+REWRITE_SHORT = "your prompt, reworded for each ticked model by the `Prompt writer` in `VISOR.md`"
+
+
 def image(ctx):
     have, about = ctx["image_have"], ctx["image_about"]
     lines = ["Image: ", "Negative: ", ""]
     lines += settings.group("Model", have, None, about) + [""]
     lines += [settings.toggle(settings.BOXED["quality"][0], False, "each model's own full steps, about 21 minutes an "
                               "image on the SDXL models; unticked, 8 steps, about 4 minutes"), ""]
+    lines += [settings.toggle("Rewrite prompt", False, REWRITE_SHORT), ""]
     lines += settings.group("Size", ("1024x1024", "832x1216", "1216x832", "512x768"), None, {
         "1024x1024": "square", "832x1216": "portrait", "1216x832": "landscape",
         "512x768": "portrait, for the SD 1.5 models"}) + [""]
@@ -456,16 +469,18 @@ def image(ctx):
     lines += ["Pose strength: 0.8", ""]
     body = "\n\n".join([
         "**An Image note draws a picture.** Say what to draw after `Image:` on the first line, or below the "
-        "boxes, and what to keep out of it after `Negative:`. Tick one model: with none ticked, the one whose "
-        "model note has `Default` ticked draws it, and with none marked so, the note comes back asking which. "
-        "Tick at most one box in a group; a group with nothing ticked takes its default, and `Size` then "
+        "boxes, and what to keep out of it after `Negative:`. Tick one model or several: with none ticked, the one "
+        "whose model note has `Default` ticked draws it, and with none marked so, the note comes back asking which. "
+        "Tick at most one box in any other group; a group with nothing ticked takes its default, and `Size` then "
         "takes the model's own. Anything between `%%` marks is a comment and is not drawn. " + COPY,
         "| Line | Meaning |\n|---|---|\n"
         "| `Image: <prompt>` | What to draw, with more below if wanted. |\n"
         "| `Negative:` | What to keep out of the picture: `blurry, extra fingers, text`. |\n"
-        "| `Model:` | The image model, from the list below. The default is `" + ctx["default_image"] + "`. |\n"
+        "| `Model:` | The image model or models, from the list below: see \"Several models\". The default is `"
+        + ctx["default_image"] + "`. |\n"
         "| `Size: 832x1216`, `Seed:` | The picture's size; the seed, to draw one again. |\n"
         "| `Full quality`, a box | Ticked: more steps, sharper, and several times slower. |\n"
+        "| `Rewrite prompt`, a box | " + REWRITE + " |\n"
         "| `Count: 150` | That many images from the same prompt, one after another, each from the next seed up "
         "from `Seed:` (a random start when none is given). Each lands in `media/` and the live log as it is "
         "made, with its seed, so any one can be drawn again; drag the note out of `working/` to stop and keep "
@@ -476,13 +491,13 @@ def image(ctx):
         "at 1.5× the size for sharper detail. On a note that already has images (move it back to `inbox/` with "
         "the line added), the existing images are improved and nothing new is drawn; on a fresh note, the "
         "images are drawn and then improved. Each pass takes a few minutes an image. Both redraw with the "
-        "note's model, and work with the SDXL and SD 1.5 models only (the table below says which): a note "
-        "naming another kind with either ticked comes back before anything is drawn. |\n"
+        "note's model, or with several ticked, with the one that drew the image. They work with the SDXL and SD 1.5 "
+        "models only (the table below says which): another kind draws without them, and the reply says so. |\n"
         "| `Pose from:`, `Pose:`, `Pose parts:`, `Pose strength:` | Drawing the figures in a pose: see below. Fill "
         "in at most one of the two pose lines; with both empty, no pose is used. |\n"
         "| `Characters: Mara, Tom` | Draws them as they look: with their LoRAs, or edited in afterwards from their "
         "reference pictures. See \"Characters' looks\" below. |",
-        POSE, LOOKS, MEDIA, DAILY, ctx["images"]])
+        SEVERAL.format(what="draws"), POSE, LOOKS, MEDIA, DAILY, ctx["images"]])
     return "\n".join(lines) + "\n" + guide("How an Image note works", body + "\n\n" + WAITS_SAID)
 
 
@@ -553,11 +568,12 @@ def edit_note(ctx):
         "| Line | Meaning | If left out |\n|---|---|---|\n"
         "| `Edit: <instruction>` | What to change, with more below if wanted. | |\n"
         "| `Negative:` | What the edit must not bring in. | |\n"
-        "| `Model:` | The edit model, from the list below. | The one marked default. |\n"
+        "| `Model:` | The edit model or models, from the list below: see \"Several models\". | The one marked default. |\n"
         "| `Count:` | That many edits, each from the next seed. | 1 |\n"
         "| `Seed:` | Where to start, to make one again. | A random one. |\n"
         "| `Full quality`, a box | Ticked: the model's full steps, without its fast LoRA: better, several times "
         "slower. | Unticked |\n"
+        "| `Rewrite prompt`, a box | " + REWRITE + " | Unticked |\n"
         "| `Characters:` | Characters whose reference pictures the edit goes by, and whose `## Appearance` goes "
         "into the instruction. | |\n"
         "| `Size` | How big the picture made is: full (1 megapixel), half or quarter, every picture it goes by read "
@@ -566,7 +582,7 @@ def edit_note(ctx):
         "a pose can change, and so can what the model takes for a mistake. Lower starts from the picture itself: "
         "its layout, poses and shapes stay, and only its detail is drawn again, for a change of colour or "
         "expression. | 100% |",
-        LOOKS, CPU, MEDIA, DAILY, ctx["edits"]])
+        SEVERAL.format(what="makes its edits"), LOOKS, CPU, MEDIA, DAILY, ctx["edits"]])
     return "Edit: \nNegative: \n\n" + guide("How an Edit note works", body + "\n\n" + WAITS_SAID)
 
 
@@ -589,7 +605,7 @@ def character_set(ctx):
         "the pictures it went by.",
         "| Line | Meaning | If left out |\n|---|---|---|\n"
         "| `Character set: <name>` | Whose pictures. | |\n"
-        "| `Model:` | The edit model. | The one marked default. |\n"
+        "| `Model:` | The edit model, or several: see \"Several models\". | The one marked default. |\n"
         "| `Count:` | How many pictures, up to 48. Raised or lowered while it runs, it makes that many. | 8 |\n"
         "| `Source count:` | How many pictures from `looks/` each one goes by, 1 to 3, drawn at random for "
         "each: their `Reference:` picture first, when they have one. More is truer to them, and each one "
@@ -603,7 +619,7 @@ def character_set(ctx):
         "| `Quality` | As on an Edit note. | fast |\n"
         "| `Variations:` | What each picture asks for, a box each: every ticked one is used. | Visor's dozen, all "
         "ticked. |",
-        LOOKS, CPU, DAILY, ctx["edits"]])
+        SEVERAL.format(what="makes its pictures"), LOOKS, CPU, DAILY, ctx["edits"]])
     return "Character set: \n\n" + guide("How a Character set note works", body + "\n\n" + WAITS_SAID)
 
 
@@ -665,6 +681,7 @@ def motion_note(ctx):
 def video_note(ctx):
     lines = ["Video: ", "From: ", ""]
     lines += settings.group("Model", ctx["video_have"], None, ctx["video_about"]) + [""]
+    lines += [settings.toggle("Rewrite prompt", False, REWRITE_SHORT), ""]
     lines += ["Seconds: 2", "Size: ", "Count: 1", "Negative: ", ""]
     body = "\n\n".join([
         "**A Video note makes a short clip.** Say what happens after `Video:`, or below the top, and put the "
@@ -672,12 +689,14 @@ def video_note(ctx):
         "first frame, so who is there, where and in what style come from it, and the video model makes it move. "
         "`From:` can name a video instead, `From: ![[billy 1 video 1.mp4]]`: the new clip starts on that "
         "video's last frame, so that one shot follows another. With `From:` empty the clip is made from the "
-        "words alone. Tick one model; with none ticked, the one whose note has `Default` ticked makes it. "
+        "words alone. Tick one model or several; with none ticked, the one whose note has `Default` ticked makes it. "
         "Anything between `%%` marks is a comment. " + COPY,
         "| Line | Meaning | If left out |\n|---|---|---|\n"
         "| `Video: <what happens>` | What happens in the clip, with more below if wanted. | |\n"
         "| `From:` | A picture to start from, or a video to follow on from its last frame. | From the words alone. |\n"
-        "| `Model:` | The video model, from the list below. The default is `" + ctx["default_video"] + "`. | |\n"
+        "| `Model:` | The video model or models, from the list below: see \"Several models\". The default is `"
+        + ctx["default_video"] + "`. | |\n"
+        "| `Rewrite prompt`, a box | " + REWRITE + " | Unticked |\n"
         "| `Seconds: 2` | How long the clip is, rounded to the frames the model makes. Each second more takes "
         "longer than the one before. | 2 |\n"
         "| `Size: 832x480` | The clip's size. | The model's own. |\n"
@@ -694,7 +713,7 @@ def video_note(ctx):
         "LTX-Video clip of a few seconds takes the better part of an hour, and a Wan clip of two seconds "
         "several hours. Good as a scheduled or idle job, overnight. A clip cut off part way still shows in the "
         "note how far it got.",
-        MEDIA, DAILY, ctx["videos"]])
+        SEVERAL.format(what="makes its clips"), MEDIA, DAILY, ctx["videos"]])
     return "\n".join(lines) + "\n" + guide("How a Video note works", body + "\n\n" + WAITS_SAID)
 
 

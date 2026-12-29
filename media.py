@@ -298,8 +298,9 @@ def go_on(job):
 
 
 def stopped(job):
-    """Whether a job was told to stop: itself, or the job it is a step of, one or two folders up."""
-    return any(os.path.exists(os.path.join(job, *up, "stop")) for up in ((), ("..",), ("..", "..")))
+    """Whether a job was told to stop: itself, or the job it is a step of, up to three folders up (a hand traced, to
+    improve a picture, by one of the note's models)."""
+    return any(os.path.exists(os.path.join(job, *[".."] * up, "stop")) for up in range(4))
 
 
 def _require(*paths, what):

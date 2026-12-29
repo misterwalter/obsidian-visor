@@ -20,8 +20,7 @@ import prompt_writer
 import settings
 import vision
 
-from dispatcher.notes import (_stamp, copy_in, drop_guide, note_body, parse_header, PICTURES,
-                              prompt_words, split_note, write_file)
+from dispatcher.notes import _stamp, copy_in, note_body, PICTURES, prompt_words, write_file
 
 
 def _ticked(variations):
@@ -105,11 +104,12 @@ class Looks:
                      "Appearance more plainly, or in the model's guide.)*")
         return result["text"], line
 
-    def _ask_writer(self, writer, asked, keep=0):
+    def _ask_writer(self, writer, asked, keep=0, most=400):
         """The prompt writer's answer: at temperature 0, without thinking. It is unloaded straight after, so that the
-        picture's own models have the memory, unless it is asked more at once: keep, in seconds."""
+        picture's own models have the memory, unless it is asked more at once: keep, in seconds. most: the most tokens
+        it may answer with."""
         body = {"model": self.models[writer], "messages": asked, "stream": False, "keep_alive": keep,
-                "options": {"temperature": 0, "num_predict": 400}}
+                "options": {"temperature": 0, "num_predict": most}}
         if self.can_think(writer):
             body["think"] = False
         (reply,) = game.stream(self.ollama, body, self.stop)
@@ -206,10 +206,8 @@ class Looks:
 
     def _media_edit(self, name, header, owner_text, job, earlier=""):
         """Edit a picture by instruction, going by up to two more pictures."""
-        pictures = [p for p in self._attachments(owner_text) if p.lower().endswith(PICTURES)]
-        edit_model = self.media.edit_models.get((header["model"] or self.media.default_edit or "").strip().lower()) or {}
-        appearances, rewritten = [], []
-        for who, character in self._cast_of(header):
+        pictures, cast = [p for p in self._attachments(owner_text) if p.lower().endswith(PICTURES)], self._cast_of(header)
+        for who, character in cast:
             reference = self._reference(who, character)
             if not reference:
                 raise media.MediaError(f"`Characters:` names {who}, who has no reference picture: put pictures of "
@@ -217,21 +215,29 @@ class Looks:
                                        "`Reference:` line.")
             if reference not in pictures:
                 pictures.append(reference)
+        return self._each_model(name, header, job, "edit", "Edited",
+                                lambda turn: self._edit_with(name, turn, header, pictures, cast),
+                                self._instruction(header, owner_text))
+
+    def _edit_with(self, name, turn, header, pictures, cast):
+        """An Edit note's edits by one model: its part of the reply, below the heading (_each_model)."""
+        edit_model, job = self.media.edit_models.get(turn.model) or {}, turn.job
+        appearances, rewritten = [], []
+        for who, character in cast:
             appearance, line = self._appearance(who, character, edit_model.get("guide"))
             if appearance:
                 appearances.append(f"{who}'s appearance: {appearance.rstrip('.')}.")
             if line:
                 rewritten.append(line)
-        options = {"prompt": " ".join([self._instruction(header, owner_text)] + appearances), "model": header["model"],
-                   "count": header["count"], "seed": header["seed"], "quality": header["quality"],
+        options = {"prompt": " ".join([turn.prompt] + appearances), "model": turn.model or None,
+                   "count": header["count"], "seed": turn.seed, "quality": header["quality"],
                    "negative": header["negative"], "size": header["size"], "redraw": header["redraw"]}
         saved, took, log = [], time.time(), self.live_log(name, "edit")
-        model, model_said = self._drawn_by(header["model"], self.media.default_edit, "edit")
+        model, model_said = self._drawn_by(turn.model, self.media.default_edit, "edit")
         livelog.append(log, f"*{time.strftime('%H:%M')}* editing with {model_said}\n")
         result = media.edit(self.media, options, pictures, job, on_image=self._arrived(name, "edit", saved, log, model))
         spec = result["spec"]
-        lines = [f"## Edited, {_stamp()}", "",
-                 f"{model_said} · {spec['steps']} steps" + (" with its fast LoRA" if spec["fast"] else "")
+        lines = [f"{model_said} · {spec['steps']} steps" + (" with its fast LoRA" if spec["fast"] else "")
                  + f" · from {self.link(pictures[0])}"
                  + (f", going by {', '.join(self.link(p) for p in pictures[1:3])}" if len(pictures) > 1 else "")
                  + (f" · seeds {saved[0][1]} to {saved[-1][1]}" if len(saved) > 1 else f" · seed {spec['seed']}")
@@ -242,6 +248,8 @@ class Looks:
                                                              or spec.get("megapixels", 1.0) != 1.0):
             lines += [f"`Size:` and `Redraw:` make no difference to {self.model_link(spec['name'])}, which edits at a "
                       "size of its own and draws every picture again whole.", ""]
+        beside = self._beside(turn, self._negative_unheard(header, spec)).strip()
+        lines += [beside, ""] if beside else []
         lines += [line for r in rewritten for line in (r, "")]
         if len(pictures) > 1 and spec.get("kind") in models.ONE_PICTURE_EDITS:
             lines += [f"{self.model_link(spec['name'])} edits one picture and goes by no others: only "
@@ -257,23 +265,33 @@ class Looks:
         the note's ticked `Variations:`, drawn at random from those this run has used least, going by `Source
         count:` pictures drawn at random for it, their Reference: picture first when they have one. Before each
         picture the note is read again, so a variation ticked, unticked or added, or `Count:` changed, while it
-        runs counts from the next picture on."""
+        runs counts from the next picture on. Each ticked model makes `Count:` of them."""
         who, character = self._character_named(header["round text"], "Character set")
         reference = self._reference(who, character)
         if not reference:
             raise media.MediaError(f"{who} has no reference picture to start from: put pictures of them in "
                                    f"`characters/{who}/{characters.LOOKS_FOLDER}/` and name the best on their "
                                    "`Reference:` line.")
+        if (header["seed"] or "").strip() and not header["seed"].strip().isdigit():
+            raise media.MediaError(f"`Seed: {header['seed'].strip()}` must be a whole number.")
+        lead = (f"They are in `characters/{who}/{characters.LOOKS_FOLDER}/candidates/`. Move the ones that are "
+                f"{self.character_link(who)} into `{characters.LOOKS_FOLDER}/`, and those that are not into "
+                f"`{characters.LOOKS_FOLDER}/rejected/`: the next set, and a LoRA, start from what is in "
+                f"`{characters.LOOKS_FOLDER}/`.")
+        return self._each_model(name, header, job, "edit", f"Candidates for {who}",
+                                lambda turn: self._candidates_with(name, turn, who, character), lead=lead)
+
+    def _candidates_with(self, name, turn, who, character):
+        """A character set's pictures by one model: its part of the reply, below the heading (_each_model). It goes by the
+        note as it is when its turn comes, and then as it is before each picture."""
+        header, job, reference = turn.header, turn.job, self._reference(who, character)
         count = (header["count"] or "8").strip()
         if not count.isdigit() or not 1 <= int(count) <= 48:
             raise media.MediaError("`Count:` must be a whole number from 1 to 48.")
         wanted = (header["source count"] or "1").strip()
         if wanted not in ("1", "2", "3"):
             raise media.MediaError("`Source count:` must be 1, 2 or 3: an edit goes by at most three pictures.")
-        seed = (header["seed"] or "").strip()
-        if seed and not seed.isdigit():
-            raise media.MediaError(f"`Seed: {seed}` must be a whole number.")
-        seed = int(seed) if seed else random.randrange(2**32)
+        seed = int(turn.seed)
         variations = _ticked(header["variations"] if header["variations"] is not None else kinds.VARIATIONS)
         if not variations:
             raise media.MediaError("every variation under `Variations:` is unticked: tick at least one, or add "
@@ -282,8 +300,8 @@ class Looks:
         # Their Reference: picture, when the line names one that is there, goes first in every draw.
         line = characters.named(character, "reference")
         named = line and (os.path.join(folder, line) if os.path.isfile(os.path.join(folder, line)) else self._find(line))
-        single = (self.media.edit_models.get((header["model"] or self.media.default_edit or "").strip().lower())
-                  or {}).get("kind") in models.ONE_PICTURE_EDITS
+        edit_model = self.media.edit_models.get(turn.model) or {}
+        single = edit_model.get("kind") in models.ONE_PICTURE_EDITS
         others = [p for p in pictures if p != named]
         each = 1 if single else min(int(wanted), len(others) + (1 if named else 0))
         draw = random.Random(seed)  # the same Seed: draws the same variations and sources again
@@ -292,14 +310,13 @@ class Looks:
         asked = {"variations": variations, "count": int(count), "changed": False, "stopped": None}
         path = os.path.join(self.folder("working"), name)
         # Their appearance, in every picture's instruction: as the edit model's guide asks for it.
-        edit_model = self.media.edit_models.get((header["model"] or self.media.default_edit or "").strip().lower()) or {}
         appearance, rewritten = self._appearance(who, character, edit_model.get("guide"))
         size = (header["size"] or "full").strip().lower()
         media.edit_scale(size)  # a size it does not know is said before anything is drawn
 
         def plan(n):
             """The nth picture's prompt and pictures, by the note as it is now; None when there are no more."""
-            now = self._character_set_now(path) if n > 1 else None
+            now = self._note_now(path) if n > 1 else None
             if now is not None:
                 ticked = None if now["variations"] is None else _ticked(now["variations"])
                 if ticked == []:
@@ -327,7 +344,7 @@ class Looks:
         for made_folder in (candidates, os.path.join(folder, "rejected")):
             os.makedirs(made_folder, exist_ok=True)
         made, took = [], time.time()
-        model, model_said = self._drawn_by(header["model"], self.media.default_edit, "edit")
+        model, model_said = self._drawn_by(turn.model, self.media.default_edit, "edit")
         livelog.append(self.live_log(name, "character set"), f"*{time.strftime('%H:%M')}* drawing with {model_said}\n")
         def arrived(path, seed, n):
             target, k = None, 1
@@ -340,7 +357,8 @@ class Looks:
             self.made_so_far.append(f"![[{target}]] seed {seed} · {asked_for}")
             livelog.append(self.live_log(name, "character set"),
                            f"*{time.strftime('%H:%M')}* {n}: ![[{target}]] · {asked_for}\n")
-        result = media.edit(self.media, {"model": header["model"], "seed": str(seed), "quality": header["quality"],
+            self._made_in_turn(name, len(made))
+        result = media.edit(self.media, {"model": turn.model or None, "seed": str(seed), "quality": header["quality"],
                                          "negative": header["negative"], "size": size},
                             [], job, on_image=arrived, plan=plan)
         total = len(others) + (1 if named else 0)
@@ -355,8 +373,7 @@ class Looks:
                        "random for it")
             if named:
                 went_by += f", {self.link(named)} (their Reference:) always first"
-        lines = [f"## Candidates for {who}, {_stamp()}", "",
-                 f"{len(made)} pictures, {went_by}" + (f", at {size} size" if size != "full" and not single else "")
+        lines = [f"{len(made)} pictures, {went_by}" + (f", at {size} size" if size != "full" and not single else "")
                  + f" · from {len(asked['variations'])} variations, each drawn at random from the least used so far"
                  f" · with {model_said} · seed {seed} · took {round((time.time() - took) / 60)} minutes",
                  ""]
@@ -374,27 +391,12 @@ class Looks:
                       "a size of its own.", ""]
         if rewritten:
             lines += [rewritten, ""]
-        if header["negative"] and not result["spec"].get("cfg", 1.0) > 1.0:
-            lines += ["`Negative:` has no effect on fast quality, which follows the prompt alone: tick "
-                      "`Quality: full` for it to count, at several times the time.", ""]
-        lines += [f"They are in `characters/{who}/{characters.LOOKS_FOLDER}/candidates/`. Move the ones that are "
-                  f"{self.character_link(who)} into `{characters.LOOKS_FOLDER}/`, and those that are not into "
-                  f"`{characters.LOOKS_FOLDER}/rejected/`: the next set, and a LoRA, start from what is in "
-                  f"`{characters.LOOKS_FOLDER}/`.", ""]
+        beside = self._beside(turn, self._negative_unheard(header, result["spec"])).strip()
+        lines += [beside, ""] if beside else []
         for target, variation, these in zip(made, chosen, sources):
             # What each was asked for and went by: the owner's to judge it by, and to caption a LoRA with.
             lines += [f"![[{target}]]", f"*{variation}* · from {', '.join(self.link(p) for p in these)} · by {model}", ""]
         return "\n".join(lines) + "\n"
-
-    def _character_set_now(self, path):
-        """What a running character set's note says now, or None when it cannot be read just then (being
-        saved, or taken out of working/, which stops the job anyway)."""
-        try:
-            with open(path, encoding="utf-8") as f:
-                # An item added without a box, `- on a boat`, counts as a ticked one, as tidying will write it.
-                return parse_header(drop_guide(split_note(kinds.boxed_lists(f.read()))[0]))
-        except (OSError, UnicodeDecodeError):
-            return None
 
     def _media_train(self, name, header, owner_text, job, earlier=""):
         """Train a LoRA on a character's looks/, and give it to them."""

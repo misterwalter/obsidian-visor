@@ -50,6 +50,10 @@ class MediaJobs:
             earlier = ""  # a daily job draws, reads or traces afresh, and improves nothing from before
         header = parse_header(owner_text)
         kind = header["round"]
+        if header["problems"]:
+            # As for any other note: two boxes ticked where one is meant is asked about, not guessed at.
+            self.hand_back(path, kind, "visor could not read the top of the note: " + " ".join(header["problems"]))
+            return f"handed back {name}: {' '.join(header['problems'])}"
         if self.repeat_run and (header["on repeat"] or "").strip() and kind in kinds.TOLD_ON_REPEAT:
             # What a repeat run is told besides the note: added to the picture's prompt, or the edit's instruction.
             header["round text"] = ", ".join(t for t in ((header["round text"] or "").strip(),
@@ -197,16 +201,12 @@ class MediaJobs:
         prompt = " ".join(t for t in (header["round text"], prompt_words(owner_text)) if t)
         options = {k: header[k] for k in ("model", "size", "count", "steps", "seed", "negative", "quality", "pose strength",
                                           "decoder")}
-        options["prompt"] = prompt
         cast = self._cast_of(header)
-        edit_in, said_of_cast = self._dress(options, cast)
         fix_hands = (header["fix"] or "").strip().lower() in ("hands", "hand", "yes")
         finish = (header["finish"] or "").strip().lower() in ("yes", "true", "on")
         if header["fix"] and not fix_hands:
             raise media.MediaError(f"`Fix: {header['fix']}` is not one visor knows: tick `Fix hands` instead.")
         redecode = (header["redecode"] or "").strip().lower() in ("yes", "true", "on")
-        if fix_hands or finish:
-            media.check_improvable(self.media, options)
         # Improvements asked for on a note that already has images: improve copies of those,
         # and draw nothing new. The originals stay as they are.
         existing = [self._in_media(n) for n in re.findall(r"!\[\[([^\]|]+\.png)(?:\|[^\]]*)?\]\]", earlier)]
@@ -217,7 +217,7 @@ class MediaJobs:
                 raise media.MediaError("`Redecode` decodes the note's pictures again, and this note has none yet.")
             return self._redecode_images(name, options, existing, job)
         if (fix_hands or finish) and existing:
-            return self._improve_images(name, options, existing, job, fix_hands, finish)
+            return self._improve_existing(name, header, options, prompt, cast, existing, earlier, job, fix_hands, finish)
         traced = None
         if header["pose from"]:
             # A photograph to pose from: traced into a skeleton first, which is kept for reuse.
@@ -230,6 +230,26 @@ class MediaJobs:
         elif header["pose"]:
             # The pose skeleton: a file named on the Pose: line, embedded or plain, inside tasks/.
             options["pose"] = self._named_file(header["pose"], "pose")
+        body = self._each_model(name, header, job, "image", "Images", lambda turn: self._draw_with(
+            name, turn, header, options, cast, fix_hands, finish), prompt)
+        if traced:
+            body = body.rstrip() + (f"\n\nTraced from {self.link(photo)}: {traced['people']}. The skeleton is "
+                                    f"{self.link(options['pose'])}, for reuse with `Pose:`.\n")
+        return body
+
+    def _draw_with(self, name, turn, header, options, cast, fix_hands, finish):
+        """An Image note's pictures by one model: its part of the reply, below the heading (_each_model)."""
+        options, job = dict(options, model=turn.model or None, seed=turn.seed, prompt=turn.prompt), turn.job
+        family = (self.media.image_models.get(turn.model) or {}).get("kind")
+        unused = []
+        if family and options.get("pose") and family not in media.POSE_CONTROL:
+            options["pose"] = None
+            unused.append(f"the pose, which only the SDXL and SD 1.5 models take, and this is a {family} one")
+        if family and (fix_hands or finish) and family not in media.IMPROVES:
+            asked = " and ".join(f"`{line}`" for line, on in (("Fix hands", fix_hands), ("Finish", finish)) if on)
+            unused.append(f"{asked}, which only the SDXL and SD 1.5 models take, and this is a {family} one")
+            fix_hands = finish = False
+        edit_in, said_of_cast = self._dress(options, cast)
         took = time.time()
         saved, log = [], self.live_log(name, "image")
         model, model_said = self._drawn_by(options.get("model"), self.media.default_image)
@@ -255,20 +275,35 @@ class MediaJobs:
             shown = "\n".join(f"![[{kept}]] seed {seed} · {model}" for kept, seed in saved)
         else:
             shown = "\n".join(f"![[{kept}]] {model}" for kept, _ in saved)
-        body = (f"## Images, {_stamp()}\n\n{settings}\n\n" + self._timed(result.get("timings"), spec["steps"]) +
-                (f"{said_of_cast}\n\n" if said_of_cast else "") + f"{shown}\n")
+        body = (f"{settings}\n\n" + self._timed(result.get("timings"), spec["steps"])
+                + self._beside(turn, unused + self._negative_unheard(header, spec))
+                + (f"{said_of_cast}\n\n" if said_of_cast else "") + f"{shown}\n")
         saved = [kept for kept, _ in saved]
-        if traced:
-            body += (f"\nTraced from {self.link(photo)}: {traced['people']}. "
-                     f"The skeleton is {self.link(options['pose'])}, for reuse with `Pose:`.\n")
         if fix_hands or finish:
             # A fresh note that asks for improvements too: improve what was just drawn.
             fresh = [os.path.join(self.media_home(name), s) for s in saved]
-            body += "\n" + self._improve_images(name, options, fresh, os.path.join(job, "improve"), fix_hands, finish)
+            # (these folders' names are short for the socket in them: _each_model)
+            body += "\n" + self._improve_images(name, options, fresh, os.path.join(job, "fix"), fix_hands, finish)
         if edit_in:
             body += "\n" + self._edit_in(name, [os.path.join(self.media_home(name), s) for s in saved], edit_in,
-                                          header, os.path.join(job, "cast"))
+                                          header, os.path.join(job, "add"))
         return body
+
+    @staticmethod
+    def _beside(turn, unused=()):
+        """What a model's part of the reply says above what it made: what became of the prompt (`Rewrite prompt`), and
+        what the note asks for that this model cannot use, so that it was left out. Each with a blank line after it."""
+        said = [turn.said] if turn.said else []
+        said += [f"**Left out, as this model cannot use it:** {'; '.join(unused)}."] if unused else []
+        return "".join(f"{line}\n\n" for line in said)
+
+    @staticmethod
+    def _negative_unheard(header, spec):
+        """`Negative:` among what a model could not use, when it ran at a CFG of 1: it then goes by the prompt alone."""
+        if not (header["negative"] or "").strip() or spec.get("cfg") is None or spec["cfg"] > 1:
+            return []
+        return ["`Negative:`, which counts for nothing at a CFG of 1, as "
+                + ("in fast mode (`Full quality` has it count)" if spec.get("fast") else "this model runs")]
 
     def _latent_kept(self, name, saved):
         """What a drawing job does with each picture's latent as it comes, once the picture itself is kept (saved
@@ -341,8 +376,18 @@ class MediaJobs:
         following on from the video there (from its last frame); from nothing, when there is neither."""
         prompt = " ".join(t for t in (header["round text"], prompt_words(owner_text)) if t)
         start = self._named_file(header["from"], "from") if (header["from"] or "").strip() else None
-        options = dict({k: header[k] for k in ("model", "size", "seconds", "count", "seed", "steps", "negative")},
-                       prompt=prompt)
+        last = []
+        body = self._each_model(name, header, job, "video", "Video",
+                                lambda turn: self._film_with(name, turn, header, start, last), prompt)
+        return (body.rstrip() + "\n\nTo follow on from a clip, start a new Video note "
+                f"with `From: ![[{last[-1]}]]`: it starts where this one ends.\n")
+
+    def _film_with(self, name, turn, header, start, last):
+        """A Video note's clips by one model: its part of the reply, below the heading (_each_model). last: given the
+        name of the last clip it made."""
+        job = turn.job
+        options = dict({k: header[k] for k in ("size", "seconds", "count", "steps", "negative")}, model=turn.model or None,
+                       seed=turn.seed, prompt=turn.prompt)
         saved, log, took = [], self.live_log(name, "video"), time.time()
         model, model_said = self._drawn_by(options.get("model"), self.media.default_video, "video")
         livelog.append(log, f"*{time.strftime('%H:%M')}* making it with {model_said}\n")
@@ -361,8 +406,8 @@ class MediaJobs:
                 + f" · took {round((time.time() - took) / 60)} minutes")
         shown = "\n".join(f"![[{kept}]]" + (f" seed {seed} ·" if len(saved) > 1 else "") + f" {model}"
                           for kept, seed in saved)
-        return (f"## Video, {_stamp()}\n\n{said}\n\n{shown}\n\nTo follow on from a clip, start a new Video note "
-                f"with `From: ![[{saved[-1][0]}]]`: it starts where this one ends.\n")
+        last.append(saved[-1][0])
+        return f"{said}\n\n{self._beside(turn, self._negative_unheard(header, spec))}{shown}\n"
 
     def _redecode_images(self, name, options, images, job):
         """The note's pictures decoded again with the server's full decoder, from the latents kept when they were
@@ -400,6 +445,46 @@ class MediaJobs:
             lines += [f"From {self.link(source)}:", "", f"![[{saved}]]", ""]
         return "\n".join(lines)
 
+    def _improve_existing(self, name, header, options, prompt, cast, images, earlier, job, fix_hands, finish):
+        """Fix hands and Finish on the pictures a note already has. With one model ticked, that one improves them all.
+        With several, each picture is improved by the model that drew it, as they are their pictures; one drawn by a
+        model that cannot is left, and said."""
+        ticked = self._models_ticked(header) or [self._media_models("image")[1]]
+        if len(ticked) == 1:
+            media.check_improvable(self.media, dict(options, model=ticked[0] or None, prompt=prompt))
+            by_model = {ticked[0]: images}
+        else:
+            by_model = {}
+            for image in images:
+                by_model.setdefault(self._drew(name, image, earlier), []).append(image)
+        able = media.improvers(self.media.image_models)
+        left = [f"{self.link(image)} is as it was: " + (f"{self.model_link(model)}, which drew it, takes neither "
+                                                        "`Fix hands` nor `Finish`." if model else "nothing says which model drew it.")
+                for model, those in by_model.items() if model not in able for image in those]
+        by_model = {model: those for model, those in by_model.items() if model in able}
+        if not by_model:
+            raise media.MediaError("`Fix hands` and `Finish` work with the SDXL and SD 1.5 models"
+                                   + (f" ({', '.join(f'`{n}`' for n in able)} on this server)" if able else "")
+                                   + ", and none of the note's pictures is known to be by one. Tick one of those models "
+                                   "alone to have it improve them all.")
+        prompts, parts = self._prompts_for(name, header, "image", list(by_model), prompt), []
+        for n, (model, those) in enumerate(by_model.items(), start=1):
+            opts = dict(options, model=model or None, prompt=prompts[model][0])
+            self._dress(opts, cast)
+            parts.append(self._improve_images(name, opts, those, os.path.join(job, f"i{n}"), fix_hands, finish).strip())
+        return "\n\n".join(parts + left) + "\n"
+
+    def _drew(self, name, image, earlier):
+        """The model that drew a picture of a note: by the facts kept with its latent, else by the link beside it in the
+        note; "" when neither says."""
+        picture, known = os.path.basename(image), self.media.image_models
+        facts = latents.find(self.state_dir, name, picture)[1] or {}
+        if facts.get("model") in known:
+            return facts["model"]
+        beside = re.search(rf"!\[\[(?:[^\]|]*/)?{re.escape(picture)}(?:\|[^\]]*)?\]\](.*)$", earlier, re.MULTILINE)
+        named = [settings.named(f"[[{n}]]").lower() for n in re.findall(WIKILINK, beside.group(1))] if beside else []
+        return next((n for n in named if n in known), "")
+
     def _improve_images(self, name, options, images, job, fix_hands, finish):
         """Improved copies of images, kept beside the originals as `<note> improved <n>.png`: each kept,
         and said in the live log and STATUS.md, as it is done."""
@@ -436,7 +521,8 @@ class MediaJobs:
         livelog.append(log, f"*{time.strftime('%H:%M')}* {said}" + (f": {shown}" if shown else "") + "\n")
         state = self.load_state(name)
         if state.get("running"):
-            state["running"]["doing"] = f"{state['running']['round']} job, {said[0].lower()}{said[1:]}"
+            turn = f"{self._turn_at}: " if getattr(self, "_turn_at", None) else ""  # which of several models is at it
+            state["running"]["doing"] = f"{state['running']['round']} job, {turn}{said[0].lower()}{said[1:]}"
             self.save_state(state)
             self._upkeep(self.write_status)
 
@@ -482,6 +568,7 @@ class MediaJobs:
             self.made_so_far.append(f"![[{kept}]] seed {seed}" + (f" · {model}" if model else ""))
             livelog.append(log, f"*{time.strftime('%H:%M')}* {kind} {n}, seed {seed}"
                                 + (f", by {model}" if model else "") + f": ![[{kept}]]\n")
+            self._made_in_turn(name, len(saved))
         return arrived
 
     def _drawn_by(self, asked, default, kind="image", line="model"):
@@ -489,9 +576,11 @@ class MediaJobs:
         picture's line; for the section's own line, the same, and when the note named none on its line, that it is
         the default for its kind). asked: the line as the job reads it, which tidying may have filled in with the
         default; whether the owner named one is what the note said before that (named_in_note)."""
-        link = self.model_link((asked or default or "").strip().lower())
+        name = (asked or default or "").strip().lower()
+        link = self.model_link(name)
         named = getattr(self, "named_in_note", {}).get(line, asked)
-        return link, link if (named or "").strip() else f"{link} (the default {kind} model: the note named none)"
+        # (one ticked while the job ran is no default either)
+        return link, link if (named or "").strip() or name != (default or "").strip().lower() else f"{link} (the default {kind} model: the note named none)"
 
     def _media_motion(self, name, header, owner_text, job, earlier=""):
         """A video traced into a skeleton per frame: a video of the skeletons, and their points."""

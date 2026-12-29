@@ -1604,9 +1604,13 @@ class DispatchTest(unittest.TestCase):
         self.assertIn(f"What it made before then:\n\n![[pic image 1.png]] seed 7 · {ANIME}\n![[pic image 2.png]] seed 8 · "
                       f"{ANIME}\n![[pic unfinished 1.jpg|512]]\n**Unfinished:** image 3", note)
 
-    def test_fix_hands_with_a_model_it_does_not_work_with_comes_back_before_anything_is_drawn(self):
+    def test_fix_hands_on_pictures_there_already_with_a_model_it_does_not_work_with_comes_back(self):
         self.give_image_models("anime-xl", "chroma")
-        self.note("inbox", "pic.md", "Image: a lighthouse at dusk\nModel: chroma\n- [x] Fix hands\n")
+        os.makedirs(os.path.join(self.tasks, "media", "pic"))
+        with open(os.path.join(self.tasks, "media", "pic", "pic image 1.png"), "wb") as f:
+            f.write(b"original")
+        self.note("inbox", "pic.md", "Image: a lighthouse at dusk\nModel: chroma\n- [x] Fix hands\n\n---\n\n"
+                  "## Images, earlier\n\n![[pic image 1.png]]\n")
         with mock.patch.object(dispatch.media, "generate", side_effect=AssertionError("must not draw")):
             self.d.once()
         note = self.read("output", "pic.md")
@@ -2304,7 +2308,7 @@ class DispatchTest(unittest.TestCase):
         self.note("inbox", "pic.md", "Image: a fox\n")
         def slow(settings, options, job, **_):
             self.cancelled()
-            self.assertTrue(os.path.exists(os.path.join(job, "stop")), "its tool is told")
+            self.assertTrue(dispatch.media.stopped(job), "its tool is told")
             raise dispatch.media.Stopped("stopped")
         with mock.patch.object(dispatch.media, "generate", slow):
             self.d.once()
@@ -2450,7 +2454,7 @@ class DispatchTest(unittest.TestCase):
         def slow_generate(settings, options, job, on_progress=None, on_image=None, on_unfinished=None, on_ready=None,
                  on_latent=None):
             for _ in range(100):
-                if os.path.exists(os.path.join(job, "stop")):
+                if dispatch.media.stopped(job):
                     raise dispatch.media.Stopped("stopped")
                 time.sleep(0.1)
             raise AssertionError("never stopped")

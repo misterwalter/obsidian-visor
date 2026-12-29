@@ -18,7 +18,8 @@ When visor takes a note it tidies the top of it in place (tidy):
 - a line that chooses a model (`Model:`, `Edit model:`, `Decoder:`) is a group of boxes, one for each model of its
   kind that visor has, each a link to the model's note, the one the note names ticked. A line that names a
   model visor does not know is left as written, so that it can be told. With none ticked, the line stands at
-  what it stands at when left out: the default of its kind;
+  what it stands at when left out: the default of its kind. On an Image, Edit, Video or Character set note several
+  may be ticked, and each makes what the note asks for (Line.several, dispatcher/several_models.py);
 - a list (a Character set's `Variations:`) is a line with a box under it for each item, every
   ticked one counting. It is added with its own items, all ticked, below the other lines, and
   added again in place of one that lists nothing at all.
@@ -39,7 +40,7 @@ MEDIA_ROUNDS = ("transcribe", "speak", "image", "skeleton", "edit", "character s
                 "motion", "video")
 
 
-class Line(collections.namedtuple("Line", "name default when given box models", defaults=(None,))):
+class Line(collections.namedtuple("Line", "name default when given box models several", defaults=(None, False))):
     """One line a kind reads, and all there is to know of it:
     - name, as written in a note;
     - default, what it is added as when the note leaves it out ("" for an empty line); for a list,
@@ -49,15 +50,16 @@ class Line(collections.namedtuple("Line", "name default when given box models", 
       is (`Chat:`, `Project:` on a Plan), or visor's own record (`Last run:`);
     - box: shown as one box, ticked or not, once it says which (`- [x] Web`, `- [ ] Full quality`);
     - models: the kind of model it chooses (models.KINDS: language, image, edit, video, decoder), shown as a
-      group of boxes, a link to each of that kind's notes (tidy)."""
+      group of boxes, a link to each of that kind's notes (tidy);
+    - several: whether more than one of those may be ticked, each then doing the whole job in turn."""
 
     @property
     def key(self):
         return self.name.lower()
 
 
-def line(name, default="", when=None, given=False, box=False, models=None):
-    return Line(name, default, when, given, box, models)
+def line(name, default="", when=None, given=False, box=False, models=None, several=False):
+    return Line(name, default, when, given, box, models, several)
 
 
 def is_list(l):
@@ -117,6 +119,8 @@ BRANCH = line("Branch", when=repository)
 CANON_ONLY = line("Canon only", "yes", when=folder, box=True)
 WEB = line("Web", box=True)
 QUALITY = line("Quality", "fast", box=True)
+# The note's prompt as VISOR.md's Prompt writer rewrites it for the prompt guide of the model that draws it.
+REWRITE = line("Rewrite prompt", "no", box=True)
 
 LINES = {
     "analysis": agent("analysis", BRANCH, CANON_ONLY),
@@ -138,15 +142,15 @@ LINES = {
                     line("Model", models="language"), line("Tests")],
     "new character": [line("New character", given=True), line("Model", models="language"), line("Thinking"), line("Image"),
                       QUALITY, line("Speak"), WEB, line("LAN"), line("Loopback"), line("Chan"), line("LoRA")],
-    "image": [line("Image", given=True), line("Model", models="image"), line("Decoder", models="decoder"), QUALITY,
-              line("Size"), line("Count", "1"),
+    "image": [line("Image", given=True), line("Model", models="image", several=True), line("Decoder", models="decoder"),
+              QUALITY, REWRITE, line("Size"), line("Count", "1"),
               line("Seed"), line("Steps"), line("Negative"), line("Pose"), line("Pose from"),
               line("Pose parts", "body"), line("Pose strength", "0.8"), line("Fix", box=True), line("Finish", "no", box=True),
               line("Redecode", "no", box=True), line("Characters")],
-    "edit": [line("Edit", given=True), line("Negative"), line("Model", models="edit"), line("Count", "1"), line("Seed"),
-             QUALITY, line("Size", "full"), line("Redraw", "100%"), line("Characters")],
-    "character set": [line("Character set", given=True), line("Negative"), line("Model", models="edit"), line("Count", "8"),
-                      line("Source count", "1"), line("Size", "full"), line("Seed"), QUALITY,
+    "edit": [line("Edit", given=True), line("Negative"), line("Model", models="edit", several=True), line("Count", "1"),
+             line("Seed"), QUALITY, REWRITE, line("Size", "full"), line("Redraw", "100%"), line("Characters")],
+    "character set": [line("Character set", given=True), line("Negative"), line("Model", models="edit", several=True),
+                      line("Count", "8"), line("Source count", "1"), line("Size", "full"), line("Seed"), QUALITY,
                       line("Variations", VARIATIONS)],
     "train": [line("Train", given=True), line("Model", models="image"), line("Steps", "600"), line("Rank", "16"),
               line("Size")],
@@ -154,8 +158,8 @@ LINES = {
                     line("Edit model", models="edit"),
                     line("Rounds", "3"), line("Count", "4"), line("Seed"), QUALITY,
                     line("Characters")],
-    "video": [line("Video", given=True), line("From"), line("Model", models="video"), line("Seconds", "2"), line("Size"),
-              line("Count", "1"), line("Seed"), line("Steps"), line("Negative")],
+    "video": [line("Video", given=True), line("From"), line("Model", models="video", several=True), REWRITE,
+              line("Seconds", "2"), line("Size"), line("Count", "1"), line("Seed"), line("Steps"), line("Negative")],
     "motion": [line("Motion", given=True), line("Frames per second", "8"), line("Pose parts", "body")],
     "skeleton": [line("Skeleton", given=True), line("Pose parts", "body")],
     "speak": [line("Speak", given=True), line("Voice", "af_heart"), line("Speed", "1.0"), line("Language")],
@@ -191,6 +195,16 @@ KEYS = tuple(dict.fromkeys(l.key for lines in LINES.values() for l in lines if l
 # The lines read as lists: every ticked box under them, not the one choice of a group (dispatcher/notes.py).
 LISTS = tuple(dict.fromkeys(l.key for lines in LINES.values() for l in lines if is_list(l)))
 WORDS = KEYS + ROUNDS + MEDIA_ROUNDS
+
+
+def takes_several(kind, key="model"):
+    """Whether a kind of note may have several models ticked under this line, each to do its job in turn."""
+    return any(l.several for l in LINES.get(kind, ()) if l.key == key)
+
+
+def names_listed(value):
+    """The models a typed `Model:` line lists, `pony, [[aom3]]`: their names, each once."""
+    return list(dict.fromkeys(n for n in (part.strip() for part in settings.named(value or "").split(",")) if n))
 
 
 def lines(kind, ctx=None):
@@ -319,15 +333,16 @@ def model_group(l, options, written="", default=""):
     """The rows of a line that chooses a model, as a group of boxes, one for each model of its kind, each a link to the
     model's note, the one the line names ticked (or, when it names none, the default). options: {name: link}. None
     when visor knows no model of that kind, or the line names one it does not know (left as written, so that it can
-    be told so)."""
+    be told so). A line that takes several may list them, `pony, aom3`: each is ticked."""
     if not options:
         return None
     names = {name.lower(): name for name in options}
     named = settings.named(written or "").strip().lower()
-    if named and named not in names:
+    listed = [n.lower() for n in names_listed(named)] if l.several and named not in names else [named] if named else []
+    if any(name not in names for name in listed):
         return None
-    chosen = named or settings.named(default or "").strip().lower()
-    return [f"{l.name}:"] + [f"- [{'x' if name.lower() == chosen else ' '}] {options[name]}" for name in sorted(options)]
+    chosen = listed or [settings.named(default or "").strip().lower()]
+    return [f"{l.name}:"] + [f"- [{'x' if name.lower() in chosen else ' '}] {options[name]}" for name in sorted(options)]
 
 
 def tidy(text, kind, ctx=None):

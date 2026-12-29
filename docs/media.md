@@ -30,8 +30,8 @@ models, and the job's scratch folder (`~/.local/state/visor/media/<job>/`).
   note's `SDXL:` line decodes it (`models.DECODES_AS`). It takes no pose and no
   fast add-on.
   `Fix hands` and `Finish` are built on the one-checkpoint path (`KSampler`), so
-  they work with the SDXL and SD 1.5 families only (`models.IMPROVES`); a note
-  naming another with either ticked comes back before anything is drawn.
+  they work with the SDXL and SD 1.5 families only (`models.IMPROVES`); another
+  model draws without them, and the reply says so.
   ComfyUI runs with `--preview-method auto`, and visor listens on its websocket
   for how far each picture has got and a preview of it: a job cut off part way
   (stopped, or ComfyUI failing) writes what it made into the note,
@@ -100,6 +100,33 @@ models, and the job's scratch folder (`~/.local/state/visor/media/<job>/`).
   full decoder, in seconds and with no sampling, into `<note> decoded <n>.png`
   beside the original; one whose latent is gone is said. The improve graphs'
   encode node is named `encode`, so the timing line tells how long encoding took.
+- **Several models** (`dispatcher/several_models.py`). An Image, Edit, Video or
+  Character set note may have more than one model ticked (`Line.several` in
+  `kinds.py`), or listed, `Model: pony, aom3`. Each makes the whole note in turn,
+  `Count:` of its own, all from one start seed chosen as the job begins, and has a
+  heading of its own in the reply. Every other kind of note takes one, and comes
+  back asking when it has two.
+  - The order is the quickest first, by the seconds each took in its latest
+    benchmark in the note's mode (`_picture_pace`), then those with no benchmark, in
+    the note's order. A record that cannot be read counts as none.
+  - The note's boxes are read again after each model: one unticked before its turn
+    is dropped, and one ticked is added. A Character set also goes by its
+    `Variations:` and `Count:` as they are then.
+  - A model that fails (not downloaded, or ComfyUI stopped) is said under its
+    heading, with what it made before then, and the next goes on. The note comes
+    back as failed only when every model did.
+  - What a model cannot use is left out for that model and said above what it made:
+    a pose, `Fix hands` or `Finish` on a family that does not take them, and
+    `Negative:` at a CFG of 1. This is so with one model ticked too.
+  - `Fix hands` and `Finish` on a note that already has images: with several ticked,
+    each image is improved by the model that drew it (the facts kept with its
+    latent, else the link beside it in the note); with one, by that one.
+- **`Rewrite prompt`**, a box on Image, Edit and Video notes: the Prompt writer in
+  `VISOR.md` rewrites the note's prompt for each ticked model's `## Prompt guide`
+  (`prompt_writer.rewrite_prompt`, as the benchmarks do), before anything is drawn,
+  so that the writer loads once. The reply shows each rewriting, with any words it
+  may have dropped. With no writer, no guide, or an answer that cannot be used, the
+  prompt goes in as written, and the reply says why.
 - A line that chooses a model (`Model:`, `Image model:`, `Edit model:`,
   `Decoder:`) is written by tidying as a group of boxes, one for each model of
   that kind, each a link to the model's note; the one the note named, or the

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A character's appearance, rewritten for an image or edit model's prompt.
+"""A character's appearance, or a whole prompt, rewritten for the model that draws it.
 
 A character's note says how they look in the owner's words (`## Appearance`), and an image
 or edit model's note may say how that model takes a prompt (`## Prompt guide`): tags or
@@ -7,8 +7,9 @@ sentences, in what order. Wherever visor adds a character's appearance to a prom
 the model chosen as Prompt writer in VISOR.md rewrites it in the style the guide asks for, so
 that a tag model is given tags and a prose model sentences, whichever the owner wrote. Visor
 knows nothing of the models themselves: it goes by the owner's notes alone. With no writer
-chosen, or no guide, the appearance goes in as written. The owner's own prompt is never
-rewritten.
+chosen, or no guide, the appearance goes in as written. The owner's own prompt is rewritten
+only where they ask for it: `Rewrite prompt` on a note (dispatcher/several_models.py), and the
+benchmarks (rewrite_prompt).
 
 Small models rewrite faithfully but not perfectly (tested 2026-11 on Qwen 3.5 9B and 4B, and
 others): copying the guide's own prefix or examples into the character, now and then dropping a
@@ -99,7 +100,7 @@ def rewrite(ask, guide, appearance):
     return {"text": answer, "dropped": dropped(answer, appearance), "problem": None}
 
 
-# ── A whole prompt, rewritten (the image benchmark compares it with the prompt as written) ──
+# ── A whole prompt, rewritten (`Rewrite prompt` on a note; the benchmarks compare it with the prompt as written) ──
 
 PROMPT_INSTRUCTION = (
     "You rewrite a prompt for an image model, in the style the owner describes for that model: tags or sentences, "

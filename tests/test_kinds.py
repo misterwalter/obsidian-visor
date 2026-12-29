@@ -19,7 +19,7 @@ class KindsTest(unittest.TestCase):
         note = "Image: a fox in snow\nProject: game\nQuality: full\n\nRain, wide shot.\n"
         tidied = kinds.tidy(note, "image")
         self.assertEqual(tidied, "Image: a fox in snow\nUNUSED Project: game\n- [x] Full quality\n\n"
-                                 "Model:\nDecoder:\nSize:\nCount: 1\nSeed:\nSteps:\nNegative:\nPose:\nPose from:\nPose parts: body\n"
+                                 "Model:\nDecoder:\n- [ ] Rewrite prompt\n\nSize:\nCount: 1\nSeed:\nSteps:\nNegative:\nPose:\nPose from:\nPose parts: body\n"
                                  "Pose strength: 0.8\n- [ ] Fix hands\n- [ ] Finish\n- [ ] Redecode\n\nCharacters:\nRetain Logs (days):\nRepeat: no\nOn repeat:\n\n"
                                  "Rain, wide shot.\n")
         self.assertEqual(kinds.tidy(tidied, "image"), tidied, "a tidy note stays as it is")
@@ -52,6 +52,22 @@ class KindsTest(unittest.TestCase):
         (model,) = [e for e in entries if e["key"] == "model"]
         self.assertEqual(len(model["boxes"]), 2, "the models alone: Fix hands is still its own box")
         self.assertIn("\n\n- [x] Fix hands\n", beside)
+
+    def test_a_line_that_takes_several_models_keeps_them_all_ticked_and_ticks_each_one_it_lists(self):
+        ctx = {"models": {"image": {n: f"[[models/{n}|{n}]]" for n in ("anime", "photo", "slow")}}}
+        both = "Model:\n- [x] [[models/anime|anime]]\n- [x] [[models/photo|photo]]\n- [ ] [[models/slow|slow]]\n"
+        for written in ("photo, anime", "[[models/photo|photo]], [[anime]]", "Photo,anime,"):
+            self.assertIn(both, kinds.tidy(f"Image: a fox\nModel: {written}\n\nRain.\n", "image", ctx), written)
+        self.assertIn(both, kinds.tidy(f"Image: a fox\n{both}\nRain.\n", "image", ctx))
+        self.assertIn("\nModel: photo, nonesuch\n", kinds.tidy("Image: a fox\nModel: photo, nonesuch\n\nRain.\n", "image", ctx))
+        self.assertIn("\nModel: photo, anime\n", kinds.tidy("Train: Mara\nModel: photo, anime\n\n", "train", ctx),
+                      "a LoRA is trained on one")
+        for kind, top in (("image", "Image: a fox\n"), ("train", "Train: Mara\n"), ("scene image", "Scene image: a quay\n")):
+            header = notes.parse_header(top + both + "\nRain.\n")
+            self.assertEqual((header["models"], bool(header["problems"])),
+                             (["anime", "photo"], False) if kind == "image" else ([], True), kind)
+        self.assertEqual(notes.parse_header("Image: a fox\nModel: photo, nonesuch\n")["models"], ["photo", "nonesuch"])
+        self.assertEqual(notes.parse_header("Image: a fox\nModel:\n")["models"], [])
 
     def test_an_unused_line_still_belongs_to_the_top_and_is_passed_over(self):
         tidied = "Image: a fox\nUNUSED Project: game\nQuality: full\n\nRain.\n"

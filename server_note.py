@@ -300,8 +300,9 @@ def render(said, version, health, models, problems=(), reading=({}, {}, ()), net
     lines += settings.group("Reviewer", list(models), said["reviewer"]) + [""]
     lines += ["The model that rewrites a character's appearance into the style an image or edit model's `Prompt "
               "guide:` asks for, wherever visor adds it to a prompt: once for each character and model, kept until "
-              "either changes, and shown in the reply the first time. With `none`, or for a model with no guide, "
-              "the appearance goes in as written. A small one does: 4B or more, which wrote faithfully when tested.",
+              "either changes, and shown in the reply the first time. It also rewrites the whole prompt of an Image, Edit "
+              "or Video note that ticks `Rewrite prompt`. With `none`, or for a model with no guide, "
+              "both go in as written. A small one does: 4B or more, which wrote faithfully when tested.",
               ""]
     lines += settings.group("Prompt writer", [NO_WRITER] + list(models), said.get("prompt_writer") or NO_WRITER,
                             {NO_WRITER: "appearances go in as written"}) + [""]
