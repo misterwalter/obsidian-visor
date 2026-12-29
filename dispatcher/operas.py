@@ -34,7 +34,7 @@ import notefiles
 import opera
 import runs
 
-from dispatcher.notes import (_stamp, CANCELLED, copy_in, HARNESS, HERE, IDLE, move, slug, split_note, THINKING, unflagged,
+from dispatcher.notes import (_stamp, CANCELLED, copy_in, HARNESS, HERE, IDLE, move, slug, split_note, unflagged,
                               write_file)
 
 ENGINE = os.path.join(HERE, "opera_engine.py")
@@ -141,12 +141,8 @@ class Operas:
         if os.path.exists(folder):
             problems.insert(0, f"there is already a game called `{name}`, in `opera/{name}/`. Give this note a "
                                "name of its own and move it back to `inbox/`.")
-        if not problems:
-            for who in setup["characters"]:
-                model = (self.sync_character(who, settled_only=False)[0].get("model") or "").lower()
-                if model not in self.models:
-                    problems.append(f"{who}'s model, `{model or 'none'}`, is not a language model visor knows: "
-                                    f"choose one in their own note.")
+        if not problems and not self.default_model:
+            problems.append("visor knows no language model yet, for the characters to play on.")
         if not problems and not os.path.exists(self.opera_python):
             venv = media._venv_root(self.opera_python)
             problems.append(f"the game's rules engine is not installed on this server. Run `install.sh` there, "
@@ -482,7 +478,7 @@ class Operas:
         first: a model loaded once does all its characters' answers."""
         def model_of(power):
             try:
-                return (self.sync_character(state["players"][power], settled_only=False)[0].get("model") or "").lower()
+                return self._model_of_character(self.sync_character(state["players"][power], settled_only=False)[0])
             except OSError:
                 return ""
         if state["press"] == "open":
@@ -738,9 +734,9 @@ class Operas:
         in the same conversation as all their turns this game; or the last, looking back on the game as it ends."""
         who = state["players"][power]
         character = self.sync_character(who, settled_only=False)[0]
-        model = (character.get("model") or "").lower()
-        if model not in self.models:
-            raise game.GameError(f"{who}'s model, `{model or 'none'}`, is not one visor knows")
+        model = self._model_of_character(character)
+        if not model:
+            raise game.GameError("visor knows no language model")
         if not state.get("map"):
             state["map"] = self._engine(name, "map")
         state["last_model"] = model
@@ -756,9 +752,10 @@ class Operas:
         dest = self._opera_self(name, who, character)
         cmd = [self.runner, "-", task, self.models[model], HARNESS, "--opera", folder, "--keep", keep,
                "--character", dest, "--live-log", turn_log]
-        thinking = THINKING.get((character.get("thinking") or "no").lower())
-        if thinking and self.can_think(model):
+        thinking, unthought = self._thinking(character.get("thinking"), model)
+        if thinking:
             cmd += ["--thinking", thinking]
+        state.setdefault("unthought", {})[power] = unthought   # said on the game's page
         session = self._opera_session_of(name, who)
         if os.path.isfile(session):
             cmd += ["--carry", session]

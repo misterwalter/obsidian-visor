@@ -166,16 +166,16 @@ def _rows(ctx, *extra, project_row=None):
             project_row or f"| `Project: <name>` | Which project. Visor knows: {ctx['project_list']}. | The note comes "
             "back to you with an error. |"]
     rows += list(extra)
-    rows += ["| `Model: <model>` | Which model does the work: one from the list below. | The character's own, "
-             "with `Character:`; else the project's own setting, else the default model in `VISOR.md`. |",
+    rows += ["| `Model: <model>` | Which model does the work: one from the list below. | The one ticked for the "
+             "character, with `Character:`; else the project's own setting, else the default model in `VISOR.md`. |",
              "| `Character: <name>` | A character from `characters/` does the work, as themselves, with their own "
              "memory: what they remember, the scripts on their bench, their journal, the chats and games they were "
              "in. They keep it as they go, and the reply says what they added. What they learn while reading your "
              "sources (`Browse:`) or on a private project is tagged so, and kept from runs that have neither. | "
              "Nobody in particular: the agent remembers nothing from run to run. |",
              "| `Thinking: yes` or `no`, or `low`, `medium`, `high` | Whether the model thinks before it answers, and "
-             "how hard. Its thinking appears in the live log. Slower. Only for a model whose note has "
-             "`Thinks` ticked. | The project's own setting, else no thinking. |",
+             "how hard. Its thinking appears in the live log. Slower. A model whose note does not have `Thinks` "
+             "ticked is not asked to, and the reply says so. | The project's own setting, else no thinking. |",
              "| `Web: yes` or `no` | Whether the model may use the internet in this run. Everything it fetches goes "
              "through the VPN, and the reply says where it went. With the VPN down, the note comes back to you "
              "unrun; with no VPN installed, likewise, unless `VISOR.md` allows web traffic without one. | The "
@@ -350,7 +350,8 @@ def new_character(ctx):
         "them tell you. It is off until you tick it.",
         "| Line | Meaning | If left out |\n|---|---|---|\n"
         "| `New character: <name>` | Their name: letters, digits and spaces. | |\n"
-        "| `Model`, as boxes | The language model that plays them. | The default model. |\n"
+        "| `Model`, as boxes | The language model that plays them. | The default model in `VISOR.md`, whichever "
+        "that is at the time: change it there, and every character without a model of their own changes with it. |\n"
         "| `Image`, as boxes | Whether they may draw, and with which image model. | They may not draw. |\n"
         "| `Speak: <voice>` | The voice their turns are read aloud in, such as `bf_emma`, or a blend of several, `(25 af_heart 75 am_david)`; `no` for text only. | No. |\n"
         "| `LoRA: <name>` | A LoRA trained on them, by its note's name in `models/`. | None. |\n"

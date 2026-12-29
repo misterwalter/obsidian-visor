@@ -1548,6 +1548,9 @@ def page(state, places, map_file, waiting_on=(), news=(), link=str, last_map=Non
     lines += [f"**{phase_said(phase, start) if not state['over'] else 'The end'}: the board now**"
               + (", with your orders as visor reads them." if orders_drawn else "."), "",
               f"![[{map_file}]]", ""] + _table(state, places, link) + [""]
+    # A model that a player's `Thinking` asks to think, and that cannot: once each.
+    unthought = {words for power, words in state.get("unthought", {}).items() if words and power not in state["out"]}
+    lines += [f"*({words}.)*\n" for words in sorted(unthought)]
     if news:
         lines += ["### New for you", ""] + [f"> **{country(m['from'])}**"
                                             + (" (to Everyone)" if m["to"] == EVERYONE else "") + f": {m['text']}"

@@ -64,9 +64,6 @@ DELETE_SAID = {
           "Your notes about it, and their logs, stay. Notes that name the project afterwards are handed back",
 }
 KEPT_CHANGES = 15
-# A project's Model when its notes run on the default model in VISOR.md, not one of its own.
-DEFAULT = "default"
-
 
 # What `Tests: none` says: build anyway, with nothing to check the build.
 NO_TESTS = "none"
@@ -167,8 +164,8 @@ def save(path, projects):
 
 
 def own_model(project, models):
-    """The project's own model, or DEFAULT: also when it names one visor no longer has."""
-    return project["model"] if project["model"] in models else DEFAULT
+    """The project's own model, or `default` (settings.own_model)."""
+    return settings.own_model(project["model"], models)
 
 
 def panel(name, project, models, default_model, remote="", problems=(), changes=()):
@@ -187,8 +184,7 @@ def panel(name, project, models, default_model, remote="", problems=(), changes=
     if problems:
         lines += ["> [!warning] Visor could not read all of this, and kept what was set before"]
         lines += [f"> - {problem}" for problem in problems] + [""]
-    lines += settings.group("Model", [DEFAULT] + list(models), own_model(project, models),
-                            {DEFAULT: f"the default model in VISOR.md, now {default_model or 'none'}"}) + [""]
+    lines += settings.model_group(project["model"], models, default_model) + [""]
     for key in CHOICES:
         if key == "web":
             # On or off: one box; then what else a run may reach, as lines.
@@ -232,7 +228,7 @@ def read_panel(text, project, models):
     changes already listed in it). Only settings the note still shows are read; one it no
     longer shows keeps its value."""
     top, _, listed = text.partition("\n" + CHANGES)
-    choices = dict(CHOICES, model=(DEFAULT,) + tuple(models))
+    choices = dict(CHOICES, model=(settings.DEFAULT_MODEL,) + tuple(models))
     standing = dict(project, model=own_model(project, models), private=project.get("private") or "no")
     wanted, problems = {}, []
     for entry in settings.scan(top, tuple(choices) + ("tests", "tools", retention.KEY) + tuple(REACH))[0]:
@@ -263,7 +259,9 @@ def read_panel(text, project, models):
             elif boxes is None:
                 wanted[key] = value
             continue
-        if boxes is None:
+        if key == "model":
+            value, problem = settings.choose_model(entry, project["model"], models)
+        elif boxes is None:
             value, problem = written.strip().lower(), None   # typed as a line: `Web: yes`
         else:
             value, problem = settings.choose(boxes, standing[key], unticking=True)

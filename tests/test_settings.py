@@ -137,8 +137,16 @@ class ProjectsTest(unittest.TestCase):
     def test_a_model_visor_no_longer_has_shows_as_the_default(self):
         gone = dict(self.PROJECT, model="gone")
         text = projects.panel("tool", gone, self.MODELS, "official")
-        self.assertIn("Model\n- [x] default (the default model in VISOR.md, now official)\n- [ ] second\n", text)
+        self.assertIn("Model\n- [x] default (official)\n- [ ] second\n", text)
         self.assertEqual(projects.read_panel(text, gone, self.MODELS), ({}, [], []))
+
+    def test_a_project_with_no_model_ticked_goes_back_to_the_default(self):
+        own = dict(self.PROJECT, model="writer")
+        text = projects.panel("tool", own, self.MODELS, "official")
+        for changed in (text.replace("- [x] writer", "- [ ] writer"), text.replace("- [ ] default", "- [x] default")):
+            self.assertEqual(projects.read_panel(changed, own, self.MODELS)[:2], ({"model": "default"}, []))
+        # The tick of a model visor no longer has is nothing to warn of.
+        self.assertEqual(projects.read_panel(text, own, ["second", "official"])[:2], ({}, []))
 
     def test_a_setting_typed_as_a_line_is_read_and_a_wrong_one_is_named(self):
         text = self.panel().replace("- [ ] Web (the internet, through the VPN and nothing else)\n", "Web: yes\n")

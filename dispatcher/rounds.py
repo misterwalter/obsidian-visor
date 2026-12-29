@@ -127,7 +127,8 @@ class Rounds:
         if problem:
             return None, None, None, problem
         said_thinking, said_web, said_chan = self._for_this_note(header, project)
-        # A note that names no model is done on the character's own, when it names one visor has.
+        # A note that names no model is done on the one ticked for its character, when visor has it; a character on
+        # the default model leaves it to the project.
         theirs = ((character or {}).get("model") or "").strip().lower()
         model = (header["model"] or (theirs if theirs in self.models else "") or self._model_of(project)).strip().lower()
         if model not in self.models:
@@ -157,11 +158,6 @@ class Rounds:
         if said_thinking.lower() not in THINKING:
             return None, None, None, (f"`Thinking: {said_thinking}` is not one visor knows: use yes or no, "
                                       "or a level: low, medium or high.")
-        if THINKING[said_thinking.lower()]:
-            if not self.can_think(model):
-                return None, None, None, (f"`Thinking: {said_thinking}`{where('thinking')} asks for thinking, and "
-                                          f"{model} cannot think. Use a model whose note has "
-                                          "`Thinks` ticked, or say `Thinking: no`.")
         if said_web.lower() not in WEB:
             return None, None, None, f"`Web: {said_web}` is not one visor knows: use yes or no."
         if said_chan.lower() not in CHAN:
@@ -281,7 +277,8 @@ class Rounds:
             rest = ""
         header = parse_header(owner_text)
         said_thinking, said_web, said_chan = self._for_this_note(header, project)
-        thinking, web, chan = THINKING[said_thinking.lower()], WEB[said_web.lower()], CHAN[said_chan.lower()]
+        thinking, unthought = self._thinking(said_thinking, model)
+        web, chan = WEB[said_web.lower()], CHAN[said_chan.lower()]
         lan, loopback = self._reach_for_this_note(header, project)
         reading = self._reading_asked(header)[0]
         given_tools = self._tools_asked(header, project)[0]
@@ -337,7 +334,7 @@ class Rounds:
                                 if w)
             append_to_note(path, self._section(round_, model, run_name, exit_code, result, parts, log,
                                                self._canon_said(header, project),
-                                               self._bring_out_shown(name, project, parts), attempt, said))
+                                               self._bring_out_shown(name, project, parts), attempt, said, unthought))
             if who:
                 kept = self._journal(who, name, header, round_, model, project, run_name, result, parts, known)
                 remembered = memory.said(who, self.character_round["memory"], self.character_round["bench"], kept)
@@ -1138,7 +1135,7 @@ class Rounds:
         return dest
 
     def _section(self, round_, model, run_name, exit_code, result, parts=None, log=None, canon="", files=(),
-                 attempt="", warning=""):
+                 attempt="", warning="", unthought=""):
         title = {"analysis": "Answer", "plan": "Plan", "build": "Build", "write": "Drafts", "agent": "Answer"}[round_]
         lines = [f"## {title}, {_stamp()}, {model} model", ""]
         if not run_name:
@@ -1166,6 +1163,8 @@ class Rounds:
                  "found"] * bool(sent_back) + ["restarting the model between them"] * bool(restarts)))
         if canon:
             facts.append(canon)
+        if unthought:
+            facts.append(unthought)
         if attempt:
             facts.append(attempt)
         if result["pull_request"] not in ("none", ""):

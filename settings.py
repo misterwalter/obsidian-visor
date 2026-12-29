@@ -248,6 +248,33 @@ def group(title, options, chosen, notes=None):
     return lines
 
 
+# The first choice of the `Model` group in a project's or character's own note: whatever the default model in
+# VISOR.md is, now and after it is changed.
+DEFAULT_MODEL = "default"
+
+
+def own_model(own, models):
+    """The model a project or character has of its own, or DEFAULT_MODEL: also while visor does not have that one."""
+    return own if own in models else DEFAULT_MODEL
+
+
+def model_group(own, models, default_model):
+    """The `Model` group of a project's or character's own note, with which model is the default now."""
+    return group("Model", [DEFAULT_MODEL] + list(models), own_model(own, models), {DEFAULT_MODEL: default_model or "none"})
+
+
+def choose_model(entry, own, models):
+    """What that group chooses, or a `Model:` line typed for it: (choice, problem). Nothing ticked or typed is the
+    default. So is a tick still on the model it had (`own`), when visor no longer has that one."""
+    if entry["boxes"] is None:
+        return named(entry["value"]).strip().strip("`").strip().lower() or DEFAULT_MODEL, None
+    gone = None if own in models else own
+    boxes = [(on and named(choice).strip().lower() != gone, named(choice).strip()) for on, choice in entry["boxes"]]
+    if not any(on for on, _ in boxes):
+        return DEFAULT_MODEL, None
+    return choose(boxes, own_model(own, models))
+
+
 def guide(title, body):
     """A guide: body in a folded callout titled title."""
     lines = [f"> [!guide]- {title}"] + [("> " + line).rstrip() for line in body.strip("\n").splitlines()]

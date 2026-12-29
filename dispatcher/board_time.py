@@ -128,15 +128,15 @@ class BoardTime:
         notes rewritten, and the visit written into board-log.md."""
         character = self.sync_character(name, settled_only=False)[0]
         home = os.path.join(self.characters_folder, name)
-        model = (character.get("model") or "").lower()
+        model = self._model_of_character(character)
         state = self._board_state(name)
         started = board.stamp(self.now())
         state["last"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.now()))
         if how == SCHEDULED:
             state["repeated"] = state["last"]
         read, searched, posted, problem = [], [], [], None
-        if model not in self.models:
-            problem = f"their model `{model}` is not a language model visor knows"
+        if not model:
+            problem = "visor knows no language model yet"
         missing = "" if problem else self._not_in_ollama([model])
         if missing:
             problem = missing

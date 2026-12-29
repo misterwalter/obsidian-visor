@@ -135,7 +135,7 @@ class LogsTest(unittest.TestCase):
         self.assertEqual(projects.read_panel(panel.replace("Retain Logs (days):", "Retain Logs (days): 3"),
                                              project, ["official"])[0], {retention.KEY: "3"})
         character = characters.blank("official")
-        config = characters.render("Mara", character, ["official"], {})
+        config = characters.render("Mara", character, ["official"], "official", {})
         self.assertEqual(characters.read(config.replace("Retain Logs (days):", "Retain Logs (days): 9"), character,
                                          ["official"], {})[0][retention.KEY], "9")
 

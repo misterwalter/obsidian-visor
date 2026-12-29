@@ -611,7 +611,7 @@ class DispatchTest(unittest.TestCase):
                 ("d.md", "Chat: Mara, You\n\n## You\nHi.\n", "`You` cannot be a character's name"),
                 ("e.md", "Chat: Mara\nTurns: 0\n\n## You\nHi.\n", "`Turns: 0` must be a whole number from 1 to 40"),
                 ("f.md", "Chat: Mara\nMinds: both\n\n## You\nHi.\n", "`Minds: both` is not one visor knows"),
-                ("g.md", "Chat: Mara\nThinking: yes\n\n## You\nHi.\n", "official cannot think")):
+                ("g.md", "Chat: Mara\nThinking: hard\n\n## You\nHi.\n", "`Thinking: hard` is not one visor knows")):
             self.note("inbox", name, text)
             self.d.once()
             self.assertIn(reason, self.read("output", name))
@@ -619,16 +619,67 @@ class DispatchTest(unittest.TestCase):
 
     def test_ticking_a_character_s_boxes_changes_them_and_clears_the_old_tick(self):
         path = self.character("Mara", "Dry.")
-        self.assertIn("Model\n- [x] official\n- [ ] second\n- [ ] writer", open(path).read())
+        self.assertIn("Model\n- [x] default (official)\n- [ ] official\n- [ ] second\n- [ ] writer", open(path).read())
         self.tick_in(path, "Model", "writer")
         self.tick_in(path, "Thinking", "high")
         self.d.once()
         text = open(path).read()
-        self.assertIn("Model\n- [ ] official\n- [ ] second\n- [x] writer", text)
+        self.assertIn("Model\n- [ ] default (official)\n- [ ] official\n- [ ] second\n- [x] writer", text)
         self.assertIn("- [x] high", text)
         self.assertIn("## Who they are\n\nDry.", text, "what the owner wrote is written back as it was")
         mara, problems, made = self.fresh().sync_character("Mara")
         self.assertEqual((mara["model"], mara["thinking"], mara["who"], problems, made), ("writer", "high", "Dry.", [], False))
+
+    def test_characters_on_the_default_model_change_with_it_and_one_with_their_own_does_not(self):
+        path = self.character("Mara", "Dry.")
+        self.character("Tom", "Her nephew.", model="second")
+        self.d.once()   # her notes and VISOR.md, written
+        for name, who in (("a.md", "Mara"), ("b.md", "Tom")):
+            self.note("inbox", name, f"Chat: {who}\n\n## You\nHello.\n")
+            self.d.once()
+        self.edit_server_note("Default model\n- [x] official\n- [ ] second\n- [ ] writer",
+                              "Default model\n- [x] official\n- [ ] second\n- [x] writer")
+        self.clock += 1000
+        self.d.once()
+        self.assertIn("Model\n- [x] default (writer)\n- [ ] official\n", open(path).read())
+        # A chat already going carries on, on the new model.
+        with open(self.found("a.md"), "a") as f:
+            f.write("And now?\n")
+        os.rename(self.found("a.md"), os.path.join(self.tasks, "inbox", "a.md"))
+        self.d.once()
+        self.note("inbox", "c.md", "Chat: Tom\n\n## You\nHello.\n")
+        self.d.once()
+        self.assertEqual([call[2] for call in self.calls_made()], ["official", "second", "writer", "second"])
+
+    def test_an_errand_is_done_on_its_character_s_own_model_else_the_project_s(self):
+        self.character("Mara", "Dry.")
+        self.character("Tom", "Her nephew.", model="second")
+        for name, top in (("a.md", "Character: Mara\nProject: story"), ("b.md", "Character: Tom\nProject: story"),
+                          ("c.md", "Character: Mara")):
+            self.note("inbox", name, f"{top}\nAgent: look around\n")
+            self.d.once()
+        self.assertEqual([call[2] for call in self.calls_made()], ["writer", "second", "official"],
+                         "the project's own where they have none, and with neither, the default")
+
+    def test_a_chat_on_a_model_that_cannot_think_goes_on_without_and_says_so_once(self):
+        self.character("Mara", "Dry.", thinking="high")
+        self.note("inbox", "Evening.md", "Chat: Mara\n\n## You\nHello.\n")
+        self.d.once()
+        said = "*(official cannot think, so it was not asked to.)*"
+        self.assertIn(f"## Mara\n\nAnswer from official.\n\n{said}\n\n## You", self.read("output", "Evening.md"))
+        with open(self.found("Evening.md"), "a") as f:
+            f.write("And now?\n")
+        os.rename(self.found("Evening.md"), os.path.join(self.tasks, "inbox", "Evening.md"))
+        self.d.once()
+        first, second = self.calls_made()
+        self.assertNotIn("--thinking", first + second)
+        self.assertNotIn("cannot think", open(second[1]).read(), "nobody in the chat said it")
+        self.assertEqual(self.read("output", "Evening.md").count(said), 1)
+        self.note("inbox", "Later.md", "Chat: Mara\nModel: writer\n\n## You\nHello.\n")
+        self.d.once()
+        third = self.calls_made()[2]
+        self.assertEqual(third[third.index("--thinking") + 1], "high")
+        self.assertNotIn("cannot think", self.read("output", "Later.md"))
 
     def test_one_narrator_writes_every_character_s_turns_in_one_run(self):
         self.character("Mara", "Dry, sixty, a lighthouse keeper.", looks="Grey plait, oilskin.", model="writer")
@@ -813,7 +864,7 @@ class DispatchTest(unittest.TestCase):
         home = os.path.join(self.tasks, "characters", "Mara")
         self.assertEqual(sorted(os.listdir(home)), ["Mara.md", "looks", "memory", "memory.md"])
         config = open(os.path.join(home, "Mara.md")).read()
-        self.assertIn("Model\n- [ ] official\n- [x] second\n", config)
+        self.assertIn("Model\n- [ ] default (official)\n- [ ] official\n- [x] second\n", config)
         self.assertIn("Speak: bf_emma\n", config)
         self.assertIn("## Who they are\n\nA ferry pilot. Dry.\n", config)
         self.assertIn("## Appearance\n\nGrey plait, oilskin coat.\n", config)
@@ -2088,13 +2139,14 @@ class DispatchTest(unittest.TestCase):
         self.assertEqual(first[first.index("--thinking") + 1], "high")
         self.assertNotIn("--thinking", second)
 
-    def test_thinking_from_a_model_that_cannot_think_is_turned_back(self):
+    def test_a_model_that_cannot_think_is_not_asked_to_and_the_reply_says_so(self):
         self.note("inbox", "a.md", "Project: game\nModel: official\nThinking: yes\nPlan:\n")
         self.note("inbox", "b.md", "Project: story\nThinking: perhaps\nWrite: five\n")
         self.d.once()
         self.d.once()
-        self.assertEqual(self.calls_made(), [])
-        self.assertIn("official cannot think", self.read("output", "a.md"))
+        (call,) = self.calls_made()
+        self.assertNotIn("--thinking", call)
+        self.assertRegex(self.read("output", "a.md"), r"` · .*official cannot think, so it was not asked to · live log")
         self.assertIn("`Thinking: perhaps` is not one visor knows", self.read("output", "b.md"))
 
     def test_a_folder_project_s_own_model_is_used_when_the_note_names_none(self):
@@ -2737,7 +2789,7 @@ class DispatchTest(unittest.TestCase):
         self.assertIn("Tests: `python3 -m unittest`", game)
         self.assertIn("- [ ] Web (", game)
         self.assertIn("Chan\n- [x] none\n- [ ] read (", game)
-        self.assertIn("Model\n- [x] default (the default model in VISOR.md, now official)\n- [ ] official\n", game,
+        self.assertIn("Model\n- [x] default (official)\n- [ ] official\n", game,
                       "the default model, until one is chosen")
         story = open(self.panel("story")).read()
         self.assertIn("A folder project", story)

@@ -21,7 +21,11 @@ they add to their front page asks to be called something else, which visor
 logs, and says in the reply of a note they worked on. Renaming them, their
 folder and note, is the owner's to do. A character is
 the same in every chat; a line in a chat note overrides the same setting of
-everyone present, for that chat. A name visor does not know gets their own note
+everyone present, for that chat. With no model of their own ticked they are on
+`default`, the default model in `VISOR.md`, wherever they are: a chat, a game of
+Opera, a board visit, an errand (`_model_of_character`). A change of it reaches
+them on their next turn. A model that cannot think is not asked to, whatever
+`Thinking` says, and the note says so once (`_thinking`). A name visor does not know gets their own note
 made for them, and the note comes back. A folder renamed in Obsidian keeps the
 note it had, which visor still finds by how it begins (`characters.note_path`);
 renaming the note too keeps the two matched.

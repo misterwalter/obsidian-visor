@@ -22,13 +22,15 @@ import runs
 import settings
 
 from dispatcher.notes import (
-                              _stamp, append_to_note, CANON, CHAN, copy_in, GAVE_WAY, HARNESS, HEADER_WORDS, move,
+                              _stamp, append_to_note, CANNOT_THINK, CANON, CHAN, copy_in, GAVE_WAY, HARNESS, HEADER_WORDS, move,
                               note_body, parse_header, PAUSED_EXIT, ROUNDS, slug, split_note, SUMMARY, SUMMARY_HINT,
                               THINKING, unflagged, WEB, write_file)
 
 
 # What a chat note's groups stand at when the note has not chosen.
 CHAT_DEFAULTS = {"minds": "one narrator"}
+# Visor's own line under a turn, of a model that was not asked to think: nobody in the chat said it.
+UNTHOUGHT = re.compile(r"^\*\(.+ " + re.escape(CANNOT_THINK) + r"\.\)\*\s*$")
 
 
 class Chats:
@@ -58,7 +60,6 @@ class Chats:
         name = re.sub(r"\s+", " ", (header["new character"] or "").strip())
         known = {n.lower(): n for n in self.known_characters()}
         models_, images = sorted(self.models), self._images_on_disk()
-        own_model = self.default_model or "none"
         # The note's settings and words, read as the character's own note would be.
         lines = [f"{key}: {header[key]}" for key, word in (("model", "Model"), ("thinking", "Thinking"),
                                                             ("image", "Image"), ("quality", "Quality"),
@@ -68,7 +69,7 @@ class Chats:
         who, looks = characters.split_looks("\n" + note_body(owner_text))
         character, problems = characters.read("\n".join(lines) + f"\n\n{characters.WHO}\n\n{who.strip()}\n\n"
                                               f"{characters.LOOKS}\n\n{looks.strip()}\n",
-                                              characters.blank(own_model), models_, images)
+                                              characters.blank(), models_, images)
         problem = None
         if not name:
             problem = "the `New character:` line names nobody. Write their name after it: `New character: Mara`."
@@ -90,7 +91,7 @@ class Chats:
             if not os.path.isdir(folder):
                 os.makedirs(folder)
                 os.chmod(folder, 0o2775)
-        write_file(characters.note_path(home), characters.render(name, character, models_, images))
+        write_file(characters.note_path(home), characters.render(name, character, models_, self.default_model, images))
         write_file(os.path.join(home, characters.MEMORY), characters.MEMORY_START)
         self.sync_character(name, settled_only=False)
         where = os.path.relpath(home, os.path.dirname(self.tasks))
@@ -112,12 +113,11 @@ class Chats:
         home = os.path.join(self.characters_folder, name)
         path = characters.note_path(home)
         kept = os.path.join(self.state_dir, "characters", slug(name + ".md") + ".json")
-        own_model = self.default_model or "none"
         try:
             with open(kept, encoding="utf-8") as f:
                 standing = json.load(f)
         except (OSError, ValueError):
-            standing = characters.blank(own_model)
+            standing = characters.blank()
         models, images = sorted(self.models), self._images_on_disk()
         try:
             with open(path, encoding="utf-8") as f:
@@ -135,7 +135,7 @@ class Chats:
             json.dump({key: value for key, value in character.items() if key not in ("who", "looks", "tripcode")}, f,
                       indent=2)
         if settled:
-            fresh = characters.render(name, character, models, images, problems)
+            fresh = characters.render(name, character, models, self.default_model, images, problems)
             if fresh != text:
                 if not os.path.isdir(home):
                     os.makedirs(home)
@@ -289,7 +289,8 @@ class Chats:
             problem = memory.problem(os.path.join(self.characters_folder, who))
             if problem:
                 return {"error": problem}
-            own = {key: said.get(key) or people[who].get(key) for key in ("model", "thinking", "web", "chan", "quality", "speak")}
+            own = {key: said.get(key) or people[who].get(key) for key in ("thinking", "web", "chan", "quality", "speak")}
+            own["model"] = said.get("model") or self._model_of_character(people[who])
             # What else their turns may reach: the chat's line, else their own; nothing, else.
             own.update({key: (said.get(key) or people[who].get(key) or "").strip() for key in network.LINES})
             own["safe search"] = self.safe_search_of(people[who])
@@ -310,9 +311,6 @@ class Chats:
                     return {"error": f"{problem} (From {origin(key)}.)"}
             own["model"] = own["model"].lower()
             own["lora"] = models.loras(self.model_notes).get(characters.named(people[who], "lora").lower())
-            if THINKING[own["thinking"].lower()] and not self.can_think(own["model"]):
-                return {"error": f"`Thinking: {own['thinking']}` (from {origin('thinking')}) asks {who} to think, and "
-                                 f"{own['model']} cannot think."}
             each[who] = own
         missing = self._not_in_ollama(sorted({e["model"] for e in each.values()}))
         if missing:
@@ -449,7 +447,7 @@ class Chats:
         self.save_state(state)
         self.write_status()
         flags = ["--chat", "--persona", persona_file, "--live-log", log] + extra
-        thinking = THINKING[own["thinking"].lower()]
+        thinking = self._thinking(own["thinking"], model)[0]
         if thinking:
             flags += ["--thinking", thinking]
         if WEB[own["web"].lower()]:
@@ -642,8 +640,9 @@ class Chats:
             return f"*(the turn failed: {self.why_failed(result, exit_code)})*"
         return ""
 
-    def _add_turns(self, path, name, turns_made, voices):
-        """Put turns into the note where it now is, each read aloud if its speaker has a voice."""
+    def _add_turns(self, path, name, turns_made, voices, unthought=""):
+        """Put turns into the note where it now is, each read aloud if its speaker has a voice. unthought: what to
+        say of a model that was not asked to think, under them, once in a chat."""
         path = self._wherever_the_owner_put(path)
         with open(path, encoding="utf-8") as f:
             text = f.read()
@@ -652,6 +651,8 @@ class Chats:
             spoken = self._speak_turn(name, voice, said_) if voice.lower() not in ("no", "off", "") and not said_.startswith("*(") else ""
             more = f"\n- [ ] {game.MORE}\n" if game.PICTURE.search(said_) else ""
             text = text.rstrip() + f"\n\n## {who}\n\n{said_}\n{more}{spoken}"
+        if unthought and f"*({unthought}.)*" not in text:
+            text = text.rstrip() + f"\n\n*({unthought}.)*"
         write_file(path, text.rstrip() + "\n")
         return path
 
@@ -682,7 +683,8 @@ class Chats:
             said_ = "\n\n".join(part for part in (reply, failed) if part)
             conversation.append((who, said_))
             spoken += 1
-            path = self._add_turns(path, name, [(who, said_)], {who: own["speak"]})
+            path = self._add_turns(path, name, [(who, said_)], {who: own["speak"]},
+                                   self._thinking(own["thinking"], own["model"])[1])
             self._chat_seen(state, path, who)
             if failed or self.stop.why:
                 break
@@ -716,15 +718,17 @@ class Chats:
             speeches.append((present[0] if not speeches else speeches[-1][0], failed))
         elif not speeches:
             speeches = [(present[0], "*(the narrator wrote no turn visor could read. Its whole answer is in the live log.)*")]
-        path = self._add_turns(path, name, speeches, {who: plan["each"][who]["speak"] for who in present})
+        path = self._add_turns(path, name, speeches, {who: plan["each"][who]["speak"] for who in present},
+                               self._thinking(host["thinking"], host["model"])[1])
         self._chat_seen(state, path, "narrator")
         return len(speeches)
 
     def _conversation(self, whole):
         """The note below its header: the turns, as the characters read them, without the boxes
-        that ask for more pictures."""
+        that ask for more pictures and visor's line on a model that cannot think."""
         body = "\n".join(line for line in note_body(whole).splitlines()
-                         if not re.match(r"^\s*[-*+]\s+\[[ xX]\]\s+" + game.MORE + r"\s*$", line))
+                         if not re.match(r"^\s*[-*+]\s+\[[ xX]\]\s+" + game.MORE + r"\s*$", line)
+                         and not UNTHOUGHT.match(line))
         return body.strip() + "\n"
 
     def _speak_turn(self, name, voice, reply):

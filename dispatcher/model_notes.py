@@ -18,7 +18,7 @@ import models
 import notefiles
 import server_note
 
-from dispatcher.notes import _stamp, copy_in, HERE, slug, write_file
+from dispatcher.notes import _stamp, CANNOT_THINK, copy_in, HERE, slug, THINKING, write_file
 
 
 # Kokoro's voices begin with a letter for their language.
@@ -100,7 +100,15 @@ class ModelNotes:
     def _model_of(self, project):
         """The model a project's notes run on when they name none: its own, while visor knows it,
         else the default."""
-        own = (self.projects.get(project) or {}).get("model")
+        return self._own_or_default((self.projects.get(project) or {}).get("model"))
+
+    def _model_of_character(self, character):
+        """The model a character runs on: the one ticked in their own note, while visor knows it, else the
+        default. character: their settings, as sync_character reads them."""
+        return self._own_or_default(character.get("model"))
+
+    def _own_or_default(self, own):
+        own = (own or "").strip().lower()
         return own if own in self.models else self.default_model
 
     def _in_ollama(self):
@@ -789,6 +797,14 @@ class ModelNotes:
     def can_think(self, model):
         """Whether pi may ask this model to think: its note says it can (pi/models.json)."""
         return (self.language.get(model) or {}).get("thinks", "no").lower() in models.YES
+
+    def _thinking(self, asked, model):
+        """What a `Thinking:` setting asks of a run's model: (the level, None for no thinking; what to say of it in what
+        the run answers in). A model that cannot think is not asked to, and only then is there something to say."""
+        level = THINKING.get((asked or "no").strip().lower())
+        if level and not self.can_think(model):
+            return None, f"{model} {CANNOT_THINK}"
+        return level, ""
 
     def _images_on_disk(self):
         """The image models a character can be given: name -> what it is."""

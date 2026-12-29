@@ -122,7 +122,8 @@ Options for `visor-run.sh`:
 - `--live-log FILE` append a readable account of the run to `FILE` as it goes.
 - `--thinking LEVEL` ask the model to think before it answers: `low`, `medium`
   or `high`. pi only, and only for a model whose note in `models/` says
-  `Thinks` ticked. A note asks for it with `Thinking: yes` (medium) or a level.
+  `Thinks` ticked. A note asks for it with `Thinking: yes` (medium) or a level;
+  the dispatcher leaves it out for a model that cannot, and says so in the reply.
 - `--tests CMD` how to run the project's tests, for example
   `--tests "python3 tests.py"`. Required for a build round, unless a tool the
   run is given (`--tool`) has tests of its own, as the Godot tool runs a Godot

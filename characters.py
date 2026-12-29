@@ -14,7 +14,8 @@ chat note names who is present, and a line in it overrides the same setting of
 everyone there, for that chat.
 
 Visor reads their note when a chat needs it and writes it back with one box
-ticked in each group, as it does a project's (projects.py). What the owner
+ticked in each group, as it does a project's (projects.py). With no model of
+their own ticked, they follow the default model in VISOR.md. What the owner
 wrote under the headings is theirs, and is written back as it was.
 """
 
@@ -103,14 +104,14 @@ def named(character, key):
     return settings.named(character.get(key) or "").strip()
 
 
-def blank(model):
-    """A new character's settings: the given language model, and nothing else allowed."""
+def blank(model=settings.DEFAULT_MODEL):
+    """A new character's settings: on the default model, whatever that is, and nothing else allowed."""
     return dict({key: choices[0] for key, choices in CHOICES.items()}, model=model, image="no", speak="no",
                 reference="", lora="", boards="", tripcode="", browse="", pronouns="", lan="", loopback="", **{"board time": "no", retention.KEY: ""})
 
 
-def render(name, character, models, image_models, problems=()):
-    """A character's own note, whole. character holds the settings, and who and looks."""
+def render(name, character, models, default_model, image_models, problems=()):
+    """A character's own note, whole. character holds the settings, and who and looks; default_model is VISOR.md's."""
     lines = [f"# {name}", "",
              f"{INTRO} To talk with them, name them in a chat note: `Chat: {name}`, or with "
              f"others, `Chat: {name}, Someone Else`. They are the same in every chat: this note, and their own "
@@ -126,7 +127,7 @@ def render(name, character, models, image_models, problems=()):
     lines += [f"Pronouns: {character.get('pronouns', '')}".rstrip(), "",
               f"`Pronouns:` are {name}'s, as you would write them (`she/her`, `they/them`): they are told theirs, and "
               "everyone else in a chat with them is told them too. Left empty, nobody is told any.", ""]
-    lines += settings.group("Model", models, character["model"]) + [""]
+    lines += settings.model_group(character["model"], models, default_model) + [""]
     lines += settings.group("Thinking", CHOICES["thinking"], character["thinking"], NOTES["thinking"]) + [""]
     lines += settings.group("Image", ["no"] + list(image_models), character["image"],
                             dict(image_models, no="may not draw")) + [""]
@@ -192,13 +193,16 @@ def in_setting(character, note):
 
 def read(text, standing, models, image_models):
     """What a character's note says: (the character, problems). The character is `standing` with
-    whatever the note now sets; a setting the note no longer shows keeps its value."""
+    whatever the note now sets; a setting the note no longer shows keeps its value. So does the model of
+    a character shown on the default because visor does not have theirs: once it is back, they are on it again."""
     top, _, rest = text.partition("\n" + WHO)
     who, looks = split_looks(rest)
     character = dict(standing,
                      who="" if who.strip() == WHO_HINT else who.strip(),
                      looks="" if looks.strip() == LOOKS_HINT else looks.strip())
-    choices = dict(CHOICES, model=tuple(models), image=("no",) + tuple(image_models))
+    choices = dict(CHOICES, model=(settings.DEFAULT_MODEL,) + tuple(models), image=("no",) + tuple(image_models))
+    # What the note showed as set.
+    stood = dict(standing, model=settings.own_model(standing.get("model"), models))
     problems = []
     entries = settings.scan(top, tuple(choices) + PLAIN + ("board time", retention.KEY))[0]
     # A setting shown as a box (Full quality) and also typed as a line: the line, when it is the change.
@@ -239,16 +243,18 @@ def read(text, standing, models, image_models):
                 # As written, links and all, so that writing the note back keeps them: read through named.
                 character[key] = (value or "no") if key == "speak" else value
             continue
-        if entry["boxes"] is None:
+        if key == "model":
+            value, problem = settings.choose_model(entry, standing.get(key), models)
+        elif entry["boxes"] is None:
             value, problem = entry["value"].strip().lower(), None
         else:
-            value, problem = settings.choose(entry["boxes"], standing.get(key), unticking=True)
+            value, problem = settings.choose(entry["boxes"], stood.get(key), unticking=True)
         if problem:
-            problems.append(f"Under `{key.capitalize()}`, {problem}. Kept: {standing.get(key)}.")
+            problems.append(f"Under `{key.capitalize()}`, {problem}. Kept: {stood.get(key)}.")
         elif (value or "").lower() not in choices[key]:
             problems.append(f"Under `{key.capitalize()}`, `{value}` is not one of {', '.join(choices[key])}. "
-                            f"Kept: {standing.get(key)}.")
-        else:
+                            f"Kept: {stood.get(key)}.")
+        elif value.lower() != stood.get(key):
             character[key] = value.lower()
     for key, on in settings.toggles(top, ("Web",)).items():
         # The box, unless the same setting is also typed as a line, `Web: yes`, and that is the change.

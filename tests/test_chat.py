@@ -137,29 +137,55 @@ class CharactersTest(unittest.TestCase):
 
     def test_a_config_note_read_straight_back_is_the_character(self):
         mara = dict(characters.blank("writer"), image="anime-xl", quality="full", speak="bf_emma", who="Dry, sixty.", looks="Grey plait.")
-        text = characters.render("Mara", mara, self.MODELS, self.IMAGES)
+        text = characters.render("Mara", mara, self.MODELS, "official", self.IMAGES)
         self.assertEqual(characters.read(text, mara, self.MODELS, self.IMAGES), (mara, []))
         fresh = characters.blank("official")
-        text = characters.render("Zed", fresh, self.MODELS, self.IMAGES)
+        text = characters.render("Zed", fresh, self.MODELS, "official", self.IMAGES)
         self.assertEqual(characters.read(text, fresh, self.MODELS, self.IMAGES), (dict(fresh, who="", looks=""), []))
 
     def test_ticks_typed_lines_and_the_owner_s_own_words_are_read(self):
         fresh = characters.blank("official")
-        text = characters.render("Mara", fresh, self.MODELS, self.IMAGES)
+        text = characters.render("Mara", fresh, self.MODELS, "official", self.IMAGES)
         text = (text.replace("- [ ] anime-xl", "- [x] anime-xl").replace("- [ ] Full quality", "- [x] Full quality").replace("Speak: no", "Speak: `bf_emma`")
                 .replace(characters.WHO_HINT, "Dry, sixty.\n\nAnswers questions with questions.\nModel: this line is hers, not a setting."))
         mara, problems = characters.read(text, fresh, self.MODELS, self.IMAGES)
         self.assertEqual((mara["image"], mara["quality"], mara["speak"], mara["model"], problems), ("anime-xl", "full", "bf_emma", "official", []))
         self.assertEqual(mara["who"], "Dry, sixty.\n\nAnswers questions with questions.\nModel: this line is hers, not a setting.")
 
+    def test_a_character_with_no_model_ticked_is_on_the_default_and_the_note_says_which_that_is(self):
+        shown = lambda who: characters.render("Mara", who, self.MODELS, "writer", self.IMAGES)
+        read = lambda text, who: characters.read(text, who, self.MODELS, self.IMAGES)
+        self.assertEqual(characters.blank()["model"], "default", "as every new character is")
+        self.assertIn("Model\n- [x] default (writer)\n- [ ] second\n- [ ] writer\n", shown(characters.blank()))
+        hers = characters.blank("second")
+        self.assertIn("Model\n- [ ] default (writer)\n- [x] second\n", shown(hers))
+        for change in (("- [x] second", "- [ ] second"), ("- [ ] default", "- [x] default"),
+                       ("- [ ] default (writer)\n- [x] second", "- [x] default (writer)\n- [ ] second")):
+            mara, problems = read(shown(hers).replace(*change), hers)
+            self.assertEqual((mara["model"], problems), ("default", []), change)
+        mara, problems = read(shown(characters.blank()).replace("- [ ] second", "- [x] second"), characters.blank())
+        self.assertEqual((mara["model"], problems), ("second", []), "and one of their own ticked over the default")
+
+    def test_a_character_whose_model_is_gone_is_on_the_default_until_it_is_back(self):
+        gone = characters.blank("gone")
+        had = characters.render("Mara", gone, ["gone"] + self.MODELS, "writer", self.IMAGES)
+        shown = characters.render("Mara", gone, self.MODELS, "writer", self.IMAGES)
+        self.assertIn("- [x] gone", had)
+        self.assertIn("Model\n- [x] default (writer)\n- [ ] second\n", shown)
+        for text in (had, shown):
+            mara, problems = characters.read(text, gone, self.MODELS, self.IMAGES)
+            self.assertEqual((mara["model"], problems), ("gone", []), "a model note visor could not read for a while")
+        mara, _ = characters.read(shown.replace("- [ ] second", "- [x] second"), gone, self.MODELS, self.IMAGES)
+        self.assertEqual(mara["model"], "second")
+
     def test_boxes_that_cannot_be_read_keep_what_stood_and_are_named(self):
         standing = dict(characters.blank("official"), image="anime-xl")
-        text = characters.render("Mara", standing, self.MODELS, self.IMAGES).replace("- [ ] no (may not draw)", "- [x] no (may not draw)") \
+        text = characters.render("Mara", standing, self.MODELS, "official", self.IMAGES).replace("- [ ] no (may not draw)", "- [x] no (may not draw)") \
             .replace("- [ ] realistic-vision", "- [x] realistic-vision")
         mara, problems = characters.read(text, standing, self.MODELS, self.IMAGES)
         self.assertEqual(mara["image"], "anime-xl")
         self.assertEqual(problems, ["Under `Image`, 3 boxes are ticked (no, anime-xl, realistic-vision): tick one. Kept: anime-xl."])
-        self.assertIn("> - Under `Image`, 3 boxes", characters.render("Mara", mara, self.MODELS, self.IMAGES, problems))
+        self.assertIn("> - Under `Image`, 3 boxes", characters.render("Mara", mara, self.MODELS, "official", self.IMAGES, problems))
 
     def test_names_a_character_may_have(self):
         for name in ("Mara", "Orla the Heron", "Dr. O'Hara-Smith", "R2"):
