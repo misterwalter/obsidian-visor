@@ -322,7 +322,8 @@ class ModelsTest(unittest.TestCase):
                                                              "about": found["crisp"][0]["about"]}},
                          "only the usable ones, each family's name as written")
         written = models.render("crisp", found["crisp"][0])
-        self.assertNotIn("- [", written, "a decoder has no boxes to fetch or delete: its files are the server's")
+        self.assertIn("- [x] Fetch (", written, "its files are small, so its Fetch is ticked until its owner unticks it")
+        self.assertEqual(models.read(written.replace("- [x] Fetch", "- [ ] Fetch"))[0]["fetch"], "no")
         self.assertEqual(models.read(written)[0]["sdxl"], "crisp-vae.safetensors")
 
     def test_the_files_a_decoder_needs_are_the_tiny_one_s_encoder_and_decoder_or_the_vae(self):
@@ -338,6 +339,26 @@ class ModelsTest(unittest.TestCase):
         self.assertEqual([os.path.basename(p) for p in models.decoder_missing(decoder, "sdxl", here)],
                          ["taesdxl_encoder.safetensors"], "either format counts")
         self.assertEqual(models.decoder_missing(decoder, "chroma", here), [os.path.join(here, "vae", "Crisp.safetensors")])
+
+    def test_a_decoder_s_note_lists_its_files_and_where_visor_knows_they_come_from(self):
+        older = "Kind: decoder\nSD15:\nSDXL: taesdxl\nChroma: crisp.safetensors\n\nOn this server: yes\n\n## About\n\nMine.\n"
+        model, problems = models.read(older)
+        self.assertEqual((problems, model["fetch"]), ([], "yes"), "a note from before decoders had the box")
+        written = models.render("d", model)
+        address, sha = models.APPROX_FILES["taesdxl_encoder"]
+        self.assertIn(f"| SDXL encoder | `taesdxl_encoder.safetensors` | {address} | {sha} |", written)
+        self.assertIn("| Chroma | `crisp.safetensors` |  |  |", written, "a slot for the one visor does not know")
+        self.assertNotIn("| SD15", written, "the model's own decoder needs no file")
+        again = models.read(written)[0]
+        self.assertEqual(models.render("d", again), written, "written back as it was")
+        mine = written.replace(address, "https://huggingface.co/me/mirror.safetensors")
+        here = os.path.join(self.tmp.name, "comfy")
+        self.assertEqual([(f["what"], os.path.relpath(f["target"], here), f["download"]) for f in models.files(models.read(mine)[0], here)],
+                         [("SDXL encoder", os.path.join("vae_approx", "taesdxl_encoder.safetensors"), "https://huggingface.co/me/mirror.safetensors"),
+                          ("SDXL decoder", os.path.join("vae_approx", "taesdxl_decoder.safetensors"), models.APPROX_FILES["taesdxl_decoder"][0]),
+                          ("Chroma", os.path.join("vae", "crisp.safetensors"), "")], "the owner's own address stands")
+        for item in models.files(again, here)[:2]:
+            self.assertIsNone(__import__("fetch").problem(item), item["file"])
 
     def test_the_starter_notes_are_valid_and_name_nothing_personal(self):
         found = models.load(os.path.join(HERE, "examples", "models"))

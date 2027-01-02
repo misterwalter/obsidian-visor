@@ -586,9 +586,9 @@ def decoder_choice(settings, asked, family, role="fast"):
     """What a drawing of this family is decoded with: (the VAE or tiny decoder's name, or None for the model's own,
     and the decoder note's name, or None when no decoder is in use). `asked` is the note's `Decoder:`; left out, it is
     the server's fast decoder (role "fast") or its full one (role "full"). No decoder notes at all: the model's own.
-    A decoder the note names whose files this server lacks is an error; the server's own choice, when its files are
-    missing, falls back to the model's own decoder (its note says what is missing), so that no note stops for want of
-    a file it never asked for."""
+    One whose files this server lacks, the note's choice or the server's own, gives way to the model's own decoder, so that
+    no note stops for want of a small file: decoder_lacking says so for the note's choice, and the decoder's own note says
+    what is missing."""
     decoders = settings.decoders or {}
     name = (asked or (settings.fast_decoder if role == "fast" else settings.full_decoder) or "").strip().lower()
     if not decoders or not name:
@@ -596,13 +596,17 @@ def decoder_choice(settings, asked, family, role="fast"):
     if name not in decoders:
         raise MediaError(f"`Decoder: {name}` is not a decoder visor knows: use {', '.join(sorted(decoders))}.")
     family = models.decoder_family(family)
-    missing = models.decoder_missing(decoders[name], family, settings.comfy_models)
-    if missing and not asked:
+    if models.decoder_missing(decoders[name], family, settings.comfy_models):
         return None, None
-    if missing:
-        raise MediaError(f"the decoder `{name}` needs `{os.path.basename(missing[0])}` for this model, and "
-                         f"`{os.path.dirname(missing[0]).rsplit(os.sep, 1)[-1]}/` on this server does not have it.")
     return decoders[name].get(family) or None, name
+
+
+def decoder_lacking(settings, asked, family):
+    """The files this server lacks of the decoder a note asks for (its `Decoder:`), for an image model of this family: then
+    the model's own decodes instead (decoder_choice). [] when it has them all, or the note asks for none."""
+    decoder = (settings.decoders or {}).get((asked or "").strip().lower())
+    return [os.path.basename(path) for path in models.decoder_missing(
+        decoder, models.decoder_family(family), settings.comfy_models)] if decoder else []
 
 
 def pose_strength(value):

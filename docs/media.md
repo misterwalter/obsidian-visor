@@ -86,9 +86,11 @@ models, and the job's scratch folder (`~/.local/state/visor/media/<job>/`).
   picture first decoded by a tiny one is no place to start from. A tiny decoder
   needs both of its files, `taesd_encoder` and `taesd_decoder` (TAESD, by
   madebyollin), in the models folder's `vae_approx/`: ComfyUI lists it only
-  with both. A decoder the note named, with files this server lacks, is an
-  error; the server's own choice with files missing falls back to the model's
-  own decoder, and the decoder's note says what is missing.
+  with both. A decoder whose files this server lacks gives way to the model's
+  own, and its note says what is missing; when the Image note named it, the reply
+  says so above the pictures (`media.decoder_lacking`). A decoder's `Fetch` is
+  ticked to begin with, unlike any other model's: its files are a few MB, and
+  visor knows where TAESD's for SD 1.5 and SDXL come from (`models.APPROX_FILES`).
   Each picture's latent (`SaveLatent`, after the sampler) is kept on the server,
   not in the notes, for `Keep latents:` days in `VISOR.md` (`latents.py`:
   `latents/<note>/<picture>.latent` and a `.json` of its model, size, seed and

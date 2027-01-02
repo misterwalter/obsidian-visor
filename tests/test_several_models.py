@@ -263,6 +263,16 @@ class SeveralModelsTest(unittest.TestCase):
         self.assertEqual(self.drew(), ["chroma"])
         self.assertIn("cannot use it:** `Fix hands`, which only", note)
 
+    def test_a_decoder_whose_files_are_missing_gives_way_to_each_model_s_own_and_that_is_said(self):
+        note = self.run_note("Image: a fox\n" + boxes("anime-xl", "realistic-vision") + "Decoder: fast-decoder\n")
+        self.assertEqual(sorted(self.drew()), ["anime-xl", "realistic-vision"], "nothing fails for want of it")
+        for model, tiny in (("anime-xl", "taesdxl"), ("realistic-vision", "taesd")):
+            part = note.split(f"### {model}\n\n")[1].split("\n### ")[0]
+            self.assertIn(f"**Decoded by the model's own decoder:** {link('fast-decoder')} needs `{tiny}_encoder.safetensors` and "
+                          f"`{tiny}_decoder.safetensors` for this model, and this server does not have them.\n\n![[", part)
+        plain = self.run_note("Image: a fox\nModel: anime-xl\n", name="plain.md")
+        self.assertNotIn("Decoded by the model's own", plain, "a note that asked for no decoder is told nothing")
+
     # ── Pictures there already ──
 
     def test_several_ticked_improve_each_picture_by_the_model_that_drew_it_and_one_improves_them_all(self):

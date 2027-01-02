@@ -249,13 +249,17 @@ class MediaJobs:
             asked = " and ".join(f"`{line}`" for line, on in (("Fix hands", fix_hands), ("Finish", finish)) if on)
             unused.append(f"{asked}, which only the SDXL and SD 1.5 models take, and this is a {family} one")
             fix_hands = finish = False
+        lacking = media.decoder_lacking(self.media, options.get("decoder"), family) if family else []
+        instead = (f"**Decoded by the model's own decoder:** {self.model_link(options['decoder'])} needs "
+                   f"{' and '.join(f'`{file}`' for file in lacking)} for this model, and this server does not have "
+                   f"{'it' if len(lacking) == 1 else 'them'}.") if lacking else ""
         edit_in, said_of_cast = self._dress(options, cast)
         took = time.time()
         saved, log = [], self.live_log(name, "image")
         model, model_said = self._drawn_by(options.get("model"), self.media.default_image)
         livelog.append(log, f"*{time.strftime('%H:%M')}* drawing with {model_said}\n")
-        if said_of_cast:
-            livelog.append(log, f"*{time.strftime('%H:%M')}* {said_of_cast}\n")
+        for said in filter(None, (instead, said_of_cast)):
+            livelog.append(log, f"*{time.strftime('%H:%M')}* {said}\n")
         result = media.generate(self.media, options, job, on_image=self._arrived(name, "image", saved, log, model),
                                 on_unfinished=self._cut_off(name, "image", log, model), on_progress=self._progress(log, "image"),
                                 on_ready=self._ready(log), on_latent=self._latent_kept(name, saved))
@@ -277,6 +281,7 @@ class MediaJobs:
             shown = "\n".join(f"![[{kept}]] {model}" for kept, _ in saved)
         body = (f"{settings}\n\n" + self._timed(result.get("timings"), spec["steps"])
                 + self._beside(turn, unused + self._negative_unheard(header, spec))
+                + (f"{instead}\n\n" if instead else "")
                 + (f"{said_of_cast}\n\n" if said_of_cast else "") + f"{shown}\n")
         saved = [kept for kept, _ in saved]
         if fix_hands or finish:

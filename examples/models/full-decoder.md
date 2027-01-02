@@ -3,6 +3,8 @@ SD15:
 SDXL:
 Chroma:
 
+- [x] Fetch (visor downloads what is missing, one download at a time, even while a job runs)
+
 On this server:
 
 ## About

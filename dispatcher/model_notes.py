@@ -189,7 +189,7 @@ class ModelNotes:
     def _offer_starters(self):
         """A starter note for each kind of model the folder has none of (an edit model, a vision
         model), offered once: one the owner deletes is not offered again. Like every starter it says
-        `Fetch` unticked, so nothing is downloaded until the owner ticks it."""
+        `Fetch` unticked, so nothing is downloaded until the owner ticks it; all but a decoder's, a few MB."""
         path = os.path.join(self.state_dir, "starters.json")
         try:
             with open(path, encoding="utf-8") as f:
@@ -216,7 +216,7 @@ class ModelNotes:
         if added:
             self.log("the models folder had no " + " and no ".join(dict.fromkeys(f"{kind} model" for _, kind in added))
                      + ": wrote the starter " + ", ".join(f"`{name}.md`" for name, _ in added)
-                     + ", with `Fetch` unticked until you tick it")
+                     + ("" if all(kind == "decoder" for _, kind in added) else ", with `Fetch` unticked until you tick it"))
             self.load_models()
 
     def sync_models(self):
@@ -253,6 +253,9 @@ class ModelNotes:
             self._learn_levels(name, model, ollama["tags"])
             found = ("not known: Ollama is not answering" if ollama["tags"] is None else
                      self._language_state(name, model, ollama["tags"]))
+        elif model["kind"] == "decoder" and not problems:
+            found, wrong = self._decoder_state(name, model)
+            problems = problems + wrong
         elif model["kind"] in models.FILE_KINDS and not problems:
             missing = (models.on_disk(models.image_spec(model), self.media.comfy_models) if model["kind"] == "image"
                        else models.edit_missing(models.edit_spec(model), self.media.comfy_models)
@@ -269,13 +272,6 @@ class ModelNotes:
                 said = [fetch.problem(item, self.download_hosts) for item in models.files(model, self.media.comfy_models)
                         if item["target"] in missing]
                 problems = problems + [problem for problem in said if problem]
-        elif model["kind"] == "decoder" and not problems:
-            missing = [path for family in models.DECODER_FAMILIES
-                       for path in models.decoder_missing(model, family, self.media.comfy_models)]
-            found = ("yes" if not missing else
-                     f"not complete: this server has no `{os.path.basename(missing[0])}` in "
-                     f"`{os.path.basename(os.path.dirname(missing[0]))}/`" + (f" (nor {len(missing) - 1} more)"
-                                                                           if len(missing) > 1 else ""))
         else:
             found = ""
         if self.deleted_said.get(name) and not _ticked(model, "fetch") and not _ticked(model, "delete"):
@@ -288,6 +284,19 @@ class ModelNotes:
             if f.read() == fresh:
                 return
         write_file(path, fresh)
+
+    def _decoder_state(self, name, model):
+        """What `On this server` says of a decoder, and what is wrong with its Downloads rows: (the line, problems). A file
+        no address is known for is no problem, as the model's own decoder stands in for it; the line says so."""
+        missing = [item for item in models.files(model, self.media.comfy_models) if not os.path.exists(item["target"])]
+        known = [item for item in missing if item["download"]]
+        found = self._fetch_state(name, model, [item["target"] for item in known]) if known else "yes"
+        nowhere = [f"`{item['file']}`" for item in missing if not item["download"]]
+        if nowhere:
+            found += (f"; but for {' and '.join(nowhere)}, which {'has' if len(nowhere) == 1 else 'have'} no address under "
+                      "`## Downloads`: until then, what would use them is decoded by the model's own decoder")
+        said = [fetch.problem(item, self.download_hosts) for item in known] if _ticked(model, "fetch") else []
+        return found, [problem for problem in said if problem]
 
     def _fetch_state(self, name, model, missing):
         """What `On this server` says of a model with files not on disk: being fetched, failed, or missing."""
@@ -435,7 +444,7 @@ class ModelNotes:
         way, _ = self.internet()
         if way is None:
             return
-        # Image, edit, video and LoRA models: each file a note names (models.files), the main one and its
+        # Image, edit, video and LoRA models, and decoders: each file a note names (models.files), the main one and its
         # parts, fetched one at a time through the VPN (or directly, as the owner allowed), in the same way.
         for name, (model, problems, _) in sorted(self.model_notes.items()):
             if (not model or problems or model["kind"] not in models.FILE_KINDS

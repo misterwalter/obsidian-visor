@@ -10,6 +10,8 @@ import os
 
 import models
 
+HERE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
 LANGUAGE = {
     "official": {"modelfile": "FROM coder:14b", "about": "The coder, as its makers ship it."},
     "second": {"modelfile": "FROM coder:14b\nPARAMETER temperature 0.4", "about": "The same coder, tuned otherwise."},
@@ -89,6 +91,12 @@ def write_notes(folder, language=LANGUAGE, image=IMAGE, edit=EDIT, seers=(), lor
             assert not models.problems_of(model), (name, models.problems_of(model))
             with open(os.path.join(folder, name + ".md"), "w", encoding="utf-8") as f:
                 f.write(models.render(name, model))
+    # The decoders, as the starters are but with Fetch unticked, so that no test downloads their files.
+    for name in ("fast-decoder", "full-decoder"):
+        with open(os.path.join(HERE, "examples", "models", name + ".md"), encoding="utf-8") as f:
+            model = dict(models.read(f.read())[0], fetch="no")
+        with open(os.path.join(folder, name + ".md"), "w", encoding="utf-8") as f:
+            f.write(models.render(name, model))
 
 
 def video_specs():

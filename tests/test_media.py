@@ -1136,9 +1136,13 @@ class MediaTest(unittest.TestCase):
                          "the full one, as set up, is the model's own")
         self.assertEqual(media.decoder_choice(self.settings, "Full-Decoder", "sdxl"), (None, "full-decoder"),
                          "a note's own choice, in any case")
-        with self.assertRaises(media.MediaError) as caught:
-            media.decoder_choice(self.settings, "crisp", "sdxl")
-        self.assertIn("crisp-vae.safetensors", str(caught.exception), "a decoder a note asked for, without its file")
+        self.assertEqual(media.decoder_choice(self.settings, "crisp", "sdxl"), (None, None),
+                         "a decoder a note asked for, without its file: the model's own draws on")
+        self.assertEqual(media.decoder_lacking(self.settings, "Crisp", "sdxl"), ["crisp-vae.safetensors"], "and it is said")
+        self.assertEqual(media.decoder_lacking(self.settings, "fast-decoder", "auraflow"), [], "decoded by the SDXL line")
+        self.assertEqual(media.decoder_lacking(self.settings, "fast-decoder", "sd15"),
+                         ["taesd_encoder.safetensors", "taesd_decoder.safetensors"])
+        self.assertEqual(media.decoder_lacking(self.settings, None, "sd15"), [], "the server's own choice is not the note's")
         self.write(os.path.join(self.settings.comfy_models, "vae", "crisp-vae.safetensors"), "weights")
         self.assertEqual(media.decoder_choice(self.settings, "crisp", "sdxl"), ("crisp-vae.safetensors", "crisp"))
         self.assertEqual(media.decoder_choice(self.settings, "crisp", "sd15"), (None, "crisp"), "empty for a family: its own")

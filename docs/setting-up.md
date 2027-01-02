@@ -84,7 +84,7 @@ you delete is not offered again. One small model of each kind, enough for every
 kind of note on a modest machine: `small` (qwen3:8b) for agent rounds and chats,
 `looker` (qwen2.5vl:3b) to see pictures, `dreamshaper` (DreamShaper 8) to draw
 and `pix2pix` (InstructPix2Pix) to edit, about 18 GB in all. Each has `Fetch`
-unticked: tick it in its note and visor downloads it, one download at a time,
+unticked, all but the decoders (about 20 MB): tick it in its note and visor downloads it, one download at a time,
 even while a job runs. Until then a
 job that needs it comes back at once, saying which note to change. The image and
 edit starters come from Hugging Face, checked against their published SHA-256s.
@@ -121,7 +121,8 @@ deleted from it.
 
 - A model of several files (an edit model's text encoder, VAE and fast LoRA, or
   Chroma's text encoder and VAE) has a `## Downloads` table in its note, a row
-  for each of the other files the note names, with its address and SHA-256:
+  for each of the other files the note names, with its address and SHA-256 (a
+  decoder's note has a row for every file, as it has no main one):
   visor fetches each the same way as the main file (`Download:`, `SHA-256:`),
   one at a time, into the folder its line calls for (`models.files`).
 - Every model is loaded at the size it is stored at (`media.comfy_sizes`).
@@ -303,7 +304,7 @@ cp examples/wireproxy.conf ~/.config/visor/wireproxy.conf    # then edit it
 
 **What does not go through the tunnel.** The tunnel shields what a run fetches,
 and the image models visor fetches for a model note (`Fetch` ticked on an image,
-edit or LoRA model). Three things go straight from the server's own address:
+edit, video or LoRA model, or a decoder). Three things go straight from the server's own address:
 language models, which Ollama downloads itself (`Fetch` ticked on a language
 model's note runs `ollama pull`, and a `## Modelfile` whose `FROM` is not here
 has Ollama fetch it) and which cannot be led through the tunnel; a `New project:`

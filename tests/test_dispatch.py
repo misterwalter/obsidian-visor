@@ -1205,7 +1205,9 @@ class DispatchTest(unittest.TestCase):
         folder = os.path.join(self.tasks, "models")
         with open(os.path.join(self.state, "starters.json"), "w") as f:
             json.dump(["dreamshaper", "looker", "small"], f)
-        os.remove(os.path.join(folder, "quick-edit.md"))
+        for gone in ("quick-edit", "fast-decoder", "full-decoder"):
+            os.remove(os.path.join(folder, gone + ".md"))
+        self.vpn = False  # so that the decoders, ticked to fetch, only wait
         self.d.once()
         starter = open(os.path.join(folder, "pix2pix.md")).read()
         self.assertIn("Kind: edit", starter)
@@ -1213,6 +1215,7 @@ class DispatchTest(unittest.TestCase):
         self.assertTrue(any("no edit model" in line and "`pix2pix.md`" in line for line in self.logged))
         for decoder in ("fast-decoder", "full-decoder"):
             self.assertTrue(os.path.exists(os.path.join(folder, decoder + ".md")), "both decoder starters come together")
+        self.assertIn("- [x] Fetch", open(os.path.join(folder, "fast-decoder.md")).read(), "a few MB, and no use without them")
         for kind in ("small", "looker"):
             self.assertFalse(os.path.exists(os.path.join(folder, kind + ".md")), "kinds the folder has are left alone")
         os.remove(os.path.join(folder, "pix2pix.md"))
@@ -5991,6 +5994,7 @@ class DispatchTest(unittest.TestCase):
         folder = os.path.join(self.tasks, "models")
         for name in os.listdir(folder):
             os.remove(os.path.join(folder, name))
+        self.vpn = False  # so that the decoders, ticked to fetch, only wait
         self.d.once()
         notes = sorted(n for n in os.listdir(folder) if os.path.isfile(os.path.join(folder, n)))
         self.assertEqual(notes, sorted(os.listdir(os.path.join(dispatch.HERE, "examples", "models"))),
@@ -6167,6 +6171,37 @@ class DispatchTest(unittest.TestCase):
         note = open(path).read()
         self.assertIn("The Downloads row for Fast LoRA has no address: say where `lightning.safetensors` downloads from.", note)
         self.assertIn("| Fast LoRA | `lightning.safetensors` |  |  |", note, "its slot, still to fill")
+
+    def test_a_decoder_s_files_are_fetched_from_its_note_and_one_with_no_address_is_said_but_no_problem(self):
+        fake_curl = os.path.join(self.tmp.name, "curl")
+        with open(fake_curl, "w") as f:
+            f.write("#!/usr/bin/env python3\nimport sys\na = sys.argv[1:]\n"
+                    "open(a[a.index('--output') + 1], 'wb').write(b'weights')\n")
+        os.chmod(fake_curl, 0o755)
+        with open(self.config, "a") as f:
+            f.write(f"curl = {fake_curl}\n")
+        self.give_image_models()
+        path = os.path.join(self.tasks, "models", "fast-decoder.md")
+        # As visor wrote it before decoders could be fetched: the box and the addresses come by themselves.
+        with open(path, "w") as f:
+            f.write("Kind: decoder\nSD15: taesd\nSDXL:\nChroma: taef1\n\nOn this server:\n\n## About\n\nTiny.\n")
+        sha = __import__("hashlib").sha256(b"weights").hexdigest()
+        known = {name: (address, sha) for name, (address, _) in dispatch.models.APPROX_FILES.items()}
+        fetched = []
+        with mock.patch.object(dispatch.models, "APPROX_FILES", known):
+            for _ in range(8):
+                self.d.once()
+                if self.d.fetching and self.d.fetching["file"] not in fetched:
+                    fetched.append(self.d.fetching["file"])
+                    self.d.fetching["process"].wait()
+        self.assertEqual(fetched, ["taesd_encoder.safetensors", "taesd_decoder.safetensors"])
+        for name in fetched:
+            self.assertTrue(os.path.isfile(os.path.join(self.d.media.comfy_models, "vae_approx", name)), name)
+        note = open(path).read()
+        self.assertIn("\nOn this server: yes; but for `taef1_encoder.safetensors` and `taef1_decoder.safetensors`, which have no "
+                      "address under `## Downloads`: until then, what would use them is decoded by the model's own decoder\n", note)
+        self.assertNotIn(dispatch.models.BROKEN, note)
+        self.assertEqual(dispatch.media.decoder_choice(self.d.media, "fast-decoder", "sd15"), ("taesd", "fast-decoder"))
 
     def test_the_prompt_guide_of_the_model_that_draws_is_given_to_whoever_writes_the_prompt(self):
         guide = "Danbooru tags, comma-separated: 1girl, red cape, castle, night."

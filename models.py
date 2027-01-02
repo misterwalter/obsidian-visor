@@ -48,6 +48,7 @@ BENCHMARKS = "## Benchmarks"
 DOWNLOADS = "## Downloads"
 DOWNLOADS_HINT = ("*(Where each of this model's other files comes from, for `Fetch`: the address it "
                   "downloads from and its SHA-256, as `Download:` and `SHA-256:` above are for the main file.)*")
+DECODER_HINT = "*(Where each of this decoder's files comes from, for `Fetch`: the address it downloads from and its SHA-256.)*"
 # The lines that name a part of a model, a file of its own beside the main one, and the folder of the
 # models folder it goes in (ComfyUI's layout): (key, the line as written, folder). Each can be fetched
 # as the main file is, from its row in the note's Downloads table.
@@ -99,11 +100,12 @@ LINES = {
               ("Benchmark", "no")],
     # A decoder: what turns a drawing's latent into the picture, for each family of image model. A line names a tiny
     # decoder (APPROX) or a VAE file; empty, it is the model's own.
-    "decoder": [("SD15", ""), ("SDXL", ""), ("Chroma", "")],
+    # Left out, its Fetch is ticked, unlike every other kind's: a tiny decoder is a few MB, and no use without its files.
+    "decoder": [("SD15", ""), ("SDXL", ""), ("Chroma", ""), ("Fetch", "yes")],
 }
 KINDS = tuple(LINES)
 # The kinds of model that are files in ComfyUI's models folder, and those that live in Ollama.
-FILE_KINDS = ("image", "lora", "edit", "video")
+FILE_KINDS = ("image", "lora", "edit", "video", "decoder")
 # The kinds a prompt is written for, each with a prompt guide in its note.
 GUIDED = ("image", "edit", "video")
 OLLAMA_KINDS = ("language", "vision")
@@ -129,6 +131,16 @@ def one_file(family, text_encoder, vae):
 # (TAESD, by madebyollin): the first part of each file's name. The decoder note names one for a family of image model;
 # any other name is a VAE file in vae/.
 APPROX = {"taesd": "SD 1.5", "taesdxl": "SDXL", "taef1": "Flux and Chroma"}
+# Where each tiny decoder's two files come from, {the file's name without its ending: (address, SHA-256)}: what a decoder
+# note's Downloads row says until its owner writes another. None for taef1, which is published as .pth alone (that can run
+# code when loaded) or in a layout ComfyUI does not read.
+_TAESD = "https://huggingface.co/madebyollin/{0}/resolve/main/{0}_{1}.safetensors"
+APPROX_FILES = {
+    "taesd_encoder": (_TAESD.format("taesd", "encoder"), "160d90c61c3a5ce50fe2cbe6404b3429f5763772d61b38523cc37e1525b4e19f"),
+    "taesd_decoder": (_TAESD.format("taesd", "decoder"), "f0fb51dd10d41c26612c070fa0b52ea0215a5ff90792134b4971109dd713c019"),
+    "taesdxl_encoder": (_TAESD.format("taesdxl", "encoder"), "9f37c0b28f72ec4ca835dc7dbf05255bdf323cde8cf12a304674f106466c98ef"),
+    "taesdxl_decoder": (_TAESD.format("taesdxl", "decoder"), "f6013131e7eb412ef20113f1acc2ea7d3e47e53196ca0530fa65d9b61d814b61"),
+}
 # What a decoder note has a line for: the image families (FAMILIES), in the order of its lines.
 DECODER_FAMILIES = ("sd15", "sdxl", "chroma")
 # A family that draws in another's latent space, and so is decoded by that family's line of a decoder note: AuraFlow
@@ -169,6 +181,10 @@ HOW = ("Its name is this note's file name{ollama}. Change a value after its colo
 FETCH = ("**Fetch.** Give the address the file downloads from and its SHA-256, and tick `Fetch`: visor downloads "
          "it through the VPN, one download at a time and even while a job runs, and keeps it only if the hash matches. A model of several files "
          "has a row for each of the others under `## Downloads`.")
+DECODER_FETCH = ("**Fetch.** Each file the lines above name has a row under `## Downloads`: give the address it downloads from and "
+                 "its SHA-256. Visor fills in those it knows, the tiny decoders for SD 1.5 and SDXL. It downloads them through the "
+                 "VPN, one at a time and even while a job runs, and keeps a file only if the hash matches. Until a family's files "
+                 "are here, its pictures are decoded by the model's own decoder.")
 RECIPE = ("**Its recipe**, a `## Modelfile` section at the end with a code block, is registered in Ollama under "
           "this note's name whenever it changes. `FROM` says which weights it is made from: a model in Ollama's "
           "library, such as `qwen3:8b`, or a file. `PARAMETER num_ctx` is its context length, how "
@@ -292,7 +308,8 @@ ROWS = {
     "decoder": [
         ("`SD15:`, `SDXL:`, `Chroma:`", f"The decoder for an image model of that family: a tiny one, {', '.join('`' + n + '`' for n in APPROX)} "
                                          "(files in the models folder's `vae_approx/`), or a VAE file in `vae/`. "
-                                         "Empty: the model's own.", "The model's own")]}
+                                         "Empty: the model's own.", "The model's own"),
+        (*_FILE_ROWS[2][:2], "Ticked")]}
 
 
 def guide_text(name, model):
@@ -304,7 +321,7 @@ def guide_text(name, model):
     how = HOW.format(ollama=", and what it is registered as in Ollama" if kind in OLLAMA_KINDS else "")
     parts = [LEAD[kind].format(name=name) + " " + how, table.rstrip("\n")]
     parts.append(RECIPE if kind == "language" else SEER_RECIPE if kind == "vision" else
-                 FETCH if kind in FILE_KINDS else "")
+                 DECODER_FETCH if kind == "decoder" else FETCH if kind in FILE_KINDS else "")
     article = "an" if kind[0] in "aeiou" else "a"
     return settings.guide(f"How {article} {kind} model's note works", "\n\n".join(p for p in parts if p))
 
@@ -522,6 +539,8 @@ def downloads_of(section):
     """A note's Downloads table: {a part's key: (the address, the SHA-256)}, read by the part each row
     names, so that the file column is only for the owner to see."""
     keys, rows = {label.lower(): key for key, label, _ in PARTS}, {}
+    # (a decoder's files, parts_of: each key is its label in lower case)
+    keys.update({key: key for family in DECODER_FAMILIES for key in (family, f"{family} encoder", f"{family} decoder")})
     for line in section.splitlines():
         cells = [cell.strip().strip("`").strip() for cell in line.strip().strip("|").split("|")]
         if len(cells) >= 4 and cells[0].lower() in keys and (cells[2] or cells[3]):
@@ -529,17 +548,49 @@ def downloads_of(section):
     return rows
 
 
+def parts_of(model):
+    """The files a model's note names beside its main one, which a decoder has none of: [(key, label, file, folder of the
+    models folder)], each with a row in the note's Downloads table."""
+    if model["kind"] != "decoder":
+        return [(key, label, model[key], folder) for key, label, folder in PARTS if model.get(key)]
+    found = []
+    for label in (name for name, _ in LINES["decoder"] if name.lower() in DECODER_FAMILIES):
+        named = (model.get(label.lower()) or "").strip()
+        if named.lower() in APPROX:
+            found += [(f"{label.lower()} {part}", f"{label} {part}", f"{named.lower()}_{part}.safetensors", "vae_approx")
+                      for part in ("encoder", "decoder")]
+        elif named:
+            found.append((label.lower(), label, named, "vae"))
+    return found
+
+
+def source_of(model, key, file):
+    """Where one of parts_of's files comes from, (address, SHA-256): as its row says, else as visor knows a tiny decoder's."""
+    said = (model.get("downloads") or {}).get(key)
+    return said or (APPROX_FILES.get(os.path.splitext(file)[0]) if model["kind"] == "decoder" else None) or ("", "")
+
+
 def files(model, models_dir):
     """Every file a model's note names, as visor fetches them: [{"what" (the line naming it), "file",
     "download", "sha-256", "target"}], the main file first, then each part the note names."""
-    found = [{"what": "File", "file": model["file"], "download": model.get("download", ""),
-              "sha-256": model.get("sha-256", ""), "target": target(model, models_dir)}]
-    for key, label, folder in PARTS:
-        if model.get(key):
-            address, sha = (model.get("downloads") or {}).get(key, ("", ""))
-            found.append({"what": label, "file": model[key], "download": address, "sha-256": sha,
-                          "target": os.path.join(models_dir, folder, model[key])})
+    found = [] if model["kind"] == "decoder" else [
+        {"what": "File", "file": model["file"], "download": model.get("download", ""),
+         "sha-256": model.get("sha-256", ""), "target": target(model, models_dir)}]
+    for key, label, file, folder in parts_of(model):
+        address, sha = source_of(model, key, file)
+        path = os.path.join(models_dir, folder, file)
+        if folder == "vae_approx":
+            # (one there in another format counts, and is the note's: decoder_missing)
+            path = _approx_file(models_dir, os.path.splitext(file)[0]) or path
+        found.append({"what": label, "file": file, "download": address, "sha-256": sha, "target": path})
     return found
+
+
+def _approx_file(models_dir, stem):
+    """The file of a tiny decoder in vae_approx/, in whichever format it is there, or None."""
+    folder = os.path.join(models_dir, "vae_approx")
+    return next((os.path.join(folder, f) for f in sorted(os.listdir(folder) if os.path.isdir(folder) else [])
+                 if f.startswith(stem + ".")), None)
 
 
 def problems_of(model):
@@ -582,6 +633,7 @@ def problems_of(model):
     if kind == "vision":
         yes_no("default"), yes_no("fetch")
     if kind == "decoder":
+        yes_no("fetch")
         for family in DECODER_FAMILIES:
             named = model.get(family, "")
             if named and named.lower() not in APPROX and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._ -]*\.safetensors", named):
@@ -659,17 +711,16 @@ def render(name, model, found="", problems=(), guide=True):
     lines += _thinking_group(model) if model["kind"] in OLLAMA_KINDS else []
     boxes = [settings.toggle(n, (model.get(n.lower()) or "").lower() in YES, SWITCHES[n.lower()])
              for n in names if n.lower() in SWITCHES]
-    lines += ([""] + boxes if boxes else [])  # a decoder's note has none
+    lines += [""] + boxes
     lines += ["", f"On this server: {' '.join(found.split())}".rstrip(), ""]
     if guide:
         lines += [guide_text(name, model).rstrip("\n"), ""]
     if model["kind"] in GUIDED:
         lines += [PROMPT_GUIDE, "", model.get("prompt guide") or GUIDE_HINT, ""]
     lines += [ABOUT, "", model.get("about") or PANEL_HINT, ""]
-    parts = [(label, model[key], *(model.get("downloads") or {}).get(key, ("", ""))) for key, label, _ in PARTS
-             if model.get(key)]
+    parts = [(label, file, *source_of(model, key, file)) for key, label, file, _ in parts_of(model)]
     if parts:
-        lines += [DOWNLOADS, "", DOWNLOADS_HINT, "", "| Part | File | Download | SHA-256 |", "|---|---|---|---|"]
+        lines += [DOWNLOADS, "", DECODER_HINT if model["kind"] == "decoder" else DOWNLOADS_HINT, "", "| Part | File | Download | SHA-256 |", "|---|---|---|---|"]
         lines += [f"| {label} | `{file}` | {address} | {sha} |" for label, file, address, sha in parts]
         lines.append("")
     if model.get("modelfile"):
@@ -838,12 +889,9 @@ def decoder_missing(decoder, family, models_dir):
     if not named:
         return []
     if named.lower() in APPROX:
-        folder, found = os.path.join(models_dir, "vae_approx"), []
-        for part in ("encoder", "decoder"):
-            here = [f for f in (os.listdir(folder) if os.path.isdir(folder) else [])
-                    if f.startswith(f"{named.lower()}_{part}.")]
-            found += [] if here else [os.path.join(folder, f"{named.lower()}_{part}.safetensors")]
-        return found
+        stems = [f"{named.lower()}_{part}" for part in ("encoder", "decoder")]
+        return [os.path.join(models_dir, "vae_approx", stem + ".safetensors") for stem in stems
+                if not _approx_file(models_dir, stem)]
     path = os.path.join(models_dir, "vae", named)
     return [] if os.path.exists(path) else [path]
 
