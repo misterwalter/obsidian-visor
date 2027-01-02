@@ -581,7 +581,7 @@ class ModelNotes:
         own = {models._same(path) for path, _ in media.built_in(self.media)}
         mine = self.model_notes[name][2] if name in self.model_notes else None
         raw = (models.raw_names(self.models_folder, but=mine) or (set(), set(), {}))[0]
-        gone, kept, freed = [], [], 0
+        gone, kept, nowhere = [], [], []
         for item in models.files(model, comfy):
             path = item["target"]
             real = models._same(path)
@@ -598,14 +598,17 @@ class ModelNotes:
             else:
                 size = os.path.getsize(path)
                 os.remove(path)
-                gone.append(f"`{item['file']}` ({models.size_said(size)})")
-                freed += size
+                # (a tiny decoder's may be there in another format than the one its note's table names)
+                there = item["file"] if path.endswith(item["file"]) else os.path.basename(path)
+                gone.append(f"`{there}` ({models.size_said(size)})")
+                if not item["download"]:
+                    nowhere.append("`Download:`" if item["what"] == "File" else f"`{item['file']}`, under `## Downloads`,")
         if not gone:
             said = "Delete was ticked, but nothing of it was on this server to delete"
             return said + (f": kept {'; '.join(kept)}." if kept else ".")
         said = f"Deleted {', '.join(gone)} on {_stamp()}" + (f"; kept {'; '.join(kept)}" if kept else "") + "."
-        return said + (" Tick `Fetch` to download it again." if model.get("download") else
-                       " To fetch it again, give `Download:` its address and tick `Fetch`.")
+        return said + (" Tick `Fetch` to download it again." if not nowhere else
+                       f" To fetch all of it again, give {' and '.join(nowhere)} its address and tick `Fetch`.")
 
     def _delete_from_ollama(self, name, model):
         """Remove a language or vision model from Ollama, with the weights its recipe is made from, keeping what

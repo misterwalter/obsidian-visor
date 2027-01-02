@@ -4,6 +4,7 @@ SDXL:
 Chroma:
 
 - [x] Fetch (visor downloads what is missing, one download at a time, even while a job runs)
+- [ ] Delete (visor deletes it from this server when it is next idle, and keeps this note)
 
 On this server:
 

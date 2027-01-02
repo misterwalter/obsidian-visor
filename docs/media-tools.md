@@ -194,7 +194,8 @@ Hugging Face repositories into `models/comfy/vae_approx/`, and checks them
 against the SHA-256s in the note's `## Downloads`. There is nothing to do by hand.
 
 - Without a pair, pictures of that family are decoded by the model's own
-  decoder, and the decoder's note says what is missing.
+  decoder, and the decoder's note says what is missing. The same goes for a pair
+  deleted with the note's `Delete`.
 - Chroma's (`taef1`): `huggingface.co/madebyollin/taef1` holds only the
   diffusers-format file, not a pair in ComfyUI's layout, and visor takes no
   `.pth` (it can run code when loaded). So Chroma stays on its own decoder

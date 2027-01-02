@@ -81,7 +81,8 @@ SWITCHES = {"fast": "it has a fast mode, in a few steps with its add-on: used un
                          "`## Benchmarks` below"}
 
 # Each kind of model, and its lines: (name, what it stands at when the note leaves it out).
-# "On this server" is visor's to write: what it found.
+# "On this server" is visor's to write: what it found. Every kind has `Fetch` and `Delete` (tests/test_models.py holds
+# them to it).
 LINES = {
     "language": [("Fetch", "no"), ("Delete", "no"), ("Benchmark", "no")],
     "image": [("File", ""), ("Family", "sdxl"), ("Fast", "no"), ("Steps", ""), ("CFG", ""), ("Sampler", ""),
@@ -101,7 +102,7 @@ LINES = {
     # A decoder: what turns a drawing's latent into the picture, for each family of image model. A line names a tiny
     # decoder (APPROX) or a VAE file; empty, it is the model's own.
     # Left out, its Fetch is ticked, unlike every other kind's: a tiny decoder is a few MB, and no use without its files.
-    "decoder": [("SD15", ""), ("SDXL", ""), ("Chroma", ""), ("Fetch", "yes")],
+    "decoder": [("SD15", ""), ("SDXL", ""), ("Chroma", ""), ("Fetch", "yes"), ("Delete", "no")],
 }
 KINDS = tuple(LINES)
 # The kinds of model that are files in ComfyUI's models folder, and those that live in Ollama.
@@ -309,7 +310,7 @@ ROWS = {
         ("`SD15:`, `SDXL:`, `Chroma:`", f"The decoder for an image model of that family: a tiny one, {', '.join('`' + n + '`' for n in APPROX)} "
                                          "(files in the models folder's `vae_approx/`), or a VAE file in `vae/`. "
                                          "Empty: the model's own.", "The model's own"),
-        (*_FILE_ROWS[2][:2], "Ticked")]}
+        (*_FILE_ROWS[2][:2], "Ticked"), _FILE_ROWS[3]]}
 
 
 def guide_text(name, model):
@@ -613,8 +614,6 @@ def problems_of(model):
     if kind in OLLAMA_KINDS and not re.search(r"^FROM\s+\S", model.get("modelfile") or "", re.MULTILINE | re.IGNORECASE):
         problems.append("its recipe has no `FROM` line: add a `## Modelfile` section at the end, with a code block "
                         "saying which weights it is made from, such as `FROM qwen3:8b`.")
-    if kind == "language":
-        yes_no("fetch")
     if kind in BENCHMARKED:
         yes_no("benchmark")
     if kind == "edit":
@@ -629,11 +628,10 @@ def problems_of(model):
         if model["family"].lower() not in EDIT_FAMILIES:
             problems.append(f"`Family: {model['family']}` is not one visor can edit with: use {', '.join(EDIT_FAMILIES)}.")
         number("steps", 1, 150), number("fast steps", 1, 50), number("cfg", 0, 30, whole=False)
-        number("shift", 0, 20, whole=False), yes_no("default"), yes_no("fetch")
+        number("shift", 0, 20, whole=False), yes_no("default")
     if kind == "vision":
-        yes_no("default"), yes_no("fetch")
+        yes_no("default")
     if kind == "decoder":
-        yes_no("fetch")
         for family in DECODER_FAMILIES:
             named = model.get(family, "")
             if named and named.lower() not in APPROX and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._ -]*\.safetensors", named):
@@ -655,7 +653,7 @@ def problems_of(model):
             problems.append(f"`Size: {model['size']}` is not a size: write it as 832x480.")
         if model["sigmas"] and not re.fullmatch(r"\s*\d*\.?\d+(\s*,\s*\d*\.?\d+)+\s*", model["sigmas"]):
             problems.append(f"`Sigmas: {model['sigmas']}` is not a list of numbers: write them as 1.0, 0.725, 0.4219, 0.")
-        yes_no("default"), yes_no("fetch")
+        yes_no("default")
     if kind in ("image", "lora"):
         if not model["file"]:
             problems.append("`File:` is empty: say the model's file name, as it is in the models folder.")
@@ -672,9 +670,7 @@ def problems_of(model):
             problems.append(f"a {model['family'].lower()} model needs its `Text encoder:` and `VAE:` files named too.")
     if kind == "lora":
         number("strength", 0, 2, whole=False)
-    if kind in ("image", "lora"):
-        yes_no("fetch")
-    yes_no("delete")
+    yes_no("fetch"), yes_no("delete")
     return problems
 
 

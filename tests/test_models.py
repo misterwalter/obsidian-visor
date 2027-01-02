@@ -126,6 +126,16 @@ class ModelsTest(unittest.TestCase):
             read, _ = models.read(text)
             self.assertEqual(read["unused"], [], "nothing in the guide is taken for a setting")
 
+    def test_every_kind_s_note_has_a_fetch_and_a_delete_box(self):
+        for kind in models.KINDS:
+            self.assertIn(kind, models.FILE_KINDS + models.OLLAMA_KINDS, "one of the two ways visor fetches and deletes")
+            written = models.render("m", models.blank(kind))
+            for box in ("Fetch", "Delete"):
+                self.assertRegex(written, rf"(?m)^- \[[ x]\] {box} \(", f"a {kind} model's {box}")
+                wrong = models.read(f"Kind: {kind}\n{box}: perhaps\n")[1]
+                self.assertIn(f"`{box}: perhaps` must be yes or no.", wrong, kind)
+            self.assertIn("- [ ] Delete (", written, "never ticked but by the owner")
+
     def test_a_recipe_s_system_line_is_said_to_have_no_effect(self):
         model = dict(models.blank("language"), modelfile="FROM qwen3:8b\nSYSTEM You are terse.")
         text = models.render("coder", model)
@@ -343,7 +353,7 @@ class ModelsTest(unittest.TestCase):
     def test_a_decoder_s_note_lists_its_files_and_where_visor_knows_they_come_from(self):
         older = "Kind: decoder\nSD15:\nSDXL: taesdxl\nChroma: crisp.safetensors\n\nOn this server: yes\n\n## About\n\nMine.\n"
         model, problems = models.read(older)
-        self.assertEqual((problems, model["fetch"]), ([], "yes"), "a note from before decoders had the box")
+        self.assertEqual((problems, model["fetch"], model["delete"]), ([], "yes", "no"), "a note from before decoders had the boxes")
         written = models.render("d", model)
         address, sha = models.APPROX_FILES["taesdxl_encoder"]
         self.assertIn(f"| SDXL encoder | `taesdxl_encoder.safetensors` | {address} | {sha} |", written)

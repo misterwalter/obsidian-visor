@@ -91,7 +91,8 @@ edit starters come from Hugging Face, checked against their published SHA-256s.
 Which models a server has, and what the owner calls them, stay in the notes and
 out of this repository.
 
-Ticking `Delete` in a model's note frees its space: while idle, visor deletes the
+Every kind of model note has a `Fetch` and a `Delete` box. Ticking `Delete` frees the
+model's space: while idle, visor deletes the
 files the note names, or removes the model from Ollama with the weights its recipe
 is made from, keeping anything another note names too or visor's own features
 use. It then unticks `Delete` and `Fetch`, and the note stays, saying what went,

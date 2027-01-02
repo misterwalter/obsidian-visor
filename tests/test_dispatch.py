@@ -6294,10 +6294,37 @@ class DispatchTest(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(comfy, "text_encoders", "qwen-vl.safetensors")), "the other's too")
         note = open(path).read()
         self.assertIn("Deleted `qwen-edit.safetensors` (2 MB), `qwen-vae.safetensors` (2 MB) on ", note)
-        self.assertIn("; kept `qwen-vl.safetensors`, which `other-edit` names too. Tick `Fetch` to download it again.",
-                      note)
+        self.assertIn("; kept `qwen-vl.safetensors`, which `other-edit` names too. To fetch all of it again, give `qwen-vae.safetensors`, "
+                      "under `## Downloads`, its address and tick `Fetch`.", note)
         self.assertIn("- [ ] Delete (", note)
         self.assertIn("- [ ] Fetch (", note)
+
+    def test_a_decoder_s_note_deletes_its_files_but_what_another_decoder_names_and_drawing_goes_on_without_them(self):
+        self.vpn = False  # so that the other decoders, ticked to fetch, only wait
+        self.give_image_models()
+        folder = os.path.join(self.d.media.comfy_models, "vae_approx")
+        os.makedirs(folder, exist_ok=True)
+        for file in ("taesd_encoder.safetensors", "taesd_decoder.safetensors", "taesdxl_encoder.safetensors",
+                     "taesdxl_decoder.safetensors", "taef1_decoder.pth"):
+            with open(os.path.join(folder, file), "wb") as f:
+                f.write(b"w" * 2_000_000)
+        path = os.path.join(self.tasks, "models", "fast-decoder.md")
+        for name, lines in (("fast-decoder", "SD15: taesd\nSDXL: taesdxl\nChroma: taef1\nFetch: no\nDelete: yes"),
+                            ("other-decoder", "SDXL: taesdxl\nFetch: no")):
+            with open(os.path.join(self.tasks, "models", name + ".md"), "w") as f:
+                f.write(f"Kind: decoder\n{lines}\n")
+        for _ in range(3):
+            self.d.once()
+        self.assertEqual(sorted(os.listdir(folder)), ["taesdxl_decoder.safetensors", "taesdxl_encoder.safetensors"])
+        note = open(path).read()
+        self.assertIn("Deleted `taesd_encoder.safetensors` (2 MB), `taesd_decoder.safetensors` (2 MB), `taef1_decoder.pth` (2 MB) on ", note)
+        self.assertIn("; kept `taesdxl_encoder.safetensors`, which `other-decoder` names too; "
+                      "`taesdxl_decoder.safetensors`, which `other-decoder` names too. To fetch all of it again, give "
+                      "`taef1_decoder.safetensors`, under `## Downloads`, its address and tick `Fetch`.", note)
+        self.assertIn("- [ ] Delete (", note)
+        self.assertIn("- [ ] Fetch (", note, "and so it is not fetched straight back")
+        self.assertEqual(dispatch.media.decoder_choice(self.d.media, "fast-decoder", "sd15"), (None, None))
+        self.assertEqual(dispatch.media.decoder_choice(self.d.media, "fast-decoder", "sdxl"), ("taesdxl", "fast-decoder"))
 
     def test_a_model_with_both_fetch_and_delete_ticked_is_left_as_it_is_and_says_so(self):
         self.give_image_models("anime-xl")
