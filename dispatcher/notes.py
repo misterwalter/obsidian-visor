@@ -60,12 +60,13 @@ def parse_header(owner_text):
     """What the top of a note says: project, model, round and the rest, each a `Key: value`
     line or a group of tick boxes, and a list (kinds.LISTS) the items ticked under it. A link in
     a value is read as the name of what it points to (settings.named). Missing ones are None.
-    header["models"] lists every model the note names, more than one only for a kind of note that takes
-    several (kinds.takes_several); header["model"] is the first of them. header["problems"] lists anything
+    header["ticked"] lists everything ticked, or typed, under each line that can take several on some kind of note
+    (kinds.SEVERAL), more than one only on a kind that does; header[line] is the first of them, and header["models"] the
+    list for `Model:`. header["problems"] lists anything
     that could not be read, such as a group with several boxes ticked where one is meant."""
     header = dict.fromkeys(HEADER_KEYS + CHAT_PERMISSIONS + ("round", "round text"))
     header["problems"] = []
-    header["models"], several, typed = [], None, False  # several: the boxes ticked under `Model:`, when more than one
+    several, typed = {}, set()  # several: {line: (the boxes ticked under it, why one is meant)}, when more than one is
     for entry in settings.scan(owner_text, HEADER_WORDS, top_only=True)[0]:
         key, value = entry["key"], settings.named(entry["value"]).strip()
         boxes = None if entry["boxes"] is None else [(on, settings.named(c).strip()) for on, c in entry["boxes"]]
@@ -75,10 +76,10 @@ def parse_header(owner_text):
                 header[key] = ([choice for on, choice in boxes if on] if boxes is not None else
                                [value] if value else [])
             continue
-        if key == "model" and boxes is not None and not header[key] and several is None:
+        if key in kinds.SEVERAL and boxes is not None and not header[key] and key not in several:
             ticked = list(dict.fromkeys(choice for on, choice in boxes if on))
             if len(ticked) > 1:
-                several = (ticked, settings.choose(boxes)[1])
+                several[key] = (ticked, settings.choose(boxes)[1])
                 continue
         if boxes is not None:
             value, problem = settings.choose(boxes)
@@ -97,16 +98,19 @@ def parse_header(owner_text):
                 header[key] = value
         elif not header[key]:
             header[key] = value
-            typed = typed or key == "model" and boxes is None
-    if several and not kinds.takes_several(kinds.kind_of(header)):
-        header["problems"].append(f"under `Model`, {several[1]}.")
-    elif several:
-        header["models"] = several[0]
-    elif header["model"]:
-        header["models"] = (kinds.names_listed(header["model"]) if typed and kinds.takes_several(kinds.kind_of(header))
-                            else [header["model"]])
-    if header["models"]:
-        header["model"] = header["models"][0]
+            typed |= {key} if boxes is None else set()
+    header["ticked"] = {}
+    for key in kinds.SEVERAL:
+        takes, names = kinds.takes_several(kinds.kind_of(header), key), []
+        if key in several and takes:
+            names = several[key][0]
+        elif key in several:
+            header["problems"].append(f"under `{key.capitalize()}`, {several[key][1]}.")
+        elif header[key]:
+            names = kinds.names_listed(header[key]) if key in typed and takes else [header[key]]
+        header["ticked"][key] = names
+        header[key] = names[0] if names else header[key]
+    header["models"] = header["ticked"]["model"]
     if retention.problem(header.get(retention.KEY)):
         header["problems"].append(retention.problem(header[retention.KEY]) + ".")
     return header

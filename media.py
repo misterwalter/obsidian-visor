@@ -84,6 +84,8 @@ class Settings:
         # The decoders (models.py, kind decoder): {name: what it names for each family}, and which one is the fast
         # one, drawn with when a note names none, and which the full one, that a finished picture is improved with.
         self.decoders, self.fast_decoder, self.full_decoder = {}, None, None
+        # The upscalers (models.py, kind upscaler), and the one used when a note names none.
+        self.upscalers, self.default_upscaler = {}, None
 
 
 def settings_from(config_path, state_dir):
@@ -95,6 +97,7 @@ def settings_from(config_path, state_dir):
     settings.image_models, settings.default_image = models.images(found)
     settings.edit_models, settings.default_edit = models.edits(found)
     settings.video_models, settings.default_video = models.videos(found)
+    settings.upscalers, settings.default_upscaler = models.upscalers(found)
     settings.decoders = models.decoders(found)
     settings.fast_decoder = "fast-decoder" if "fast-decoder" in settings.decoders else None
     settings.full_decoder = "full-decoder" if "full-decoder" in settings.decoders else None
@@ -1091,8 +1094,29 @@ def _loaded_model(graph, spec):
     return model, clip, vae
 
 
-def finish_graph(spec, image_name):
-    """Redraw an image at FINISH_SCALE times its size with the same prompt: the "hires fix"."""
+def _enlarged(graph, upscaler, size=None):
+    """The graph's `image` enlarged by an upscaler (models.upscalers), and brought to size, (width, height), when given."""
+    graph["upscaler"] = {"class_type": "UpscaleModelLoader", "inputs": {"model_name": upscaler["file"]}}
+    graph["enlarged"] = {"class_type": "ImageUpscaleWithModel", "inputs": {"upscale_model": ["upscaler", 0], "image": ["image", 0]}}
+    if not size:
+        return ["enlarged", 0]
+    graph["sized"] = {"class_type": "ImageScale", "inputs": {"image": ["enlarged", 0], "upscale_method": "lanczos",
+                                                              "width": size[0], "height": size[1], "crop": "disabled"}}
+    return ["sized", 0]
+
+
+def upscale_graph(image_name, upscaler, width, height):
+    """An image of this size enlarged by an upscaler, and nothing redrawn: to its note's `Scale:`, else by its own."""
+    graph = {"image": {"class_type": "LoadImage", "inputs": {"image": image_name}}}
+    scale = upscaler.get("scale")
+    bigger = _enlarged(graph, upscaler, (round(width * scale), round(height * scale)) if scale else None)
+    graph["save"] = {"class_type": "SaveImage", "inputs": {"images": bigger, "filename_prefix": "upscaled"}}
+    return graph
+
+
+def finish_graph(spec, image_name, upscaler=None, size=None):
+    """Redraw an image at FINISH_SCALE times its size with the same prompt: the "hires fix". upscaler: what enlarges it
+    first, from size, (width, height), for sharper lines to redraw from; else it is plainly scaled."""
     graph = {}
     model, clip, vae = _loaded_model(graph, spec)
     graph["positive"] = {"class_type": "CLIPTextEncode", "inputs": {"text": spec["prompt"], "clip": clip}}
@@ -1100,7 +1124,12 @@ def finish_graph(spec, image_name):
     graph["image"] = {"class_type": "LoadImage", "inputs": {"image": image_name}}
     graph["bigger"] = {"class_type": "ImageScaleBy", "inputs": {"image": ["image", 0], "upscale_method": "lanczos",
                                                                  "scale_by": FINISH_SCALE}}
-    graph["encode"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["bigger", 0], "vae": vae}}
+    bigger = ["bigger", 0]
+    if upscaler:
+        del graph["bigger"]
+        grid = GRID.get(spec["kind"], 8)
+        bigger = _enlarged(graph, upscaler, tuple(int(side * FINISH_SCALE) // grid * grid for side in size))
+    graph["encode"] = {"class_type": "VAEEncode", "inputs": {"pixels": bigger, "vae": vae}}
     graph["sampler"] = {"class_type": "KSampler", "inputs": {
         "model": model, "positive": ["positive", 0], "negative": ["negative", 0], "latent_image": ["encode", 0],
         "seed": spec["seed"], "steps": FINISH_STEPS, "cfg": spec["cfg"],
@@ -1202,17 +1231,26 @@ def _png_size(path):
     return struct.unpack(">II", head[16:24])
 
 
-def improve(settings, options, images, job, hands=False, finish=False, latents=None, on_progress=None, on_image=None):
-    """Make improved copies of images: hands redrawn, then a finish pass, as asked. on_image(source,
+def improve(settings, options, images, job, hands=False, finish=False, latents=None, on_progress=None, on_image=None,
+            upscale=False, upscalers=()):
+    """Make improved copies of images: hands redrawn, then a finish pass, then enlarged by an upscaler, as asked.
+    upscalers: [an upscaler with its name (models.upscalers)], which enlarge the image before its finish pass too; each
+    makes a copy of its own. To be enlarged and no more, an image needs no image model. on_image(source,
     improved png, note, n) as each is done. latents: {picture: (its saved latent, facts)}: a picture of
     this model whose latent is kept has its hands redrawn in the latent, with no encode. Returns {"files": [(source, improved png)], "spec",
     "notes": [text per image]}."""
-    if not (hands or finish):
-        raise MediaError("nothing to improve: tick `Fix hands`, `Finish`, or both.")
-    check_improvable(settings, options)
-    spec = image_spec(dict(options, pose=None), settings.image_models, settings.default_image)
-    # Both ways through the full decoder: a picture first decoded with a tiny one is no place to start from.
-    spec["vae_file"], spec["decoder"] = decoder_choice(settings, None, spec["kind"], role="full")
+    if not (hands or finish or upscale):
+        raise MediaError("nothing to improve: tick `Fix hands`, `Finish` or `Upscale`.")
+    if upscale and not upscalers:
+        raise MediaError("there is no upscaler to enlarge with: each is a note in `models/`, with `Kind: upscaler`.")
+    if hands or finish:
+        check_improvable(settings, options)
+        spec = image_spec(dict(options, pose=None), settings.image_models, settings.default_image)
+        # Both ways through the full decoder: a picture first decoded with a tiny one is no place to start from.
+        spec["vae_file"], spec["decoder"] = decoder_choice(settings, None, spec["kind"], role="full")
+    else:
+        spec = {"name": upscalers[0]["name"],
+                "weights": [os.path.join(settings.comfy_models, "upscale_models", u["file"]) for u in upscalers]}
     os.makedirs(os.path.join(job, "input"), exist_ok=True)
     results, notes = [], []
     with comfy_server(settings, job, spec) as comfy:
@@ -1241,15 +1279,24 @@ def improve(settings, options, images, job, hands=False, finish=False, latents=N
                                 + (" from the saved latent" if "latent" in graph else ""))
                 else:
                     note.append("no hands found to redraw")
-            if finish:
-                (out,) = comfy.run(finish_graph(spec, current), on_progress)
-                current = f"finished{i}.png"
-                shutil.copyfile(out, os.path.join(job, "input", current))
-                note.append(f"finished at {int(width * FINISH_SCALE)}×{int(height * FINISH_SCALE)}")
-            results.append((source, os.path.join(job, "input", current)))
-            notes.append(", ".join(note))
-            if on_image:
-                on_image(source, results[-1][1], notes[-1], i + 1)
+            before, said = current, note
+            for k, upscaler in enumerate((upscalers or [None]) if finish or upscale else [None]):
+                current, note = before, list(said)
+                if finish:
+                    (out,) = comfy.run(finish_graph(spec, current, upscaler, (width, height)), on_progress)
+                    current = f"finished{i}{f'-{k}' if k else ''}.png"
+                    shutil.copyfile(out, os.path.join(job, "input", current))
+                    note.append("finished at {}×{}".format(*_png_size(out))
+                                + (f", enlarged first by `{upscaler['name']}`" if upscaler else ""))
+                if upscale:
+                    (out,) = comfy.run(upscale_graph(current, upscaler, *_png_size(os.path.join(job, "input", current))), on_progress)
+                    current = f"upscaled{i}{f'-{k}' if k else ''}.png"
+                    shutil.copyfile(out, os.path.join(job, "input", current))
+                    note.append("enlarged to {}×{} by `{}`".format(*_png_size(out), upscaler["name"]))
+                results.append((source, os.path.join(job, "input", current)))
+                notes.append(", ".join(note))
+                if on_image:
+                    on_image(source, results[-1][1], notes[-1], len(results))
     return {"files": results, "spec": spec, "notes": notes}
 
 
@@ -1334,7 +1381,8 @@ class comfy_server:
         with open(paths, "w") as f:
             f.write(f"visor:\n  base_path: {settings.comfy_models}\n  checkpoints: checkpoints\n  loras: loras\n"
                     "  vae: vae\n  text_encoders: text_encoders\n  diffusion_models: diffusion_models\n"
-                    "  controlnet: controlnet\n  clip_vision: clip_vision\n  vae_approx: vae_approx\n")
+                    "  controlnet: controlnet\n  clip_vision: clip_vision\n  vae_approx: vae_approx\n"
+                    "  upscale_models: upscale_models\n")
         self.sock, port = os.path.join(job, "comfy.sock"), _free_port()
         # On the graphics card when its PyTorch can reach one; told to keep to the processor otherwise,
         # since without a card it would fail looking for one.
@@ -1343,7 +1391,8 @@ class comfy_server:
         processor += comfy_sizes(weights) if spec.get("keep_sizes", True) else []
         # ComfyUI listens on a port inside the wall, where the network is its own and empty;
         # socat joins that port to a socket in the job folder, which visor can reach.
-        serve = ["sh", "-c", 'sock=$0; port=$1; shift; socat UNIX-LISTEN:"$sock",fork TCP:127.0.0.1:"$port" & exec "$@"',
+        # PyTorch on a graphics card compiles some of its parts as it goes, which fails where there is no C compiler.
+        serve = ["sh", "-c", 'export TORCH_DISABLE_NATIVE_JIT=1; sock=$0; port=$1; shift; socat UNIX-LISTEN:"$sock",fork TCP:127.0.0.1:"$port" & exec "$@"',
                  self.sock, str(port), settings.comfy_python, main, *processor, "--listen", "127.0.0.1", "--port", str(port),
                  # No add-ons, no paid cloud nodes; and the built-in add-on installer stays off,
                  # since it runs only when given --enable-manager.

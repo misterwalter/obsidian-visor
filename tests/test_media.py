@@ -82,6 +82,7 @@ FAKE_COMFY = textwrap.dedent('''\
                 "MakeTrainingDataset", "TrainLoraNode", "SaveLoRA", "InstructPixToPixConditioning",
                 "EmptyLTXVLatentVideo", "LTXVImgToVideo", "LTXVConditioning", "LTXVScheduler", "ManualSigmas",
                 "SamplerCustom", "ModelSamplingSD3", "WanVaceToVideo",
+                "UpscaleModelLoader", "ImageUpscaleWithModel",
                 "SaveLatent", "LoadLatent", "LatentCrop", "LatentCompositeMasked", "LatentUpscaleBy"}
     # As ComfyUI does, a workflow that leaves out an input a node requires is refused, defaults or no.
     REQUIRED = {
@@ -108,10 +109,10 @@ FAKE_COMFY = textwrap.dedent('''\
         "ModelSamplingSD3": ["model", "shift"],
         "WanVaceToVideo": ["positive", "negative", "vae", "width", "height", "length", "batch_size", "strength"]}
     inputs_dir = args[args.index("--input-directory") + 1]
-    def png(side=1):
-        raw = (b"\\x00" + b"\\xff\\x00\\x00" * side) * side
+    def png(side=1, height=None):
+        raw = (b"\\x00" + b"\\xff\\x00\\x00" * side) * (height or side)
         chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
-        return b"\\x89PNG\\r\\n\\x1a\\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0)) + \\
+        return b"\\x89PNG\\r\\n\\x1a\\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", side, height or side, 8, 2, 0, 0, 0)) + \\
                chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
     history = {}
     listening = []  # the websockets visor listens on
@@ -174,9 +175,21 @@ FAKE_COMFY = textwrap.dedent('''\
             count = frames or count
             prefix = next(n["inputs"]["filename_prefix"] for n in graph.values() if n["class_type"] == "SaveImage")
             images = []
+            # An enlarged picture comes out at the size it is brought to, or so many times the size of the one loaded.
+            shape = (16 if frames else 1,)
+            if "image" in graph and ("sized" in graph or "bigger" in graph or "enlarged" in graph):
+                with open(os.path.join(inputs_dir, graph["image"]["inputs"]["image"]), "rb") as f:
+                    shape = struct.unpack(">II", f.read(24)[16:24])
+                by = graph["bigger"]["inputs"]["scale_by"] if "bigger" in graph else 4
+                shape = tuple(int(side * by) for side in shape)
+                if "sized" in graph:
+                    shape = (graph["sized"]["inputs"]["width"], graph["sized"]["inputs"]["height"])
+            elif "hands" in prefix and "image" in graph:
+                with open(os.path.join(inputs_dir, graph["image"]["inputs"]["image"]), "rb") as f:
+                    shape = struct.unpack(">II", f.read(24)[16:24])
             for i in range(count):
                 name = f"{prefix}_{len(history) + 1:03d}_{i + 1:05d}_.png"
-                open(os.path.join(out, name), "wb").write(png(16 if frames else 1))
+                open(os.path.join(out, name), "wb").write(png(*shape))
                 images.append({"filename": name, "subfolder": "", "type": "output"})
             for node in graph.values():
                 if node["class_type"] == "SaveLatent":
@@ -795,6 +808,46 @@ class MediaTest(unittest.TestCase):
         self.assertEqual(graphs[0]["box0"]["inputs"]["width"], 20)
         self.assertEqual(graphs[1]["bigger"]["inputs"]["scale_by"], media.FINISH_SCALE)
         self.assertEqual(graphs[1]["image"]["inputs"]["image"], "handsdone0.png", "the finish pass takes the fixed hands")
+
+    def picture(self, width, height):
+        path = os.path.join(self.tmp.name, f"{width}x{height}.png")
+        chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+        with open(path, "wb") as f:
+            f.write(bytes.fromhex("89504e470d0a1a0a") + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                    + chunk(b"IDAT", zlib.compress(bytes(4))) + chunk(b"IEND", b""))
+        return path
+
+    def test_an_upscaler_enlarges_before_the_finish_pass_and_on_its_own_and_several_make_a_copy_each(self):
+        crisp = {"name": "crisp", "file": "4x-crisp.safetensors", "scale": 2.0}
+        soft = {"name": "soft", "file": "2x-soft.safetensors", "scale": None}
+        source, seen = self.picture(64, 48), []
+        for upscaler in (crisp, soft):
+            self.write(os.path.join(self.settings.comfy_models, "upscale_models", upscaler["file"]), "weights")
+        result = media.improve(self.settings, {"prompt": "a fox", "model": "photo-xl"}, [source], self.job, finish=True,
+                               upscalers=[crisp, soft], on_image=lambda s, made, note, n: seen.append((note, n)))
+        self.assertEqual(result["notes"], ["finished at 96×72, enlarged first by `crisp`", "finished at 96×72, enlarged first by `soft`"])
+        self.assertEqual(seen, [(note, n) for n, note in enumerate(result["notes"], start=1)])
+        self.assertEqual(len({made for _, made in result["files"]}), 2, "a copy by each")
+        graphs = [json.loads(l) for l in open(os.path.join(self.job, "graphs.jsonl"))]
+        self.assertEqual([g["upscaler"]["inputs"]["model_name"] for g in graphs], [crisp["file"], soft["file"]])
+        self.assertEqual({g["image"]["inputs"]["image"] for g in graphs}, {"source0.png"}, "each from the same picture")
+        self.assertEqual(graphs[0]["encode"]["inputs"]["pixels"], ["sized", 0])
+        self.assertNotIn("bigger", graphs[0])
+        # Enlarged and no more: no image model is asked for, and a note's own Scale: says how large.
+        alone = os.path.join(self.tmp.name, "alone")
+        result = media.improve(self.settings, {"prompt": "x", "model": "chroma"}, [source], alone, upscale=True,
+                               upscalers=[crisp, soft])
+        self.assertEqual(result["notes"], ["enlarged to 128×96 by `crisp`", "enlarged to 256×192 by `soft`"])
+        graphs = [json.loads(l) for l in open(os.path.join(alone, "graphs.jsonl"))]
+        self.assertEqual({n["class_type"] for g in graphs for n in g.values()},
+                         {"LoadImage", "UpscaleModelLoader", "ImageUpscaleWithModel", "ImageScale", "SaveImage"})
+        self.assertIn("upscale_models: upscale_models", open(os.path.join(alone, "model-paths.yaml")).read())
+        # Both: finished, then enlarged from there.
+        both = media.improve(self.settings, {"prompt": "x", "model": "photo-xl"}, [source], os.path.join(self.tmp.name, "both"),
+                             finish=True, upscale=True, upscalers=[crisp])
+        self.assertEqual(both["notes"], ["finished at 96×72, enlarged first by `crisp`, enlarged to 192×144 by `crisp`"])
+        with self.assertRaises(media.MediaError):
+            media.improve(self.settings, {"prompt": "x", "model": "photo-xl"}, [source], self.job, upscale=True)
 
     def test_hands_are_redrawn_in_the_saved_latent_when_there_is_one(self):
         source = os.path.join(self.tmp.name, "pic.png")

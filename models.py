@@ -99,6 +99,8 @@ LINES = {
               ("Scheduler", ""), ("Sigmas", ""), ("Shift", ""), ("Frames per second", ""), ("Size", ""), ("Prefix", ""),
               ("Negative", ""), ("Default", "no"), ("Download", ""), ("SHA-256", ""), ("Fetch", "no"), ("Delete", "no"),
               ("Benchmark", "no")],
+    # An upscaler: what enlarges a finished picture, whichever model drew it.
+    "upscaler": [("File", ""), ("Scale", ""), ("Default", "no"), ("Download", ""), ("SHA-256", ""), ("Fetch", "no"), ("Delete", "no")],
     # A decoder: what turns a drawing's latent into the picture, for each family of image model. A line names a tiny
     # decoder (APPROX) or a VAE file; empty, it is the model's own.
     # Left out, its Fetch is ticked, unlike every other kind's: a tiny decoder is a few MB, and no use without its files.
@@ -106,7 +108,7 @@ LINES = {
 }
 KINDS = tuple(LINES)
 # The kinds of model that are files in ComfyUI's models folder, and those that live in Ollama.
-FILE_KINDS = ("image", "lora", "edit", "video", "decoder")
+FILE_KINDS = ("image", "lora", "edit", "video", "upscaler", "decoder")
 # The kinds a prompt is written for, each with a prompt guide in its note.
 GUIDED = ("image", "edit", "video")
 OLLAMA_KINDS = ("language", "vision")
@@ -170,12 +172,15 @@ LEAD = {"language": "**A language model, `{name}`.** It writes and answers. A no
                     "its `Model:` line.",
         "image": "**An image model, `{name}`.** It draws pictures. An Image note names it on its `Model:` line.",
         "lora": "**A LoRA, `{name}`.** An add-on that teaches the image models of its family a character or a "
-                "style. A character's note names it on its `LoRA:` line.",
+                "style. An Image note names it under `LoRA`, with any strength of its own after it, and a "
+                "character's note on its `LoRA:` line.",
         "vision": "**A vision model, `{name}`.** It looks at pictures, to check them and caption them.",
         "edit": "**An edit model, `{name}`.** It changes a picture by instruction. An Edit or Character set note "
                 "names it on its `Model:` line.",
         "video": "**A video model, `{name}`.** It makes a short video from what happens and a picture or video to "
                  "start from. A Video note names it on its `Model:` line.",
+        "upscaler": "**An upscaler, `{name}`.** It enlarges a finished picture, whichever model drew it, and sharpens it as it "
+                    "was trained to. An Image note names it under `Upscaler`, for its `Upscale` and `Finish` boxes.",
         "decoder": "**A decoder, `{name}`.** It turns what a drawing model made, its latent, into the picture. A tiny "
                    "one is quick and a little rougher; a full one is slow and finer. An Image note names it on its "
                    "`Decoder:` line, and `VISOR.md` says which one is the fast one and which the full one."}
@@ -260,8 +265,8 @@ ROWS = {
     "lora": [
         ("`File:`", "The LoRA's file, in the models folder's `loras/`.", ""),
         ("`Family:`", f"The image models it adds onto: {', '.join(FAMILIES)}.", "sdxl"),
-        ("`Trigger:`", "The word it was trained on, put into the prompt whenever it is used.", ""),
-        ("`Strength:`", "How strongly it pulls, from 0 to 2.", "1.0"),
+        ("`Trigger:`", "The words it was trained on, put into the prompt whenever it is used.", ""),
+        ("`Strength:`", "How strongly it pulls, from 0 to 2, where an Image note gives no other.", "1.0"),
         _FILE_ROWS[0], *_FILE_ROWS[2:]],
     "vision": [
         _THINKING,
@@ -311,6 +316,11 @@ ROWS = {
                                "with a link to the clips. The box is unticked as it begins: each tick is a new benchmark "
                                "([Benchmarks](docs/benchmarks.md)).",
          "Unticked")],
+    "upscaler": [
+        ("`File:`", "The upscaler's file, in the models folder's `upscale_models/`.", ""),
+        ("`Scale:`", "How many times larger each side of the picture comes out, such as 2 or 1.5: what the upscaler makes is "
+                     "brought to that size.", "The upscaler's own, mostly 2 or 4"),
+        *_FILE_ROWS],
     "decoder": [
         (", ".join(f"`{name}:`" for name, _ in LINES["decoder"] if name.lower() in DECODER_FAMILIES), f"The decoder for an image model of that family: a tiny one, {', '.join('`' + n + '`' for n in APPROX)} "
                                          "(files in the models folder's `vae_approx/`), or a VAE file in `vae/`. "
@@ -675,6 +685,12 @@ def problems_of(model):
             problems.append(f"a {model['family'].lower()} model needs its `Text encoder:` and `VAE:` files named too.")
     if kind == "lora":
         number("strength", 0, 2, whole=False)
+    if kind == "upscaler":
+        if not model["file"]:
+            problems.append("`File:` is empty: say the upscaler's file name, as it is in the models folder's upscale_models/.")
+        elif not model["file"].endswith(".safetensors"):
+            problems.append("`File:` must be a .safetensors file: the older formats can run code when loaded.")
+        number("scale", 1, 8, whole=False), yes_no("default")
     yes_no("fetch"), yes_no("delete")
     return problems
 
@@ -801,8 +817,8 @@ def languages(found):
 
 
 def target(model, models_dir):
-    """Where an image, edit or LoRA model's main file goes in the models folder."""
-    folder = ("loras" if model["kind"] == "lora" else "checkpoints" if model["kind"] == "video" else
+    """Where the main file of a model of files goes in the models folder."""
+    folder = ("upscale_models" if model["kind"] == "upscaler" else "loras" if model["kind"] == "lora" else "checkpoints" if model["kind"] == "video" else
               "checkpoints" if model["kind"] == "edit" and one_file(model["family"], model["text encoder"], model["vae"]) else
               "diffusion_models" if model["kind"] == "edit" else FAMILIES.get(model["family"].lower(), "checkpoints"))
     return os.path.join(models_dir, folder, model["file"])
@@ -901,6 +917,22 @@ def loras(found):
     """The usable LoRAs: {name: {"file", "family", "trigger", "strength"}}."""
     return {name: {"file": m["file"], "family": m["family"].lower(), "trigger": m["trigger"],
                    "strength": float(m["strength"] or 1.0)} for name, m in usable(found, "lora").items()}
+
+
+def upscalers(found):
+    """The usable upscalers as media.py takes them, {name: {"file", "scale" (None: its own)}}, and the default's name: the
+    one with `Default` ticked, or the only one there is; else None."""
+    usable_ = usable(found, "upscaler")
+    marked = [name for name, m in sorted(usable_.items()) if m["default"].lower() in YES] or (
+        list(usable_) if len(usable_) == 1 else [])
+    return ({name: {"file": m["file"], "scale": float(m["scale"]) if m["scale"] else None} for name, m in usable_.items()},
+            marked[0] if marked else None)
+
+
+def upscaler_missing(spec, models_dir):
+    """The files an upscaler needs that are not in the models folder."""
+    path = os.path.join(models_dir, "upscale_models", spec["file"])
+    return [] if os.path.exists(path) else [path]
 
 
 def vision(found):
@@ -1078,7 +1110,7 @@ GUESSES = (
 # neither has a note of its own.
 PART_FOLDERS = ("text_encoders", "vae", "clip")
 FOLDER_GUESS = {"checkpoints": ("image", "sdxl"), "diffusion_models": ("image", "chroma"), "unet": ("image", "chroma"),
-                "loras": ("lora", "sdxl")}
+                "loras": ("lora", "sdxl"), "upscale_models": ("upscaler", "")}
 
 
 def header_names(path):
@@ -1156,9 +1188,10 @@ def note_for_file(item, sha, when):
     """A new note for a loose file in the models folder (loose_files), from what visor guessed of it."""
     kind, family, how = item["guess"]
     folder, _, rest = item["id"].partition("/")
-    model = dict(blank(kind), file=rest, family=family, **{"sha-256": sha})
+    model = dict(blank(kind), file=rest, **{"sha-256": sha}, **({"family": family} if family else {}))
     about = (f"Visor found `{item['id']}` on this server ({size_said(item['size'])}), named by no note, and wrote "
-             f"this note on {when}. It guessed `Kind: {kind}` and `Family: {family}` {how}: check them. "
+             f"this note on {when}. It guessed `Kind: {kind}`{f' and `Family: {family}`' if family else ''} {how}: check "
+             f"{'them' if family else 'it'}. "
              "`SHA-256:` is the file's own: give `Download:` its address, so that `Fetch` can bring it back if it "
              "is ever deleted.")
     if folder in ("diffusion_models", "unet") and (kind == "edit" or FAMILIES.get(family) == "diffusion_models"):

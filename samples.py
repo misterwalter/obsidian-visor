@@ -472,6 +472,7 @@ def image(ctx):
     lines += [settings.toggle("Redecode", False, "on a note with images, decodes each again with the server's full "
                                                   "decoder from its saved latent (`Keep latents` in `VISOR.md`): "
                                                   "seconds a picture, nothing redrawn"), ""]
+    lines += [settings.toggle("Upscale", False, "enlarged by an upscaler at the end, nothing redrawn; any model"), ""]
     lines += ["Count: 1", "", "Pose from: ", "Pose: ", ""]
     lines += settings.group("Pose parts", ("body", "wholebody"), None, {
         "body": "the default: limbs and head", "wholebody": "hands and face as well"}) + [""]
@@ -499,9 +500,20 @@ def image(ctx):
         "improved <n>.png`. `Fix hands` finds each hand and redraws it; `Finish` redraws the whole image "
         "at 1.5× the size for sharper detail. On a note that already has images (move it back to `inbox/` with "
         "the line added), the existing images are improved and nothing new is drawn; on a fresh note, the "
-        "images are drawn and then improved. Each pass takes a few minutes an image. Both redraw with the "
+        "images are drawn and then improved. Each pass takes a few minutes an image. When there is an upscaler, "
+        "`Finish` has it enlarge the image first, for sharper lines to redraw from. Both redraw with the "
         "note's model, or with several ticked, with the one that drew the image. They work with the "
         f"{models.IMPROVES_SAID} models only (the table below says which): another kind draws without them, and the reply says so. |\n"
+        "| `Upscale`, a box | The image enlarged by an upscaler, and nothing redrawn, after whatever else is ticked. It "
+        "works on the pictures of any model. On a note that already has images, those are enlarged. |\n"
+        "| `Upscaler:` | The upscalers, each a note in `models/` with `Kind: upscaler`. With none ticked, the one whose note "
+        "has `Default` ticked. With several, each makes a copy of its own, to compare. |\n"
+        "| `LoRA:` | The LoRAs to draw with, each a note in `models/` with `Kind: lora`: as many as you like. Each pulls as "
+        "strongly as its note says, or as a number after its name does: `- [x] [[ink]] 0.6`. One made for another family "
+        "of models than the one drawing is left out, and the reply says so. |\n"
+        "| `Finish this`, a box under each drawn image | For drawing many and finishing the best: tick it under the ones "
+        "you like and move the note back to `inbox/`. Only those are worked on, by whichever of `Fix hands`, `Finish`, "
+        "`Upscale` and `Redecode` are ticked at the top; with none ticked, by all their model takes. |\n"
         "| `Pose from:`, `Pose:`, `Pose parts:`, `Pose strength:` | Drawing the figures in a pose: see below. Fill "
         "in at most one of the two pose lines; with both empty, no pose is used. |\n"
         "| `Characters: Mara, Tom` | Draws them as they look: with their LoRAs, or edited in afterwards from their "
@@ -668,7 +680,7 @@ def scene_image(ctx):
         "| `Edit model:` | The edit model for the rounds after. | The one marked default. |\n"
         "| `Rounds:` | How many rounds, up to 8. It stops sooner when a picture shows everything. | 3 |\n"
         "| `Count:` | Candidates each round, up to 8. | 4 |\n"
-        "| `Seed:`, `Full quality`, `Characters:` | As on an Image note. | |",
+        "| `Seed:`, `Full quality`, `LoRA:`, `Characters:` | As on an Image note. | |",
         CPU, DAILY, ctx["images"], ctx["edits"]])
     return "Scene image: \nNegative: \n\n" + guide("How a Scene image note works", body + "\n\n" + WAITS_SAID)
 

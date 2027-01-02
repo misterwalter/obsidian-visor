@@ -1,6 +1,7 @@
 """Media jobs: a note run by a fixed program rather than an agent (media.py): transcribing, reading
 aloud, drawing, video, tracing a pose or a video; and keeping what they make."""
 
+import collections
 import os
 import re
 import shutil
@@ -25,7 +26,43 @@ from dispatcher.notes import (
 # The names visor gives what it keeps in media/: `<note> <kind> <n>.<ext>`, a kind of a few words, and for
 # speech `<note> audio <voice> <n>.<ext>` (sort_media).
 KEPT = re.compile(r"^(.+) (?:image|improved|unfinished|clip|skeleton|motion|as cast|round \d+) \d+\.[A-Za-z0-9]+$")
+# A picture of a note, as its line embeds it; and the box under each one an Image note draws: ticked, with the note back in
+# inbox/, that picture is finished, and no other. What may follow the words is visor's, said when it was done.
+EMBEDDED = r"!\[\[([^\]|]+\.png)(?:\|[^\]]*)?\]\]"
+FINISH_THIS = "Finish this"
+FINISH_BOX = re.compile(r"^\s*[-*+]\s+\[([ xX])\]\s+" + FINISH_THIS + r"\b.*$", re.IGNORECASE)
+# What is done to finish a picture: its hands redrawn, the whole redrawn larger, and enlarged by an upscaler.
+Treatment = collections.namedtuple("Treatment", "hands finish upscale")
 SPOKEN = re.compile(r"^(.+) audio(?: \([^()]*\)| \S+)? \d+\.[A-Za-z0-9]+$")
+
+
+def picked(text):
+    """The pictures of a note whose `Finish this` box is ticked, by file name, in order: each box is the picture's above it."""
+    shown, found = None, []
+    for line in text.splitlines():
+        embeds, box = re.findall(EMBEDDED, line), FINISH_BOX.match(line)
+        if embeds:
+            shown = os.path.basename(embeds[-1])
+        elif box and box.group(1) != " " and shown:
+            found.append(shown)
+    return list(dict.fromkeys(found))
+
+
+def finished(text, done, when):
+    """The note with the box of each picture finished now (done: file names) unticked again, and saying when."""
+    shown, rows = None, text.split("\n")
+    for i, line in enumerate(rows):
+        embeds, box = re.findall(EMBEDDED, line), FINISH_BOX.match(line)
+        if embeds:
+            shown = os.path.basename(embeds[-1])
+        elif box and box.group(1) != " " and shown in done:
+            rows[i] = f"- [ ] {FINISH_THIS} (finished {when}, below)"
+    return "\n".join(rows)
+
+
+def _listed(things):
+    """`a`, `a and b`, `a, b and c`."""
+    return " and ".join(filter(None, [", ".join(things[:-1]), things[-1]]))
 
 
 class MediaJobs:
@@ -71,6 +108,7 @@ class MediaJobs:
         started, failed, stopped = time.time(), None, False
         # What the job has made so far, as lines for the note: shown when it is cut off part way.
         self.made_so_far = []
+        self.finished_now = set()  # the pictures whose `Finish this` box was ticked, as each is done
         taken = path
         try:
             # Stopped the same way as a run (stopping.py).
@@ -111,6 +149,10 @@ class MediaJobs:
                        + (f"**Stopped**: {failed}" if stopped else "**Failed**: " + failed[:500] if failed else "**Finished**")
                        + f" · {minutes} minutes\n")
         path = self._wherever_the_owner_put(path)
+        if self.finished_now:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            write_file(path, finished(text, self.finished_now, _stamp()))
         if section is None and self.made_so_far:
             # Cut off part way: what it made is the note's, below, as a reply; what went wrong is said at the top.
             write_file(path, flagged(open(path, encoding="utf-8").read(), problem + "\n\nWhat it made before then "
@@ -208,17 +250,28 @@ class MediaJobs:
         if header["fix"] and not fix_hands:
             raise media.MediaError(f"`Fix: {header['fix']}` is not one visor knows: tick `Fix hands` instead.")
         redecode = (header["redecode"] or "").strip().lower() in ("yes", "true", "on")
+        upscale = (header["upscale"] or "").strip().lower() in ("yes", "true", "on")
+        wanted = Treatment(fix_hands, finish, upscale)
+        self._styles_of(header)  # a LoRA visor does not know is said before anything is drawn
         # Improvements asked for on a note that already has images: improve copies of those,
         # and draw nothing new. The originals stay as they are.
-        existing = [self._in_media(n) for n in re.findall(r"!\[\[([^\]|]+\.png)(?:\|[^\]]*)?\]\]", earlier)]
+        ticked = picked(earlier)
+        existing = [self._in_media(n) for n in ticked or re.findall(EMBEDDED, earlier)]
         # (an unfinished picture's preview is no picture to improve)
         existing = [p for p in existing if p and " unfinished " not in os.path.basename(p)]
+        if ticked and not existing:
+            raise media.MediaError(f"`{FINISH_THIS}` is ticked under {_listed([f'`{n}`' for n in ticked])}, which "
+                                   f"{'is' if len(ticked) == 1 else 'are'} no longer in `media/`.")
         if redecode:
             if not existing:
                 raise media.MediaError("`Redecode` decodes the note's pictures again, and this note has none yet.")
             return self._redecode_images(name, options, existing, job)
-        if (fix_hands or finish) and existing:
-            return self._improve_existing(name, header, options, prompt, cast, existing, earlier, job, fix_hands, finish)
+        if existing and (ticked or any(wanted)):
+            gone = [n for n in ticked if not self._in_media(n)]
+            return self._improve_existing(name, header, options, prompt, cast, existing, earlier, job, wanted) + (
+                f"\n{_listed([f'`{n}`' for n in gone])}, ticked too, {'is' if len(gone) == 1 else 'are'} no longer in `media/`.\n"
+                if gone else "")
+        upscalers = self._upscalers(header, wanted)
         traced = None
         if header["pose from"]:
             # A photograph to pose from: traced into a skeleton first, which is kept for reuse.
@@ -232,17 +285,50 @@ class MediaJobs:
             # The pose skeleton: a file named on the Pose: line, embedded or plain, inside tasks/.
             options["pose"] = self._named_file(header["pose"], "pose")
         body = self._each_model(name, header, job, "image", "Images", lambda turn: self._draw_with(
-            name, turn, header, options, cast, fix_hands, finish), prompt)
+            name, turn, header, options, cast, wanted, upscalers), prompt)
+        if f"] {FINISH_THIS}\n" in body:
+            body = body.rstrip() + (f"\n\n*Tick `{FINISH_THIS}` under the ones you like and move this note back to `inbox/`: only "
+                                    "those are worked on, by whichever of `Fix hands`, `Finish`, `Redecode` and `Upscale` are "
+                                    "ticked at the top, or with none ticked, by all their model takes.*\n")
         if traced:
             body = body.rstrip() + (f"\n\nTraced from {self.link(photo)}: {traced['people']}. The skeleton is "
                                     f"{self.link(options['pose'])}, for reuse with `Pose:`.\n")
         return body
 
-    def _draw_with(self, name, turn, header, options, cast, fix_hands, finish):
+    def _upscalers_here(self):
+        """The upscalers whose file this server has."""
+        return [n for n, spec in self.media.upscalers.items() if not models.upscaler_missing(spec, self.media.comfy_models)]
+
+    def _upscalers(self, header, wanted):
+        """What enlarges pictures for a note's `Finish` and `Upscale`: (the upscalers it has ticked, else the default, each
+        with its name, those this server has; the names of those it has not). `Upscale` with none to do it is said before
+        anything is drawn; `Finish` goes without, and without a word when the note ticked none."""
+        known, default = self.media.upscalers, self.media.default_upscaler
+        ready, lacking = [], []
+        for name in (header["ticked"]["upscaler"] or ([default] if default else [])) if wanted.finish or wanted.upscale else []:
+            if name.lower() not in known:
+                raise media.MediaError(f"`Upscaler: {name}` is not an upscaler visor knows"
+                                       + (f": use {_listed([f'`{n}`' for n in sorted(known)])}." if known else
+                                          ": each is a note in `models/`, with `Kind: upscaler`."))
+            spec = dict(known[name.lower()], name=name.lower())
+            if name.lower() not in self._upscalers_here():
+                lacking.append(name.lower())
+            else:
+                ready.append(spec)
+        if wanted.upscale and not ready:
+            raise media.MediaError("`Upscale` is ticked, and there is nothing to enlarge with: " + (
+                f"{_listed([self.model_link(n) for n in lacking])} "
+                f"{'is' if len(lacking) == 1 else 'are'} not on this server yet. Tick `Fetch` in its note." if lacking else
+                "tick one under `Upscaler`, or `Default` in the note of the one to use when a note ticks none." if known else
+                "an upscaler is a note in `models/`, with `Kind: upscaler`."))
+        return ready, lacking if header["ticked"]["upscaler"] else []
+
+    def _draw_with(self, name, turn, header, options, cast, wanted, upscalers):
         """An Image note's pictures by one model: its part of the reply, below the heading (_each_model)."""
         options, job = dict(options, model=turn.model or None, seed=turn.seed, prompt=turn.prompt), turn.job
         family = (self.media.image_models.get(turn.model) or {}).get("kind")
-        unused = []
+        fix_hands, finish, upscale = wanted
+        styles, unused = self._style(options, header)
         if family and options.get("pose") and family not in media.POSE_CONTROL:
             options["pose"] = None
             unused.append(f"the pose, which only the SDXL and SD 1.5 models take, and this is a {models.FAMILY_NAMES[family]} one")
@@ -261,39 +347,44 @@ class MediaJobs:
         livelog.append(log, f"*{time.strftime('%H:%M')}* drawing with {model_said}\n")
         for said in filter(None, (instead, said_of_cast)):
             livelog.append(log, f"*{time.strftime('%H:%M')}* {said}\n")
-        result = media.generate(self.media, options, job, on_image=self._arrived(name, "image", saved, log, model),
+        result = media.generate(self.media, options, job, on_image=self._arrived(name, "image", saved, log, model, self._finish_box(family)),
                                 on_unfinished=self._cut_off(name, "image", log, model), on_progress=self._progress(log, "image"),
                                 on_ready=self._ready(log), on_latent=self._latent_kept(name, saved))
         spec = result["spec"]
         count = len(saved)
         livelog.append(log, f"*{time.strftime('%H:%M')}* {count} image{'s' if count != 1 else ''} drawn; ComfyUI "
-                            "stopped" + ("; then what the note asks after drawing" if fix_hands or finish or edit_in
+                            "stopped" + ("; then what the note asks after drawing" if fix_hands or finish or upscale or edit_in
                                          else "") + "\n")
         settings = (f"{model_said} · {spec['width']}×{spec['height']} · {spec['steps']} steps"
                     + (" with DMD2" if spec["fast"] else "")
+                    + (f" · LoRA {styles}" if styles else "")
                     + (f" · decoded by {self.model_link(spec['decoder'])}" if spec.get("decoder") else "")
                     + (f" · pose from {self.link(options['pose'])} at {spec['pose_strength']}" if spec.get("pose") else "")
                     + (f" · {count} images, seeds {saved[0][1]} to {saved[-1][1]}" if count > 1 else f" · seed {spec['seed']}")
                     + f" · took {round((time.time() - took) / 60)} minutes")
         # Each picture with the model that drew it, so that none is in doubt, whatever is added to the note after.
-        if count > 1:
-            shown = "\n".join(f"![[{kept}]] seed {seed} · {model}" for kept, seed in saved)
-        else:
-            shown = "\n".join(f"![[{kept}]] {model}" for kept, _ in saved)
+        box = "" if fix_hands or finish or upscale else self._finish_box(family)
+        shown = "\n".join(f"![[{kept}]] " + (f"seed {seed} · " if count > 1 else "") + model + box for kept, seed in saved)
         body = (f"{settings}\n\n" + self._timed(result.get("timings"), spec["steps"])
                 + self._beside(turn, unused + self._negative_unheard(header, spec))
                 + (f"{instead}\n\n" if instead else "")
                 + (f"{said_of_cast}\n\n" if said_of_cast else "") + f"{shown}\n")
         saved = [kept for kept, _ in saved]
-        if fix_hands or finish:
+        if fix_hands or finish or upscale:
             # A fresh note that asks for improvements too: improve what was just drawn.
             fresh = [os.path.join(self.media_home(name), s) for s in saved]
             # (these folders' names are short for the socket in them: _each_model)
-            body += "\n" + self._improve_images(name, options, fresh, os.path.join(job, "fix"), fix_hands, finish)
+            body += "\n" + self._improve_images(name, options, fresh, os.path.join(job, "fix"),
+                                                Treatment(fix_hands, finish, upscale), upscalers)
         if edit_in:
             body += "\n" + self._edit_in(name, [os.path.join(self.media_home(name), s) for s in saved], edit_in,
                                           header, os.path.join(job, "add"))
         return body
+
+    def _finish_box(self, family):
+        """The box under a picture that ticks it to be finished, on the line after it, with a blank one after that; "" when
+        nothing here can: no upscaler, and a family that takes neither Fix hands nor Finish."""
+        return f"\n- [ ] {FINISH_THIS}\n" if family in media.IMPROVES or self._upscalers_here() else ""
 
     @staticmethod
     def _beside(turn, unused=()):
@@ -437,6 +528,7 @@ class MediaJobs:
             def arrived(source, new, n):
                 (saved,) = self._keep(name, "decoded", [new])
                 kept.append((source, saved))
+                self.finished_now.add(os.path.basename(source))
                 self.made_so_far.append(f"![[{saved}]] decoded again")
                 self._doing(name, log, f"Decoding again: {len(kept)} done", f"![[{saved}]]")
             result = media.redecode(self.media, dict(options, model=model), pairs, os.path.join(job, model), on_image=arrived)
@@ -451,33 +543,46 @@ class MediaJobs:
             lines += [f"From {self.link(source)}:", "", f"![[{saved}]]", ""]
         return "\n".join(lines)
 
-    def _improve_existing(self, name, header, options, prompt, cast, images, earlier, job, fix_hands, finish):
-        """Fix hands and Finish on the pictures a note already has. With one model ticked, that one improves them all.
-        With several, each picture is improved by the model that drew it, as they are their pictures; one drawn by a
-        model that cannot is left, and said."""
+    def _improve_existing(self, name, header, options, prompt, cast, images, earlier, job, wanted):
+        """Fix hands, Finish and Upscale on pictures a note already has. Nothing of them ticked (wanted), for pictures ticked
+        one by one: all that the model takes. With one model ticked, that one improves them all. With several, each picture
+        is improved by the model that drew it, as they are their pictures. A picture whose model takes neither Fix hands nor
+        Finish can still be enlarged, and what is left is said."""
+        everything = not any(wanted)
+        asked = Treatment(True, True, False) if everything else wanted
+        upscalers, lacking = self._upscalers(header, asked)
         ticked = self._models_ticked(header) or [self._media_models("image")[1]]
         if len(ticked) == 1:
-            media.check_improvable(self.media, dict(options, model=ticked[0] or None, prompt=prompt))
+            if not wanted.upscale and not upscalers:
+                media.check_improvable(self.media, dict(options, model=ticked[0] or None, prompt=prompt))
             by_model = {ticked[0]: images}
         else:
             by_model = {}
             for image in images:
                 by_model.setdefault(self._drew(name, image, earlier), []).append(image)
-        able = media.improvers(self.media.image_models)
-        left = [f"{self.link(image)} is as it was: " + (f"{self.model_link(model)}, which drew it, takes neither "
-                                                        "`Fix hands` nor `Finish`." if model else "nothing says which model drew it.")
-                for model, those in by_model.items() if model not in able for image in those]
-        by_model = {model: those for model, those in by_model.items() if model in able}
-        if not by_model:
+        able, work, left = media.improvers(self.media.image_models), [], []
+        for model, those in by_model.items():
+            can = model in able
+            do = Treatment(asked.hands and can, asked.finish and can, asked.upscale or everything and not can and bool(upscalers))
+            if any(do):
+                work.append((model, those, do))
+            if not can and (asked.hands or asked.finish):
+                why = (f"{self.model_link(model)}, {'which drew it, ' if len(ticked) > 1 else ''}takes neither `Fix hands` nor "
+                       "`Finish`." if model else "nothing says which model drew it.")
+                left += [f"{self.link(image)} {'was enlarged and no more' if any(do) else 'is as it was'}: {why}" for image in those]
+        if not work:
             raise media.MediaError(f"`Fix hands` and `Finish` work with the {media.IMPROVES_SAID} models"
                                    + (f" ({', '.join(f'`{n}`' for n in able)} on this server)" if able else "")
                                    + ", and none of the note's pictures is known to be by one. Tick one of those models "
-                                   "alone to have it improve them all.")
-        prompts, parts = self._prompts_for(name, header, "image", list(by_model), prompt), []
-        for n, (model, those) in enumerate(by_model.items(), start=1):
-            opts = dict(options, model=model or None, prompt=prompts[model][0])
-            self._dress(opts, cast)
-            parts.append(self._improve_images(name, opts, those, os.path.join(job, f"i{n}"), fix_hands, finish).strip())
+                                   "alone to have it improve them all, or `Upscale` to have an upscaler enlarge them.")
+        redrawn = [model for model, _, do in work if do.hands or do.finish]
+        prompts, parts = self._prompts_for(name, header, "image", redrawn, prompt), []
+        for n, (model, those, do) in enumerate(work, start=1):
+            opts = dict(options, model=model or None, prompt=prompts.get(model, (prompt, ""))[0])
+            if model in redrawn:
+                self._style(opts, header)
+                self._dress(opts, cast)
+            parts.append(self._improve_images(name, opts, those, os.path.join(job, f"i{n}"), do, (upscalers, lacking)).strip())
         return "\n\n".join(parts + left) + "\n"
 
     def _drew(self, name, image, earlier):
@@ -491,34 +596,44 @@ class MediaJobs:
         named = [settings.named(f"[[{n}]]").lower() for n in re.findall(WIKILINK, beside.group(1))] if beside else []
         return next((n for n in named if n in known), "")
 
-    def _improve_images(self, name, options, images, job, fix_hands, finish):
+    def _improve_images(self, name, options, images, job, do, upscalers=((), ())):
         """Improved copies of images, kept beside the originals as `<note> improved <n>.png`: each kept,
-        and said in the live log and STATUS.md, as it is done."""
+        and said in the live log and STATUS.md, as it is done. do: the Treatment; upscalers: as _upscalers says them."""
         os.makedirs(job, exist_ok=True)
-        took, log = time.time(), self.live_log(name, "image")
-        asked = " and ".join(x for x, on in (("hands redrawn", fix_hands), ("finished", finish)) if on)
+        (ready, lacking), took, log = upscalers, time.time(), self.live_log(name, "image")
+        ready = list(ready) if do.finish or do.upscale else []
+        asked = _listed([x for x, on in (("hands redrawn", do.hands), ("finished", do.finish), ("enlarged", do.upscale)) if on])
         self._doing(name, log, f"{asked[0].upper()}{asked[1:]}: {len(images)} image{'s' if len(images) != 1 else ''}, "
                                "one after another")
-        kept = []
-        model, model_said = self._drawn_by(options.get("model"), self.media.default_image)
+        kept, copies = [], len(images) * max(1, len(ready))
+        if do.hands or do.finish:
+            model, model_said = self._drawn_by(options.get("model"), self.media.default_image)
+        else:
+            model = model_said = _listed([self.model_link(u["name"]) for u in ready])
         def arrived(source, improved, note, n):
             (saved,) = self._keep(name, "improved", [improved])
+            for upscaler in ready:
+                note = note.replace(f"`{upscaler['name']}`", self.model_link(upscaler["name"]))
             kept.append((source, note, saved))
+            self.finished_now.add(os.path.basename(source))
             self.made_so_far.append(f"![[{saved}]] improved by {model}: {note}")
-            self._doing(name, log, f"{asked[0].upper()}{asked[1:]}: {n} of {len(images)} done, by {model}",
+            self._doing(name, log, f"{asked[0].upper()}{asked[1:]}: {n} of {copies} done, by {model}",
                         f"![[{saved}]]")
         kept_latents = {}
         for image in images:
             latent, facts = latents.find(self.state_dir, name, os.path.basename(image))
             if latent:
                 kept_latents[image] = (latent, facts)
-        result = media.improve(self.media, options, images, job, hands=fix_hands, finish=finish,
-                               latents=kept_latents, on_image=arrived)
+        media.improve(self.media, options, images, job, hands=do.hands, finish=do.finish,
+                      latents=kept_latents, on_image=arrived, upscale=do.upscale, upscalers=ready)
         lines = [f"## Improved, {_stamp()}", "",
                  f"{model_said} · {asked} · {len(images)} image{'s' if len(images) != 1 else ''} · "
                  f"took {round((time.time() - took) / 60)} minutes. The originals are unchanged.", ""]
+        if lacking:
+            lines += [f"**Not used, as this server does not have {'it' if len(lacking) == 1 else 'them'} yet:** "
+                      f"{_listed([self.model_link(n) for n in lacking])}.", ""]
         for source, note, saved in kept:
-            lines += [f"From {self.link(source)}: {note}", "", f"![[{saved}]] {model}", ""]
+            lines += [f"From {self.link(source)}: {note}", "", f"![[{saved}]]" + (f" {model}" if do.hands or do.finish else ""), ""]
         return "\n".join(lines)
 
     def _doing(self, name, log, said, shown=""):
@@ -564,14 +679,14 @@ class MediaJobs:
                       "", f"![[{saved}]]", "", f"Use it on an Image note with `Pose: ![[{saved}]]`.", ""]
         return "\n".join(lines)
 
-    def _arrived(self, name, kind, saved, log, model=""):
+    def _arrived(self, name, kind, saved, log, model="", box=""):
         """What a drawing job does as each picture or clip comes: keep it in media/, count it as made
         (shown in the note if the job is cut off before the end), and say so in the live log, with the model
-        that made it (model, as _drawn_by says it)."""
+        that made it (model, as _drawn_by says it). box: what goes under it in the note (_finish_box)."""
         def arrived(path, seed, n):
             (kept,) = self._keep(name, kind, [path])
             saved.append((kept, seed))
-            self.made_so_far.append(f"![[{kept}]] seed {seed}" + (f" · {model}" if model else ""))
+            self.made_so_far.append(f"![[{kept}]] seed {seed}" + (f" · {model}" if model else "") + box)
             livelog.append(log, f"*{time.strftime('%H:%M')}* {kind} {n}, seed {seed}"
                                 + (f", by {model}" if model else "") + f": ![[{kept}]]\n")
             self._made_in_turn(name, len(saved))

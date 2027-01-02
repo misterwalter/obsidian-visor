@@ -68,7 +68,11 @@ VIDEO = {
 }
 VISION = {"looker": {"modelfile": "FROM qwen2.5vl:7b", "about": "Sees pictures"}}
 LORA = {"mara-lora": {"file": "visor-mara.safetensors", "family": "sdxl", "trigger": "mara_char", "strength": "0.8",
-                      "about": "Mara"}}
+                      "about": "Mara"},
+        "ink": {"file": "ink.safetensors", "family": "sdxl", "trigger": "ink wash", "strength": "0.7", "about": "Ink"},
+        "glow": {"file": "glow.safetensors", "family": "anima", "about": "Glowing light"}}
+UPSCALER = {"crisp": {"file": "4x-crisp.safetensors", "scale": "2", "default": "yes", "about": "Crisp lines"},
+            "soft": {"file": "2x-soft.safetensors", "about": "Painterly"}}
 
 
 def registered():
@@ -84,12 +88,13 @@ def note(kind, settings_):
     return model
 
 
-def write_notes(folder, language=LANGUAGE, image=IMAGE, edit=EDIT, seers=(), loras=(), video=VIDEO):
-    """The model notes, in folder. A vision model and LoRAs only when asked for: most tests run
+def write_notes(folder, language=LANGUAGE, image=IMAGE, edit=EDIT, seers=(), loras=(), video=VIDEO, upscalers=()):
+    """The model notes, in folder. A vision model, LoRAs and upscalers only when asked for: most tests run
     with none, as a server does until its owner adds them."""
     os.makedirs(folder, exist_ok=True)
     for kind, table in (("language", language), ("image", image), ("edit", edit), ("video", video),
-                        ("vision", {n: VISION[n] for n in seers}), ("lora", {n: LORA[n] for n in loras})):
+                        ("vision", {n: VISION[n] for n in seers}), ("lora", {n: LORA[n] for n in loras}),
+                        ("upscaler", {n: UPSCALER[n] for n in upscalers})):
         for name, settings_ in table.items():
             model = note(kind, settings_)
             assert not models.problems_of(model), (name, models.problems_of(model))

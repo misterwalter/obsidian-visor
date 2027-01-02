@@ -305,7 +305,7 @@ cp examples/wireproxy.conf ~/.config/visor/wireproxy.conf    # then edit it
 
 **What does not go through the tunnel.** The tunnel shields what a run fetches,
 and the image models visor fetches for a model note (`Fetch` ticked on an image,
-edit, video or LoRA model, or a decoder). Three things go straight from the server's own address:
+edit, video or LoRA model, a decoder or an upscaler). Three things go straight from the server's own address:
 language models, which Ollama downloads itself (`Fetch` ticked on a language
 model's note runs `ollama pull`, and a `## Modelfile` whose `FROM` is not here
 has Ollama fetch it) and which cannot be led through the tunnel; a `New project:`

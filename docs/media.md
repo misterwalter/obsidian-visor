@@ -79,6 +79,30 @@ models, and the job's scratch folder (`~/.local/state/visor/media/<job>/`).
   decoded once, with no encode; about 20% faster on two hands, and the same
   result. Both run against one ComfyUI start (`comfy_server`).
   On a note with images already, those are improved; on a fresh note, the new ones.
+- **Upscalers.** A note of its own in `models/` (`Kind: upscaler`, its file in the
+  models folder's `upscale_models/`), run by ComfyUI's built-in
+  `UpscaleModelLoader` and `ImageUpscaleWithModel`, which take ESRGAN, RCAN, SPAN,
+  DAT, FDAT and most others published. `Finish` has one enlarge the picture, brought to
+  1.5× its size, before the redraw; with none on the server it is scaled plainly, as
+  before. `Upscale`, a box, only enlarges (`media.upscale_graph`), last of all, to
+  the size the upscaler's `Scale:` says, or its own, and works on any model's
+  pictures, since it needs no image model. `Upscaler:` ticks which; with none
+  ticked, the one marked `Default`, or the only one. Several each make a copy.
+  Benchmarks finish without one, so that their times and pictures stay comparable.
+  The starter, `yandere-neo`, is for drawn art and free to use for anything.
+- **LoRAs for a style.** `LoRA:` on an Image or Scene image note ticks any number of
+  `Kind: lora` notes, chained after the model's own add-on and before any
+  character's, with their trigger words first in the prompt (`Looks._style`). A
+  number after the link, `- [x] [[ink]] 0.6`, stands over the strength in the
+  LoRA's own note. One for another family, or not on this server, is left out for
+  that model and the reply says so.
+- **Drawing many and finishing the best.** Each picture an Image note draws has a
+  box under it, `Finish this`, when something here could finish it. Ticked, with the
+  note back in `inbox/`, only those pictures are worked on (`media_jobs.picked`):
+  by whichever of `Fix hands`, `Finish`, `Upscale` and `Redecode` are ticked at the
+  top, or, with none, by `Fix hands` and `Finish` for a model that takes them and
+  `Upscale` for any other. Once done, the box is unticked and says when, so that it
+  can be ticked again.
 - **Decoders and saved latents.** A picture is the decode of what the sampler
   made, its latent, and the decoder is a model of its own: the model's own VAE
   (about 50M parameters, slow on a processor, the finest) or a tiny one such as
@@ -126,7 +150,7 @@ models, and the job's scratch folder (`~/.local/state/visor/media/<job>/`).
     heading, with what it made before then, and the next goes on. The note comes
     back as failed only when every model did.
   - What a model cannot use is left out for that model and said above what it made:
-    a pose, `Fix hands` or `Finish` on a family that does not take them, and
+    a LoRA for another family, a pose, `Fix hands` or `Finish` on a family that does not take them, and
     `Negative:` at a CFG of 1. This is so with one model ticked too.
   - `Fix hands` and `Finish` on a note that already has images: with several ticked,
     each image is improved by the model that drew it (the facts kept with its
@@ -137,8 +161,8 @@ models, and the job's scratch folder (`~/.local/state/visor/media/<job>/`).
   so that the writer loads once. The reply shows each rewriting, with any words it
   may have dropped. With no writer, no guide, or an answer that cannot be used, the
   prompt goes in as written, and the reply says why.
-- A line that chooses a model (`Model:`, `Image model:`, `Edit model:`,
-  `Decoder:`) is written by tidying as a group of boxes, one for each model of
+- A line that chooses a model (`Model:`, `Image model:`, `Edit model:`, `LoRA:`,
+  `Decoder:`, `Upscaler:`) is written by tidying as a group of boxes, one for each model of
   that kind, each a link to the model's note; the one the note named, or the
   default, is ticked (`kinds.model_group`). A name no note answers to is left as
   written so that the note can say so, and a line with a group already stays as

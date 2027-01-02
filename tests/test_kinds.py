@@ -19,15 +19,15 @@ class KindsTest(unittest.TestCase):
         note = "Image: a fox in snow\nProject: game\nQuality: full\n\nRain, wide shot.\n"
         tidied = kinds.tidy(note, "image")
         self.assertEqual(tidied, "Image: a fox in snow\nUNUSED Project: game\n- [x] Full quality\n\n"
-                                 "Model:\nDecoder:\n- [ ] Rewrite prompt\n\nSize:\nCount: 1\nSeed:\nSteps:\nNegative:\nPose:\nPose from:\nPose parts: body\n"
-                                 "Pose strength: 0.8\n- [ ] Fix hands\n- [ ] Finish\n- [ ] Redecode\n\nCharacters:\nRetain Logs (days):\nRepeat: no\nOn repeat:\n\n"
+                                 "Model:\nLoRA:\nDecoder:\n- [ ] Rewrite prompt\n\nSize:\nCount: 1\nSeed:\nSteps:\nNegative:\nPose:\nPose from:\nPose parts: body\n"
+                                 "Pose strength: 0.8\n- [ ] Fix hands\n- [ ] Finish\n- [ ] Redecode\n- [ ] Upscale\n\nUpscaler:\nCharacters:\nRetain Logs (days):\nRepeat: no\nOn repeat:\n\n"
                                  "Rain, wide shot.\n")
         self.assertEqual(kinds.tidy(tidied, "image"), tidied, "a tidy note stays as it is")
 
     def test_a_line_that_chooses_a_model_is_boxes_of_the_models_of_its_kind_each_a_link_to_its_note(self):
         ctx = {"models": {"image": {"photo": "[[models/photo|photo]]", "anime": "[[models/anime|anime]]"},
                           "decoder": {"fast-decoder": "[[models/fast-decoder|fast-decoder]]"}}}
-        both = ("Model:\n- [ ] [[models/anime|anime]]\n- [ ] [[models/photo|photo]]\n\n"
+        both = ("Model:\n- [ ] [[models/anime|anime]]\n- [ ] [[models/photo|photo]]\n\nLoRA:\n"
                 "Decoder:\n- [ ] [[models/fast-decoder|fast-decoder]]\n")
         # None named: the list, none ticked; the model a line stands at when it names none, ticked when given.
         tidied = kinds.tidy("Image: a fox\n\nRain.\n", "image", ctx)
@@ -44,7 +44,7 @@ class KindsTest(unittest.TestCase):
         self.assertEqual(kinds.tidy(moved, "image", ctx), moved)
         # A name no note answers to is left as written, so that the note can say so; no models of a kind: a plain line.
         self.assertIn("\nModel: nonesuch\n", kinds.tidy("Image: a fox\nModel: nonesuch\n\nRain.\n", "image", ctx))
-        self.assertIn("\nModel:\nDecoder:\n", kinds.tidy("Image: a fox\n\nRain.\n", "image", {}))
+        self.assertIn("\nModel:\nLoRA:\nDecoder:\n", kinds.tidy("Image: a fox\n\nRain.\n", "image", {}))
         # A box that follows a list is not read as one of its boxes.
         beside = kinds.tidy("Image: a fox\nModel: photo\n- [x] Fix hands\n\nRain.\n", "image", ctx)
         self.assertIn("- [ ] [[models/anime|anime]]\n- [x] [[models/photo|photo]]\n\n", beside)

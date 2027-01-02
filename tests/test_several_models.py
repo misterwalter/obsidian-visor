@@ -39,7 +39,7 @@ class SeveralModelsTest(unittest.TestCase):
         """A note run with stand-ins that work out the real spec of what they are asked. self.asked: each model's go, as
         {"model", "prompt", "seed", "count", ...}. hook(model, n) after the nth thing a model makes; fails: models that
         fail after their first."""
-        self.asked, self.improved, self.statuses = [], [], []
+        self.asked, self.improved, self.treated, self.statuses = [], [], [], []
         def make(spec_of, known, options, job, on_made, count=None, kept=None):
             spec = spec_of(options, *known)
             self.asked.append(dict(options, model=spec["name"], spec=spec, job=job))
@@ -68,8 +68,10 @@ class SeveralModelsTest(unittest.TestCase):
                           dict(options, prompt=planned[0]) if plan else options, job, on_image, count=len(planned))
             self.asked[-1]["planned"] = planned
             return result
-        def improve(settings, options, images, job, hands=False, finish=False, latents=None, on_image=None, **_):
+        def improve(settings, options, images, job, hands=False, finish=False, latents=None, on_image=None, upscale=False,
+                    upscalers=(), **_):
             self.improved.append((options["model"], [os.path.basename(i) for i in images], options["prompt"]))
+            self.treated.append((hands, finish, upscale, [u["name"] for u in upscalers]))
             self.statuses += re.findall(r"image job, .*?one after another", self.read("", "STATUS.md"))
             for n, image in enumerate(images, start=1):
                 on_image(image, self.made(job, f"improved{n}.png"), "finished", n)
@@ -199,7 +201,7 @@ class SeveralModelsTest(unittest.TestCase):
         note = self.run_note("Image: a fox\n" + boxes("anime-xl", "photo-xl", "realistic-vision"), hook=hook)
         self.assertEqual(self.drew(), ["anime-xl", "photo-xl"])
         self.assertIn("The image job was cancelled in `STATUS.md`.", note)
-        self.assertIn(f"![[pic image 1.png]] seed {self.asked[0]['seed']} · {link('anime-xl')}\n"
+        self.assertIn(f"![[pic image 1.png]] seed {self.asked[0]['seed']} · {link('anime-xl')}\n- [ ] Finish this\n\n"
                       f"![[pic image 2.png]] seed {self.asked[0]['seed']} · {link('photo-xl')}", note)
 
     def test_two_models_where_one_is_meant_come_back_asked_about(self):
@@ -278,7 +280,7 @@ class SeveralModelsTest(unittest.TestCase):
     def test_several_ticked_improve_each_picture_by_the_model_that_drew_it_and_one_improves_them_all(self):
         self.run_note("Image: a fox\n" + boxes("anime-xl", "chroma", "photo-xl"))
         note = self.read("output", "pic.md")
-        note = self.run_note(note.replace("- [ ] Finish", "- [x] Finish"))
+        note = self.run_note(note.replace("- [ ] Finish\n", "- [x] Finish\n"))
         self.assertEqual(self.asked, [], "nothing drawn anew")
         self.assertEqual(self.improved, [("anime-xl", ["pic image 1.png"], "a fox"), ("photo-xl", ["pic image 3.png"], "a fox")])
         self.assertIn(f"pic image 2.png]] is as it was: {link('chroma')}, which drew it, takes neither `Fix hands` nor "
@@ -289,6 +291,122 @@ class SeveralModelsTest(unittest.TestCase):
         self.run_note(only)
         self.assertEqual([(m, those) for m, those, _ in self.improved],
                          [("photo-xl", ["pic image 1.png", "pic image 2.png", "pic image 3.png"])])
+
+    def add(self, loras=(), upscalers=(), here=True):
+        """LoRA and upscaler notes, and their files when this server has them. (The starter upscaler goes: a default too.)"""
+        starter = os.path.join(self.tasks, MODELS.format("yandere-neo"))
+        if os.path.exists(starter):
+            os.remove(starter)
+        self.d.media.comfy_models = os.path.join(self.tmp.name, "comfy-models")
+        models_for_testing.write_notes(self.d.models_folder, {}, {}, {}, loras=loras, video={}, upscalers=upscalers)
+        for folder, names, table in (("loras", loras, models_for_testing.LORA),
+                                     ("upscale_models", upscalers, models_for_testing.UPSCALER)):
+            for name in names if here else ():
+                path = os.path.join(self.d.media.comfy_models, folder, table[name]["file"])
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "wb") as f:
+                    f.write(b"weights")
+        self.d.load_models()
+
+    @staticmethod
+    def tick(note, picture, box="Finish this"):
+        """The note with the box under a picture ticked."""
+        before, rest = note.split(f"![[{picture}]]", 1)
+        assert f"- [ ] {box}" in rest.split("![[")[0], rest
+        return f"{before}![[{picture}]]" + rest.replace(f"- [ ] {box}", f"- [x] {box}", 1)
+
+    def test_only_the_pictures_ticked_are_finished_and_their_boxes_say_when(self):
+        note = self.run_note("Image: a fox\nModel: anime-xl\nCount: 3\n")
+        self.assertEqual(note.count("- [ ] Finish this\n"), 3)
+        self.assertEqual(note.count("*Tick `Finish this` under the ones you like"), 1)
+        note = self.run_note(self.tick(self.tick(note, "pic image 1.png"), "pic image 3.png"))
+        self.assertEqual(self.asked, [], "nothing drawn anew")
+        self.assertEqual(self.improved, [("anime-xl", ["pic image 1.png", "pic image 3.png"], "a fox")])
+        self.assertEqual(self.treated, [(True, True, False, [])], "with nothing ticked at the top, all its model takes")
+        self.assertIn("hands redrawn and finished", note)
+        self.assertEqual(len(re.findall(r"- \[ \] Finish this \(finished [\d :-]+, below\)\n", note)), 2)
+        self.assertEqual(note.count("- [ ] Finish this\n"), 1)
+        # Another, with what to do ticked at the top: that alone, and the two before are left be.
+        note = self.run_note(self.tick(note, "pic image 2.png").replace("- [ ] Finish\n", "- [x] Finish\n"))
+        self.assertEqual((self.improved[0][1], self.treated), (["pic image 2.png"], [(False, True, False, [])]))
+        # And one done before can be ticked again.
+        self.run_note(self.tick(note, "pic image 1.png"))
+        self.assertEqual(self.improved[0][1], ["pic image 1.png"])
+
+    def test_a_ticked_picture_that_is_gone_is_said(self):
+        note = self.tick(self.run_note("Image: a fox\nModel: anime-xl\n"), "pic image 1.png")
+        os.remove(os.path.join(self.tasks, "media", "pic", "pic image 1.png"))
+        note = self.run_note(note)
+        self.assertEqual((self.asked, self.improved), ([], []))
+        self.assertIn("`Finish this` is ticked under `pic image 1.png`, which is no longer in `media/`.", note)
+
+    def test_a_model_that_takes_no_finishing_has_its_pictures_enlarged_when_there_is_an_upscaler(self):
+        note = self.run_note("Image: a fox\nModel: chroma\n")
+        self.assertNotIn("Finish this", note, "nothing here could")
+        self.add(upscalers=("crisp", "soft"))
+        note = self.run_note("Image: a fox\n" + boxes("anime-xl", "chroma"), name="two.md")
+        for picture in ("two image 1.png", "two image 2.png"):
+            note = self.tick(note, picture)
+        note = self.run_note(note, name="two.md")
+        self.assertEqual([m for m, _, _ in self.improved], ["anime-xl", "chroma"])
+        self.assertEqual(self.treated, [(True, True, False, ["crisp"]), (False, False, True, ["crisp"])])
+        self.assertIn(f"two image 2.png]] was enlarged and no more: {link('chroma')}, which drew it, takes neither", note)
+
+    def test_upscale_enlarges_what_any_model_drew_with_each_upscaler_ticked(self):
+        self.add(upscalers=("crisp", "soft"))
+        fresh = self.run_note("Image: a fox\nModel: chroma\n- [x] Upscale\n")
+        self.assertIn(f"- [x] {link('crisp')}\n- [ ] {link('soft')}\n", fresh, "the default, ticked")
+        self.assertNotIn("Finish this", fresh)
+        self.assertEqual((self.drew(), self.treated), (["chroma"], [(False, False, True, ["crisp"])]))
+        self.assertIn(f"{link('crisp')} · enlarged · 1 image", fresh)
+        self.run_note(f"Image: a fox\nModel: anime-xl\n- [x] Finish\n\nUpscaler:\n- [x] {link('crisp')}\n- [x] {link('soft')}\n",
+                      name="both.md")
+        self.assertEqual(self.treated, [(False, True, False, ["crisp", "soft"])])
+
+    def test_an_upscaler_that_is_not_there_is_said_before_anything_is_drawn(self):
+        # The starter's note is there from the beginning, and its file is not: nobody who ticked no upscaler is told.
+        starter = self.run_note("Image: a fox\nModel: anime-xl\n- [x] Finish\n", name="starter.md")
+        self.assertIn(f"- [ ] {link('yandere-neo')}\n", starter)
+        self.assertNotIn("Not used", starter)
+        os.remove(os.path.join(self.tasks, MODELS.format("yandere-neo")))
+        self.d.load_models()
+        none = self.run_note("Image: a fox\nModel: anime-xl\n- [x] Upscale\n", name="none.md")
+        self.assertIn("there is nothing to enlarge with: an upscaler is a note in `models/`, with `Kind: upscaler`.", none)
+        self.add(upscalers=("crisp",), here=False)
+        absent = self.run_note("Image: a fox\nModel: anime-xl\n- [x] Upscale\n", name="absent.md")
+        self.assertIn(f"{link('crisp')} is not on this server yet. Tick `Fetch` in its note.", absent)
+        self.assertEqual(self.asked, [])
+        wrong = self.run_note("Image: a fox\nModel: anime-xl\nUpscaler: sharp\n- [x] Upscale\n", name="wrong.md")
+        self.assertIn("`Upscaler: sharp` is not an upscaler visor knows: use `crisp`.", wrong)
+        finished = self.run_note(f"Image: a fox\nModel: anime-xl\n- [x] Finish\n\nUpscaler:\n- [x] {link('crisp')}\n", name="finished.md")
+        self.assertEqual(self.treated, [(False, True, False, [])], "finished all the same")
+        self.assertIn(f"**Not used, as this server does not have it yet:** {link('crisp')}.", finished)
+
+    # ── LoRAs ──
+
+    def test_ticked_loras_draw_with_the_models_of_their_family_as_strongly_as_the_note_says(self):
+        self.add(loras=("ink", "glow", "mara-lora"))
+        ticked = f"LoRA:\n- [x] {link('glow')}\n- [x] {link('ink')} 0.4\n- [x] {link('mara-lora')}\n\n"
+        note = self.run_note("Image: a fox\n" + boxes("anime-xl", "realistic-vision") + ticked)
+        by = {asked["model"]: asked for asked in self.asked}
+        self.assertEqual([(l["file"], l["strength"]) for l in by["anime-xl"]["loras"]],
+                         [("ink.safetensors", 0.4), ("visor-mara.safetensors", 0.8)])
+        self.assertEqual(by["anime-xl"]["prompt"], "ink wash, mara_char, a fox")
+        self.assertEqual((by["realistic-vision"].get("loras"), by["realistic-vision"]["prompt"]), (None, "a fox"))
+        self.assertIn(f"- [x] {link('ink')} 0.4\n", note, "left as its owner wrote it")
+        anime, photo = note.split("### anime-xl\n")[1].split("### realistic-vision\n")
+        self.assertIn(f"· LoRA {link('ink')} at 0.4, {link('mara-lora')} at 0.8", anime)
+        self.assertIn(f"**Left out, as this model cannot use it:** {link('glow')}, a LoRA for Anima models", anime)
+        self.assertIn(f"{link('ink')}, a LoRA for SDXL models", photo)
+
+    def test_a_lora_visor_does_not_know_or_have_is_said(self):
+        self.add(loras=("ink",), here=False)
+        note = self.run_note("Image: a fox\nModel: anime-xl\nLoRA: wash\n")
+        self.assertIn("`LoRA: wash` is not a LoRA visor knows: use `ink`.", note)
+        self.assertEqual(self.asked, [])
+        note = self.run_note("Image: a fox\nModel: anime-xl\nLoRA: ink\n", name="ink.md")
+        self.assertEqual(self.asked[0]["prompt"], "a fox")
+        self.assertIn(f"{link('ink')}, a LoRA this server does not have yet", note)
 
     # ── The prompt, rewritten ──
 

@@ -15,7 +15,7 @@ When visor takes a note it tidies the top of it in place (tidy):
   own note, the model's own size) the line is added empty, which means just that.
   Every line that means something for the kind is added, every time, so that the
   owner, who sees only the notes, always sees every setting there is;
-- a line that chooses a model (`Model:`, `Edit model:`, `Decoder:`) is a group of boxes, one for each model of its
+- a line that chooses a model (`Model:`, `Edit model:`, `LoRA:`, `Decoder:`, `Upscaler:`) is a group of boxes, one for each model of its
   kind that visor has, each a link to the model's note, the one the note names ticked. A line that names a
   model visor does not know is left as written, so that it can be told. With none ticked, the line stands at
   what it stands at when left out: the default of its kind. On an Image, Edit, Video or Character set note several
@@ -49,9 +49,10 @@ class Line(collections.namedtuple("Line", "name default when given box models se
     - given: written by the owner or by visor, never added: the line that makes a note what it
       is (`Chat:`, `Project:` on a Plan), or visor's own record (`Last run:`);
     - box: shown as one box, ticked or not, once it says which (`- [x] Web`, `- [ ] Full quality`);
-    - models: the kind of model it chooses (models.KINDS: language, image, edit, video, decoder), shown as a
+    - models: the kind of model it chooses (models.KINDS: language, image, edit, video, lora, decoder, upscaler), shown as a
       group of boxes, a link to each of that kind's notes (tidy);
-    - several: whether more than one of those may be ticked, each then doing the whole job in turn."""
+    - several: whether more than one of those may be ticked: each model then does the whole job in turn, every LoRA goes
+      into the one picture, and each upscaler makes a copy of its own."""
 
     @property
     def key(self):
@@ -142,11 +143,13 @@ LINES = {
                     line("Model", models="language"), line("Tests")],
     "new character": [line("New character", given=True), line("Model", models="language"),
                       line("Thinking allowed", "yes", box=True), line("Image"), QUALITY, line("Speak"), WEB, line("LAN"), line("Loopback"), line("Chan"), line("LoRA")],
-    "image": [line("Image", given=True), line("Model", models="image", several=True), line("Decoder", models="decoder"),
+    "image": [line("Image", given=True), line("Model", models="image", several=True),
+              line("LoRA", models="lora", several=True), line("Decoder", models="decoder"),
               QUALITY, REWRITE, line("Size"), line("Count", "1"),
               line("Seed"), line("Steps"), line("Negative"), line("Pose"), line("Pose from"),
               line("Pose parts", "body"), line("Pose strength", "0.8"), line("Fix", box=True), line("Finish", "no", box=True),
-              line("Redecode", "no", box=True), line("Characters")],
+              line("Redecode", "no", box=True), line("Upscale", "no", box=True),
+              line("Upscaler", models="upscaler", several=True), line("Characters")],
     "edit": [line("Edit", given=True), line("Negative"), line("Model", models="edit", several=True), line("Count", "1"),
              line("Seed"), QUALITY, REWRITE, line("Size", "full"), line("Redraw", "100%"), line("Characters")],
     "character set": [line("Character set", given=True), line("Negative"), line("Model", models="edit", several=True),
@@ -155,7 +158,7 @@ LINES = {
     "train": [line("Train", given=True), line("Model", models="image"), line("Steps", "600"), line("Rank", "16"),
               line("Size")],
     "scene image": [line("Scene image", given=True), line("Negative"), line("Model", models="image"),
-                    line("Edit model", models="edit"),
+                    line("Edit model", models="edit"), line("LoRA", models="lora", several=True),
                     line("Rounds", "3"), line("Count", "4"), line("Seed"), QUALITY,
                     line("Characters")],
     "video": [line("Video", given=True), line("From"), line("Model", models="video", several=True), REWRITE,
@@ -201,13 +204,17 @@ LISTS = tuple(dict.fromkeys(l.key for lines in LINES.values() for l in lines if 
 WORDS = KEYS + ROUNDS + MEDIA_ROUNDS
 
 
+# The lines some kind of note may have several models ticked under.
+SEVERAL = tuple(dict.fromkeys(l.key for lines in LINES.values() for l in lines if l.several))
+
+
 def takes_several(kind, key="model"):
-    """Whether a kind of note may have several models ticked under this line, each to do its job in turn."""
+    """Whether a kind of note may have several models ticked under this line."""
     return any(l.several for l in LINES.get(kind, ()) if l.key == key)
 
 
 def names_listed(value):
-    """The models a typed `Model:` line lists, `pony, [[aom3]]`: their names, each once."""
+    """The models a typed line lists, `pony, [[aom3]]`: their names, each once."""
     return list(dict.fromkeys(n for n in (part.strip() for part in settings.named(value or "").split(",")) if n))
 
 

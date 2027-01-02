@@ -1612,7 +1612,7 @@ class DispatchTest(unittest.TestCase):
         note = self.read("output", "pic.md")
         self.assertIn("[[models/anime-xl|anime-xl]] · 1024×1024 · 8 steps with DMD2 · 2 images, seeds 7 to 8", note)
         # Each image with its seed, for drawing it again, and the model that drew it, whatever comes after.
-        self.assertIn("![[pic image 1.png]] seed 7 · [[models/anime-xl|anime-xl]]\n"
+        self.assertIn("![[pic image 1.png]] seed 7 · [[models/anime-xl|anime-xl]]\n- [ ] Finish this\n\n"
                       "![[pic image 2.png]] seed 8 · [[models/anime-xl|anime-xl]]", note)
         self.assertNotIn("default", note.split("## Images")[1], "the note named its model")
         log = open(os.path.join(self.tasks, "logs", "pic - image.md")).read()
@@ -1685,8 +1685,8 @@ class DispatchTest(unittest.TestCase):
         self.assertIn("Visor could not draw this: ComfyUI stopped while drawing.", note)
         self.assertIn("What it made before then is at the bottom of the note.", note)
         self.assertIn("## Made before it was cut off, ", note)
-        self.assertIn(f"![[pic image 1.png]] seed 7 · {ANIME}\n![[pic image 2.png]] seed 8 · {ANIME}\n"
-                      f"![[pic unfinished 1.jpg|512]]\n**Unfinished:** image 3, seed 9, by {ANIME}, cut off at step 17 "
+        self.assertIn(f"![[pic image 1.png]] seed 7 · {ANIME}\n- [ ] Finish this\n\n![[pic image 2.png]] seed 8 · "
+                      f"{ANIME}\n- [ ] Finish this\n\n![[pic unfinished 1.jpg|512]]\n**Unfinished:** image 3, seed 9, by {ANIME}, cut off at step 17 "
                       "of 30. This is ComfyUI's rough preview", note)
         self.assertLess(note.index("could not draw this"), note.index("## Made before it was cut off"))
         self.assertTrue(os.path.exists(os.path.join(self.tasks, "media", "pic", "pic unfinished 1.jpg")))
@@ -1698,8 +1698,8 @@ class DispatchTest(unittest.TestCase):
             self.d.once()
         note = self.read("output", "pic.md")
         self.assertIn("## Stopped, ", note)
-        self.assertIn(f"What it made before then:\n\n![[pic image 1.png]] seed 7 · {ANIME}\n![[pic image 2.png]] seed 8 · "
-                      f"{ANIME}\n![[pic unfinished 1.jpg|512]]\n**Unfinished:** image 3", note)
+        self.assertIn(f"What it made before then:\n\n![[pic image 1.png]] seed 7 · {ANIME}\n- [ ] Finish this\n\n![[pic image 2.png]] "
+                      f"seed 8 · {ANIME}\n- [ ] Finish this\n\n![[pic unfinished 1.jpg|512]]\n**Unfinished:** image 3", note)
 
     def test_fix_hands_on_pictures_there_already_with_a_model_it_does_not_work_with_comes_back(self):
         self.give_image_models("anime-xl", "chroma")
@@ -1808,7 +1808,7 @@ class DispatchTest(unittest.TestCase):
         self.note("inbox", "pic.md", "Image: a fox\nModel: anime-xl\nFix: hands\nFinish: yes\n\n---\n\n"
                   "## Images, earlier\n\n`anime-xl` · seed 7\n\n![[pic image 1.png]]\n\n## Your reply\n")
         seen = {}
-        def fake_improve(settings, options, images, job, hands=False, finish=False, latents=None, on_progress=None, on_image=None):
+        def fake_improve(settings, options, images, job, hands=False, finish=False, latents=None, on_image=None, **_):
             seen.update(images=images, hands=hands, finish=finish, prompt=options["prompt"])
             made = self.made(job, "finished0.png", b"better")
             on_image(images[0], made, "2 hands redrawn, finished at 1536×1536", 1)
@@ -1865,7 +1865,7 @@ class DispatchTest(unittest.TestCase):
             for i, f in enumerate(files):
                 on_image and on_image(f, spec.get("seed", 0) + i, i + 1)
             return {"files": files, "spec": spec, "seeds": [spec.get("seed", 0) + i for i in range(len(files))]}
-        def fake_improve(settings, options, images, job, hands=False, finish=False, latents=None, on_progress=None, on_image=None):
+        def fake_improve(settings, options, images, job, hands=False, finish=False, latents=None, on_image=None, **_):
             self.assertTrue(images[0].endswith("pic image 1.png") and not hands and finish)
             made = self.made(job, "finished0.png", b"better")
             on_image(images[0], made, "finished at 1536×1536", 1)

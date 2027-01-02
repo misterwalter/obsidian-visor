@@ -644,7 +644,7 @@ class Rounds:
         """The models visor has of each kind, as a line that chooses one lists them (kinds.tidy): {kind: {name: a
         link to the model's note}}."""
         return {kind: {name: self.model_link(name) for name in models.usable(self.model_notes, kind)}
-                for kind in ("language", "image", "edit", "video", "decoder")}
+                for kind in ("language", "image", "edit", "video", "lora", "decoder", "upscaler")}
 
     def _tidy_ctx(self, header, kind):
         """What tidying a note of this kind needs to know (kinds.tidy), the same wherever it is tidied: as it is
@@ -668,7 +668,8 @@ class Rounds:
         default = (self.media.default_edit if kind in ("edit", "character set") else
                    self.media.default_image if kind in ("image", "scene image", "train") else
                    self.media.default_video if kind == "video" else None)
-        return {"model": self.model_link(default)} if default else None
+        upscaler = self.media.default_upscaler if kind == "image" and self.media.default_upscaler in self._upscalers_here() else None
+        return {line: self.model_link(name) for line, name in (("model", default), ("upscaler", upscaler)) if name} or None
 
     def review_build(self, build_run, project, task_file, rest, log=None):
         """A read-only round on a build's branch, by the reviewer model, asked to check

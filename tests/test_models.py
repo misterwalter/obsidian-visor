@@ -376,6 +376,21 @@ class ModelsTest(unittest.TestCase):
         for item in models.files(again, here)[:2]:
             self.assertIsNone(__import__("fetch").problem(item), item["file"])
 
+    def test_an_upscaler_is_a_file_with_the_size_it_brings_a_picture_to(self):
+        crisp, problems = models.read("Kind: upscaler\nFile: 4x-crisp.safetensors\nScale: 2\n")
+        self.assertEqual(problems, [])
+        soft, _ = models.read("Kind: upscaler\nFile: 2x-soft.safetensors\n")
+        found = {"crisp": (crisp, [], "crisp.md"), "soft": (soft, [], "soft.md")}
+        specs = {"crisp": {"file": "4x-crisp.safetensors", "scale": 2.0}, "soft": {"file": "2x-soft.safetensors", "scale": None}}
+        self.assertEqual(models.upscalers(found), (specs, None), "two, and neither marked")
+        self.assertEqual(models.upscalers({"soft": found["soft"]})[1], "soft", "the only one there is")
+        soft["default"] = "yes"
+        self.assertEqual(models.upscalers(found)[1], "soft")
+        self.assertEqual(models.target(crisp, "here"), os.path.join("here", "upscale_models", "4x-crisp.safetensors"))
+        for text, said in (("File: a.pth", ".safetensors"), ("Scale: 2", "`File:` is empty"), ("File: a.safetensors\nScale: 20", "cale")):
+            problems = models.read("Kind: upscaler\n" + text + "\n")[1]
+            self.assertTrue(problems and said in problems[0], (text, problems))
+
     def test_the_starter_notes_are_valid_and_name_nothing_personal(self):
         found = models.load(os.path.join(HERE, "examples", "models"))
         self.assertTrue(found)
@@ -386,12 +401,12 @@ class ModelsTest(unittest.TestCase):
                                  f"{name} is in the form visor writes, but for the guide visor adds to it")
         self.assertEqual(models.images(found)[1], "dreamshaper")
         # One of each kind, small enough for a modest machine, each fetchable from its note.
-        self.assertEqual(sorted(m["kind"] for m, _, _ in found.values()), ["decoder", "decoder", "edit", "image", "language", "video", "vision"])
+        self.assertEqual(sorted(m["kind"] for m, _, _ in found.values()), ["decoder", "decoder", "edit", "image", "language", "upscaler", "video", "vision"])
         self.assertEqual(models.edits(found)[1], "pix2pix")
         seer, looker = models.vision(found)
         self.assertEqual((seer, looker["ollama"]), ("looker", "looker"), "its name in Ollama is its note's")
         self.assertEqual(models.recipe_from(found["looker"][0]), "qwen2.5vl:3b")
-        for name in ("dreamshaper", "pix2pix"):
+        for name in ("dreamshaper", "pix2pix", "yandere-neo"):
             self.assertIsNone(__import__("fetch").problem(found[name][0]), name)
             self.assertEqual(found[name][0]["fetch"], "no", "nothing large downloads without the owner's say")
 

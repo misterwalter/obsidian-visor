@@ -65,6 +65,7 @@ class ModelNotes:
         self.media.image_models, self.media.default_image = models.images(self.model_notes)
         self.media.edit_models, self.media.default_edit = models.edits(self.model_notes)
         self.media.video_models, self.media.default_video = models.videos(self.model_notes)
+        self.media.upscalers, self.media.default_upscaler = models.upscalers(self.model_notes)
         self.media.decoders = models.decoders(self.model_notes)
         self.media.fast_decoder, self.media.full_decoder = self.fast_decoder, self.full_decoder
 
@@ -264,7 +265,7 @@ class ModelNotes:
                        if model["kind"] == "video"
                        else [p for p in [models.target(model, self.media.comfy_models)] if not os.path.exists(p)])
             found = "yes" if not missing else self._fetch_state(name, model, missing)
-            drawn = media.card(self.media) if not missing and model["kind"] != "lora" else None
+            drawn = media.card(self.media) if not missing and model["kind"] not in ("lora", "upscaler") else None
             if drawn:
                 found += (f"; runs on the graphics card ({drawn[1]})" if drawn[0] == "card" else
                           f"; runs on the processor: {drawn[1]}")

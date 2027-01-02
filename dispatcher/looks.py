@@ -120,6 +120,40 @@ class Looks:
         (reply,) = game.stream(self.ollama, body, self.stop)
         return reply["message"]["content"]
 
+    def _styles_of(self, header):
+        """The LoRAs an Image or Scene image note has ticked under `LoRA`, [(name, its settings, its strength)]: as strong as its
+        own note says, or as the number after its name does, `- [x] [[ink]] 0.6`."""
+        known, found = models.loras(self.model_notes), []
+        for asked in header["ticked"]["lora"]:
+            name, strength = re.fullmatch(r"(.*?)(?:\s+(\d*\.?\d+))?", asked.strip()).groups()
+            if name.lower() not in known:
+                raise media.MediaError(f"`LoRA: {name}` is not a LoRA visor knows"
+                                       + (f": use {', '.join(f'`{n}`' for n in sorted(known))}." if known else
+                                          ": each is a note in `models/`, with `Kind: lora`."))
+            lora = known[name.lower()]
+            found.append((name.lower(), lora, float(strength) if strength else lora["strength"]))
+        return found
+
+    def _style(self, options, header):
+        """Put a note's ticked LoRAs into a drawing's options, with their trigger words: those for its model's family that
+        this server has. Returns (them, as the reply says them, and what is said of each one left out)."""
+        name = (options.get("model") or self.media.default_image or "").strip().lower()
+        family = (self.media.image_models.get(name) or {}).get("kind")
+        loras, words, used, unused = [], [], [], []
+        for style, lora, strength in self._styles_of(header):
+            if lora["family"] != family:
+                unused.append(f"{self.model_link(style)}, a LoRA for {models.FAMILY_NAMES[lora['family']]} models")
+            elif not os.path.exists(os.path.join(self.media.comfy_models, "loras", lora["file"])):
+                unused.append(f"{self.model_link(style)}, a LoRA this server does not have yet")
+            else:
+                loras.append(dict(lora, strength=strength))
+                words += [lora["trigger"]] if lora["trigger"] else []
+                used.append(f"{self.model_link(style)} at {strength:g}")
+        if loras:
+            options["loras"] = (options.get("loras") or []) + loras
+            options["prompt"] = ", ".join(words + [options.get("prompt") or ""]).strip(", ")
+        return ", ".join(used), unused
+
     def _dress(self, options, cast):
         """Put the characters into an image job's options: each one's LoRA and trigger word, and
         how they look. Returns ([(name, reference)] to edit in afterwards, at most two, and a line
@@ -139,7 +173,7 @@ class Looks:
                        f"their LoRA `{theirs}` is not a LoRA visor knows" if theirs else f"no LoRA for a {family} model")
             if lora:
                 loras.append(lora)
-                words.append(lora["trigger"])
+                words += [lora["trigger"]] if lora["trigger"] else []
                 said.append(f"{self.character_link(who)}, drawn with their LoRA {self.model_link(theirs)} (trigger `{lora['trigger']}`, strength "
                             f"{lora['strength']})")
             else:
@@ -162,7 +196,7 @@ class Looks:
                 words.append(f"{who}, {appearance}")
             if line:
                 rewritten.append(line)
-        options["loras"] = loras
+        options["loras"] = (options.get("loras") or []) + loras  # beside a style's (_style)
         options["prompt"] = ", ".join(words + [options.get("prompt") or ""]).strip(", ")
         return edit_in, "**Characters:** " + "; ".join(said) + "." + "".join(f"\n\n{line}" for line in rewritten)
 
@@ -498,6 +532,7 @@ class Looks:
         log, took = self.live_log(name, "scene image"), time.time()
         options = {"prompt": description, "model": header["model"], "quality": header["quality"],
                    "seed": header["seed"], "count": str(count), "negative": header["negative"]}
+        styles, unused = self._style(options, header)
         edit_in, said_of_cast = self._dress(options, self._cast_of(header))
         lines = [f"## Scene, {_stamp()}", "", "What it should show, as checked:", ""]
         lines += [f"{i}. {item}" for i, item in enumerate(items, start=1)] + [
@@ -510,7 +545,10 @@ class Looks:
         drawer, drawer_said = self._drawn_by(header["model"], self.media.default_image)
         editor, editor_said = self._drawn_by(header["edit model"], self.media.default_edit, "edit", line="edit model")
         lines += [f"Drawn with {drawer_said}" + (f"; edited after the first round with {editor_said}"
-                                                if rounds > 1 and self.media.edit_models else "") + ".", ""]
+                                                if rounds > 1 and self.media.edit_models else "")
+                  + (f". LoRA: {styles}" if styles else "") + ".", ""]
+        if unused:
+            lines += [f"**Left out, as this model cannot use it:** {'; '.join(unused)}.", ""]
         for r in range(1, rounds + 1):
             step = os.path.join(job, f"round{r}")
             os.makedirs(step)
