@@ -24,6 +24,27 @@ import numpy as np
 from rtmlib import Wholebody, draw_skeleton
 
 
+# Where each hand's 21 points are among a person's 134 in OpenPose order. It has a neck that COCO-wholebody's 133 have
+# not, so each hand starts one later than there.
+HANDS = (("left", 92, 113), ("right", 113, 134))
+
+
+def hand_boxes(person, score, shape, min_score):
+    """A box around each of a person's hands that was found, inside a picture of this shape (height, width): padded by half
+    its size, since a hand's outline reaches past its joints."""
+    boxes = []
+    for name, lo, hi in HANDS:
+        found = [(float(x), float(y)) for (x, y), sure in zip(person[lo:hi], score[lo:hi]) if sure >= min_score]
+        if len(found) < 8:
+            continue
+        xs, ys = zip(*found)
+        pad = max(max(xs) - min(xs), max(ys) - min(ys)) * 0.5 + 8
+        x, y = int(max(0, min(xs) - pad)), int(max(0, min(ys) - pad))
+        boxes.append({"hand": name, "x": x, "y": y, "w": int(min(shape[1], max(xs) + pad)) - x,
+                      "h": int(min(shape[0], max(ys) + pad)) - y})
+    return boxes
+
+
 def main(argv):
     photo, out, detector, pose = argv[1:5]
     parts = argv[5] if len(argv) > 5 else "body"
@@ -36,19 +57,7 @@ def main(argv):
         model = Wholebody(det=detector, det_input_size=(640, 640), pose=pose, pose_input_size=(288, 384),
                           to_openpose=True, backend="onnxruntime", device="cpu")
         keypoints, scores = model(image)
-    # Each hand's box, from its 21 points (COCO-wholebody order: left 91-111, right 112-132),
-    # padded by half its size, since a hand's outline reaches past its joints.
-    hands = []
-    for person, score in zip(keypoints, scores):
-        for name, lo, hi in (("left", 91, 112), ("right", 112, 133)):
-            pts = person[lo:hi][score[lo:hi] >= min_score]
-            if len(pts) < 8:
-                continue
-            x0, y0 = pts.min(axis=0); x1, y1 = pts.max(axis=0)
-            pad = max(x1 - x0, y1 - y0) * 0.5 + 8
-            hands.append({"hand": name, "x": int(max(0, x0 - pad)), "y": int(max(0, y0 - pad)),
-                          "w": int(min(image.shape[1], x1 + pad) - max(0, x0 - pad)),
-                          "h": int(min(image.shape[0], y1 + pad) - max(0, y0 - pad))})
+    hands = [box for person, score in zip(keypoints, scores) for box in hand_boxes(person, score, image.shape, min_score)]
     with open(out + ".hands.json", "w") as f:
         json.dump(hands, f)
     if parts == "body":
