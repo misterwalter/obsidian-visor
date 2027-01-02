@@ -52,14 +52,15 @@ def split_looks(text):
 
 
 CHOICES = {
-    "thinking": ("no", "low", "medium", "high"),
+    "thinking allowed": ("yes", "no"),
     "quality": ("fast", "full"),
     "web": ("no", "yes"),
     "chan": ("none", "read", "all"),
     "safe search": ("default",) + tuple(board.SAFE_SEARCH),
 }
 NOTES = {
-    "thinking": {"no": "answers straight away"},
+    "thinking allowed": {"yes": "their model thinks before they answer, as much as its own note says; unticked, they "
+                                "answer straight away"},
     "quality": {"fast": "a picture in a few minutes", "full": "more steps: sharper, and several times slower"},
     "web": {"yes": "the internet, through the VPN and nothing else"},
     "chan": {"read": "read and search the forum", "all": "read, and post"},
@@ -104,8 +105,13 @@ def named(character, key):
     return settings.named(character.get(key) or "").strip()
 
 
+def may_think(character):
+    """Whether a model may think before it answers as this character; as nobody in particular (None), it may."""
+    return character is None or character.get("thinking allowed") == "yes"
+
+
 def blank(model=settings.DEFAULT_MODEL):
-    """A new character's settings: on the default model, whatever that is, and nothing else allowed."""
+    """A new character's settings: on the default model, whatever that is, allowed to think, and nothing else."""
     return dict({key: choices[0] for key, choices in CHOICES.items()}, model=model, image="no", speak="no",
                 reference="", lora="", boards="", tripcode="", browse="", pronouns="", lan="", loopback="", **{"board time": "no", retention.KEY: ""})
 
@@ -128,7 +134,7 @@ def render(name, character, models, default_model, image_models, problems=()):
               f"`Pronouns:` are {name}'s, as you would write them (`she/her`, `they/them`): they are told theirs, and "
               "everyone else in a chat with them is told them too. Left empty, nobody is told any.", ""]
     lines += settings.model_group(character["model"], models, default_model) + [""]
-    lines += settings.group("Thinking", CHOICES["thinking"], character["thinking"], NOTES["thinking"]) + [""]
+    lines += [settings.toggle("Thinking allowed", may_think(character), NOTES["thinking allowed"]["yes"]), ""]
     lines += settings.group("Image", ["no"] + list(image_models), character["image"],
                             dict(image_models, no="may not draw")) + [""]
     for key in ("quality", "web", "safe search", "chan"):
@@ -256,7 +262,7 @@ def read(text, standing, models, image_models):
                             f"Kept: {stood.get(key)}.")
         elif value.lower() != stood.get(key):
             character[key] = value.lower()
-    for key, on in settings.toggles(top, ("Web",)).items():
+    for key, on in settings.toggles(top, ("Web", "Thinking allowed")).items():
         # The box, unless the same setting is also typed as a line, `Web: yes`, and that is the change.
         if character.get(key) == standing.get(key):
             character[key] = "yes" if on else "no"

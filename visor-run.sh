@@ -50,7 +50,7 @@
 #               agent cannot `finish` before it has shown one for each, and when it ends without them it is sent back,
 #               in the same conversation and folder, up to VISOR_SHOW_TRIES times (5)
 # --live-log FILE  append a readable account of the run to FILE as it goes (livelog.py)
-# --thinking LEVEL  ask the model to think first: low, medium or high (pi only)
+# --thinking LEVEL  ask the model to think first, at one of the levels its note in models/ lists (pi only)
 # --chat        a chat turn: <repo> is the character's folder (its memory and anything
 #               the owner put there), the task file is what has been said that the
 #               character has not heard, and the answer is its next turn. No clone, no
@@ -753,12 +753,13 @@ mkdir -m 700 "$WALL" || { say "could not create $WALL"; exit 1; }
 WINDOW="$(python3 "$HERE/game.py" context "$MODEL_SERVER" "$MODEL" 2>&1)" || { say "$WINDOW"; exit 1; }
 [ -n "$WINDOW" ] || { WINDOW=4096; say "nothing sets num_ctx for $MODEL: Ollama's default context length, $WINDOW, is used"; }
 echo "$WINDOW" > "$WALL/window"   # read by inside/browse: how much a reply may hold
-# pi is told the same, in this run's copy of its list of models, and summarises short of it.
+# pi is told the same, in this run's copy of its list of models, and summarises short of it. An answer may be as
+# long as what is left of it: pi asks for no more, and one cut short all the same is asked for again after a summary.
 MODELS_LISTED="${VISOR_HARNESS_SETTINGS:-}/pi/models.json"
 [ -n "${VISOR_HARNESS_SETTINGS:-}" ] && [ -f "$MODELS_LISTED" ] || MODELS_LISTED="$HERE/pi/models.json"
 mkdir -p "$WALL/harness/pi"
 jq --arg model "$MODEL" --argjson window "$WINDOW" \
-  '.providers.ollama.models |= map(if .id == $model then .contextWindow = $window else . end)' \
+  '.providers.ollama.models |= map(if .id == $model then .contextWindow = $window | .maxTokens = $window else . end)' \
   "$MODELS_LISTED" > "$WALL/harness/pi/models.json" || { say "could not list $MODEL for pi"; exit 1; }
 export VISOR_HARNESS_SETTINGS="$WALL/harness"   # what wall.sh gives the harness
 # The owner's messages while the agent works: the dispatcher writes them in talk/, the model door

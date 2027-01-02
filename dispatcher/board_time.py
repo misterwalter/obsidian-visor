@@ -9,7 +9,6 @@ import urllib.parse
 import board
 import game
 import livelog
-import models
 import schedule
 import tripcodes
 
@@ -172,8 +171,7 @@ class BoardTime:
                                  state.get("posts") or [], self.chan_host, boards, may_post, may_search)
             steps.append(("What is new since your last visit", board.news(caught, catalogs), "the news"))
             ollama = self.models[model]
-            spec = self.language.get(model) or {}
-            think = False if (spec.get("thinks") or "no").lower() in models.YES else None
+            think = self._think(model, character)
             if self.idle_run:
                 self.stop.when = lambda: ("something arrived in inbox/, and an idle visit gives way to it"
                                           if self._inbox_waiting() else None)
@@ -183,7 +181,7 @@ class BoardTime:
                     raise game.Stopped()
                 answer = self.narrate_into(log, self.ollama, ollama,
                                            board.step_prompt(rules, steps, board.MOST_STEPS - step),
-                                           {"num_predict": 1200}, think, self.stop, keep=self._keep_loaded())
+                                           None, think, self.stop, keep=self._keep_loaded())
                 verb, argument, body = board.action(answer)
                 livelog.append(log, f"*{time.strftime('%H:%M')}* {(verb or 'unreadable')} {argument}\n\n")
                 if verb == "DONE":
@@ -229,7 +227,7 @@ class BoardTime:
             visit = "\n".join(f"- {line}" for _, _, line in steps[1:]) or "- You looked around, and did nothing more."
             visit += "".join(f"\n\nYour post, /{b}/ >>{n}:\n{t}" for b, n, _, _, t in posted)
             answer = self.narrate_into(log, self.ollama, ollama, board.reflect_prompt(rules, notes, visit),
-                                       {"num_predict": 1600}, think, self.stop, keep=self._keep_loaded())
+                                       None, think, self.stop, keep=self._keep_loaded())
             write_file(notes_path, board.notes_page(name, answer))
             for (b, t), text in seen_threads.items():
                 try:
@@ -288,7 +286,7 @@ class BoardTime:
             except board.BoardError:
                 pages.append((title, address, snippet))
         answer = self.narrate_into(log, self.ollama, ollama, board.finds_prompt(rules, words, pages),
-                                   {"num_predict": 1200}, think, stop, keep=self._keep_loaded())
+                                   None, think, stop, keep=self._keep_loaded())
         names = []
         for title, address, notes in board.kept(answer, pages):
             filename = f"{started[:10]} {re.sub(r'[^A-Za-z0-9 ._-]+', '', title).strip()[:60] or 'find'}"

@@ -28,10 +28,10 @@ them once, with every link to them.)
    (about how long), an `Include:` line (words the story must use), and the prompt. A script checks that the
    story is not empty or a refusal, is about as long as asked, uses the words, and does not loop. Whether it is
    any good is for you to read: each is kept in `models/benchmarks/text to text/<model> <date>/stories/`. Written straight from
-   Ollama, so its timings are Ollama's own: loading, reading the prompt, writing. A model that thinks first
-   (its note's `Thinks`) does so here, and what it thought is kept in `thinking/`, apart from the stories, which
-   the reader reads; the details link it, and say when the answer stopped at `Max tokens` rather than ending on
-   its own: a story left empty because its thinking used every token is said as that.
+   Ollama, so its timings are Ollama's own: loading, reading the prompt, writing. What a model thought first
+   is kept in `thinking/`, apart from the stories, which the reader reads; the details link it. Nothing caps the
+   answer: it may run to the end of the model's context, and the details say when it filled that before it ended
+   on its own, as a story left empty because its thinking took all the room.
 2. **A story reader, built in rounds.** The model builds a small command-line reader for those stories in
    Python: `library.py` (read the folder), `pages.py` (split into pages), `reader.py` (list, read with bookmarks),
    then search and chapters added to it, then a round that fixes edge cases. Each is a fresh agent round on the
@@ -40,6 +40,12 @@ them once, with every link to them.)
 3. **Analysis.** A read-only round answers questions about a finished reference reader (`suite/reference/`),
    in `ANSWER n:` lines a script checks.
 4. **Smoke.** The model's own reader must open its own stories.
+
+Stories, steps and analysis all run at the thinking level ticked in the model's note, as its other work does, so a
+benchmark says what the model can do as you have it set up. The level is in the row's `Suite` cell and at the top of
+the details. To compare two levels of one model, make a second note `FROM` the same weights with the other ticked.
+Only the speed test has thinking off, always, so that it times nothing but writing. Results from before suite
+version 3 ran their steps and analysis with thinking off.
 
 A step takes as long as it takes. At the minutes in `snapshots` (`suite/suite.json`) the folder is graded as it
 stands, so the details show the score over time and what the model had spent by then; at the end, whether it ended
@@ -110,7 +116,7 @@ is brought up to date in its place, and `Hours` counts only the time spent worki
 build on it; pictures each time on a ComfyUI started afresh). If it still fails, visor freezes the benchmark and says
 why in its notes. A failure is trouble with the tools: the model server or ComfyUI answering with an error, not
 starting, or cutting something off part way. A result you may not like is no failure, and is never made again: a bad
-picture, a story that is a refusal, an answer that ran out of `Max tokens`, a step whose tests do not pass or that
+picture, a story that is a refusal, an answer that filled the model's context, a step whose tests do not pass or that
 visor stopped as stuck.
 
 **Freezing.** Tick `Freeze Benchmark` in `results.md` and visor does nothing more for that benchmark by itself. One

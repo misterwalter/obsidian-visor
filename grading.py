@@ -439,11 +439,12 @@ def grade(workspace, steps, suite=SUITE):
 
 def grade_answers(text, answers):
     """(right, total) of a reply's `ANSWER n: ...` lines against the answers {"1": "..."}: compared without
-    case, quotes, back-ticks or a closing full stop."""
+    case, quotes, back-ticks, a closing full stop, or bold or italics round the line, its `ANSWER n` or its answer."""
+    MARKS = "`'\"*_ \t\r\n"
     def plain(value):
-        return re.sub(r"\s+", " ", value.strip().strip("`'\"").rstrip(".").strip("`'\"")).lower()
+        return re.sub(r"\s+", " ", value.strip(MARKS).rstrip(".").strip(MARKS)).lower()
     given = {}
-    for found in re.finditer(r"^\W*ANSWER\s+(\d+)\s*:\s*(.+?)\s*$", text, re.MULTILINE | re.IGNORECASE):
+    for found in re.finditer(r"^[\W_]*ANSWER\s+(\d+)[\s*_]*:\s*(.+?)\s*$", text, re.MULTILINE | re.IGNORECASE):
         given[found.group(1)] = plain(found.group(2))
     return sum(1 for n, right in answers.items() if given.get(n) == plain(right)), len(answers)
 
@@ -508,6 +509,25 @@ def work_done(path):
             "read_rate": round(sum(c.get("prompt_tokens") or 0 for c in timed) / reading) if reading > 0 else None,
             "write_rate": (round(sum(c.get("completion_tokens") or 0 for c in timed) / writing, 1)
                            if writing > 0 else None)}
+
+
+def ran_out(run):
+    """Whether an agent's run ended on an answer that filled the context and was cut short, with nothing after it: pi asks
+    for such an answer once more, after a summary, so this is the second of them."""
+    last = None
+    try:
+        with open(os.path.join(run, "agent-output.jsonl"), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '"message_end"' not in line:
+                    continue
+                try:
+                    message = json.loads(line).get("message") or {}
+                except ValueError:
+                    continue
+                last = message if message.get("role") == "assistant" else last
+    except OSError:
+        return False
+    return (last or {}).get("stopReason") == "length"
 
 
 def cut_off(run, code):

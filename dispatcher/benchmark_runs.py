@@ -137,7 +137,10 @@ class BenchmarkRuns:
         kept = state.get("settings") or {}
         if made == first or made not in kept or first not in kept:
             return None
-        then, now = kept[first], kept[made]
+        # (`Thinks` and `Max tokens` are an older visor's: gone from every note, so no change of this model's)
+        then, now = ({k: v for k, v in kept[which].items() if k not in ("Thinks", "Max tokens")} for which in (first, made))
+        if then == now:
+            return None
         said = [f"`{key}`" if key == "Modelfile" else f"`{key}: {now.get(key, '')}` ({then.get(key) or 'none'} before)"
                 for key in sorted(set(then) | set(now)) if then.get(key) != now.get(key)]
         return f"Made after the model's settings changed: {', '.join(said)}."

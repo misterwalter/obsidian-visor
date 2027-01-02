@@ -11,9 +11,9 @@ on the server: `On this server: yes`. What it cannot read among the settings it 
 marked `UNUSED`.
 
     Kind: image                        Kind: language
-    File: some-model.safetensors       Thinks: no
-    Family: sdxl                       Max tokens: 8192
-    Fast: yes                          ...
+    File: some-model.safetensors       Thinking
+    Family: sdxl                       - [ ] off
+    Fast: yes                          - [x] on
     ...                                ## Modelfile: FROM qwen3:8b
 
 A model's name is its note's file name, and nothing else. A language or vision model is
@@ -71,8 +71,7 @@ NO = ("no", "false", "off", "")
 
 # The on/off lines of a model's note, written as boxes of their own (read back as yes or no), and
 # what ticking each does.
-SWITCHES = {"thinks": "it can think before it answers: a note asks it to with `Thinking:`",
-            "fast": "it has a fast mode, in a few steps with its add-on: used unless a note ticks `Full quality`",
+SWITCHES = {"fast": "it has a fast mode, in a few steps with its add-on: used unless a note ticks `Full quality`",
             "v-pred": "it is a v-prediction model",
             "default": "a note that names no model of this kind gets this one",
             "fetch": "visor downloads what is missing, one download at a time, even while a job runs",
@@ -83,7 +82,7 @@ SWITCHES = {"thinks": "it can think before it answers: a note asks it to with `T
 # Each kind of model, and its lines: (name, what it stands at when the note leaves it out).
 # "On this server" is visor's to write: what it found.
 LINES = {
-    "language": [("Thinks", "no"), ("Max tokens", "8192"), ("Fetch", "no"), ("Delete", "no"), ("Benchmark", "no")],
+    "language": [("Fetch", "no"), ("Delete", "no"), ("Benchmark", "no")],
     "image": [("File", ""), ("Family", "sdxl"), ("Fast", "no"), ("Steps", ""), ("CFG", ""), ("Sampler", ""),
               ("Scheduler", ""), ("Clip skip", ""), ("Prefix", ""), ("Negative", ""), ("Size", ""),
               ("V-pred", "no"), ("Text encoder", ""), ("VAE", ""), ("Default", "no"), ("Download", ""), ("SHA-256", ""), ("Fetch", "no"), ("Delete", "no"),
@@ -146,7 +145,8 @@ def decoder_family(family):
 VIDEO_FAMILIES = ("ltxv", "wan")
 # `Ollama:` was a language or vision model's name in Ollama, before that was its note's: read from an older
 # note only to become its recipe (read). `Prompt guide:` was a line among the settings, before it had a section.
-WORDS = ("kind", "on this server", "ollama", "prompt guide") + tuple(dict.fromkeys(n.lower() for lines in LINES.values() for n, _ in lines))
+# `Thinks` and `Max tokens:` were a language model's, before its `Thinking` boxes and before answers had no cap.
+WORDS = ("kind", "on this server", "ollama", "prompt guide", "thinking", "thinks", "max tokens") + tuple(dict.fromkeys(n.lower() for lines in LINES.values() for n, _ in lines))
 # A model note's guide (settings.guide), folded away below its settings: what the model is and where it is named,
 # then a row for each of its lines (the line, what it does, what it stands at when left empty).
 LEAD = {"language": "**A language model, `{name}`.** It writes and answers. A note or a project names it on "
@@ -190,13 +190,16 @@ _FILE_ROWS = [("`Download:`, `SHA-256:`", "Where the main file comes from, and i
                                   "stays: tick `Fetch` to download them again.", "Unticked")]
 # Deleting a language or vision model: the model, and the weights its recipe is made from, unless another note
 # uses them (then nothing, since visor would only register the model again from them).
+_THINKING = ("`Thinking`, boxes", "How much the model thinks before it answers. The choices are the levels Ollama reports for it, "
+                                "filled in once Ollama has the model. Tick one: everything that uses this model does so at "
+                                "that level. More thinking is slower, and usually better. Two notes can be made `FROM` the "
+                                "same weights at different levels, and take no more space than one.", "The model's own default")
 _OLLAMA_DELETE = ("`Delete`, a box", "Ticked: visor removes it from Ollama when it is next idle, with the weights "
                                      "its recipe is made from, then unticks it and `Fetch`. What another note uses "
                                      "too stays. The note stays: tick `Fetch` to bring it back.", "Unticked")
 ROWS = {
     "language": [
-        ("`Thinks`, a box", "Indicates if the model can think before it answers. A note asks it to with `Thinking:`.", "Unticked"),
-        ("`Max tokens:`", "The longest single answer the model will be asked to give.", "8192"),
+        _THINKING,
         ("`Fetch`, a box", "Ticked: visor gets the weights through Ollama (directly, not through the VPN).",
          "Unticked"),
         _OLLAMA_DELETE,
@@ -239,6 +242,7 @@ ROWS = {
         ("`Strength:`", "How strongly it pulls, from 0 to 2.", "1.0"),
         _FILE_ROWS[0], *_FILE_ROWS[2:]],
     "vision": [
+        _THINKING,
         _FILE_ROWS[1],
         ("`Fetch`, a box", "Ticked: visor gets the weights through Ollama (directly, not through the VPN).",
          "Unticked"),
@@ -317,7 +321,7 @@ BENCHMARKED = ("language", "image", "edit", "video")
 def blank(kind):
     model = dict({name.lower(): default for name, default in LINES[kind]}, kind=kind, about="", unused=[])
     if kind in OLLAMA_KINDS:
-        model["modelfile"] = ""
+        model.update({"modelfile": "", "thinking": "", "levels": {}, "boxes": []})
     if kind in BENCHMARKED:
         model["benchmarks"] = ""
     if kind in GUIDED:
@@ -372,11 +376,94 @@ def read(text):
     if downloads:
         model["downloads"] = downloads
     if kind in OLLAMA_KINDS:
+        settle_thinking(model, _thinking_boxes(top))
         model["modelfile"] = modelfile_of(recipe)
         if not model["modelfile"] and found.get("ollama"):
             # An older note named a model in Ollama to use as it is: now its recipe is made from it.
             model["modelfile"] = f"FROM {found['ollama']}"
     return model, problems_of(model)
+
+
+# ── How much a model thinks: its `Thinking` boxes ──
+
+# What the boxes say when Ollama does not report a model's levels, but says that it can think; and the level of one that
+# cannot.
+OFF, ON = "off", "on"
+
+
+def levels_of(reported, capabilities):
+    """The thinking levels a model has, from what Ollama's /api/show says of it: {"names": as its note shows them,
+    "default": the one it uses when asked for none, "reported": whether Ollama said so itself}. reported: its `thinking`
+    ({"values": [false, "low", ...], "default": ...}), or None; capabilities: its list, or None when Ollama did not
+    answer, and then there is nothing to say ({})."""
+    def name(value):
+        return ON if value is True else OFF if value is False or value is None else str(value).strip().lower()
+    names = list(dict.fromkeys(name(value) for value in (reported or {}).get("values") or []))
+    if names:
+        default = name(reported.get("default"))
+        return {"names": names, "default": default if default in names else names[-1], "reported": True}
+    if capabilities is None:
+        return {}
+    return ({"names": [OFF, ON], "default": ON, "reported": False} if "thinking" in capabilities else
+            {"names": [OFF], "default": OFF, "reported": True})
+
+
+def _thinking_boxes(top):
+    """A note's `Thinking` boxes, [(ticked, level)]: a level typed on the line is one box, ticked."""
+    for entry in settings.scan(top, WORDS)[0]:
+        if entry["key"] == "thinking":
+            boxes = entry["boxes"] if entry["boxes"] is not None else [(True, entry["value"].strip())] * bool(entry["value"].strip())
+            return [(on, level.lower()) for on, level in boxes]
+    return []
+
+
+def settle_thinking(model, boxes, levels=None, standing=None):
+    """Set the level a model thinks at, from its note's boxes: `thinking`, and the `levels` there are to choose from.
+    levels: what Ollama last said of them (levels_of), else those the boxes name; standing: the level before, which gives
+    way to a second one ticked. A level the model does not have is no choice, and the model's own default stands."""
+    model["boxes"] = boxes
+    model["levels"] = levels = levels or ({"names": [level for _, level in boxes], "default": "", "reported": True} if boxes else {})
+    names = levels.get("names") or []
+    chosen = settings.choose([(on and level in names, level) for on, level in boxes], standing, unticking=True)[0]
+    model["thinking"] = next((level for level in (chosen, standing, levels.get("default")) if level and level in names), "")
+
+
+def can_think(model):
+    """Whether a model has any level to think at."""
+    return any(name != OFF for name in (model.get("levels") or {}).get("names") or [])
+
+
+def thinking(model, allowed=True):
+    """The level a model thinks at when it is asked something, or None: it is set to `off`, it cannot, or whoever it
+    speaks for may not (a character without `Thinking allowed`)."""
+    level = model.get("thinking") or ""
+    return level if allowed and level not in ("", OFF) else None
+
+
+def think(model, allowed=True):
+    """The same as Ollama's own API takes it (`think`): a level, true, or false; None leaves it out, for a model that cannot
+    think or whose levels visor does not know yet."""
+    if not can_think(model):
+        return None
+    level = thinking(model, allowed)
+    return False if level is None else True if level == ON else level
+
+
+def _thinking_group(model):
+    """The `Thinking` boxes of a note, as lines: none until Ollama has said what there is to choose from."""
+    levels = model.get("levels") or {}
+    names, notes = levels.get("names") or [], {}
+    if not names:
+        return []
+    if levels.get("default"):
+        notes[levels["default"]] = "the model's own default"
+    if names == [OFF]:
+        notes[OFF] = "this model cannot think"
+    elif not levels.get("reported"):
+        bare = not re.search(r"^\s*RENDERER\b", model.get("modelfile") or "", re.MULTILINE | re.IGNORECASE)
+        notes[ON] = ("the model's own default; Ollama names no levels for this recipe"
+                     + (", which has no `RENDERER` line" if bare else ""))
+    return ["", *settings.group("Thinking", names, model.get("thinking"), notes)]
 
 
 def _standing(top):
@@ -386,7 +473,7 @@ def _standing(top):
 
 def _own(kind):
     """The names of a kind of model's lines, visor's own among them."""
-    return ("kind", "on this server", *(("ollama",) if kind in OLLAMA_KINDS else ()),
+    return ("kind", "on this server", *(("ollama", "thinking") if kind in OLLAMA_KINDS else ()),
             *(name.lower() for name, _ in LINES[kind]))
 
 
@@ -419,7 +506,11 @@ def unused_lines(top, kind):
         start += stopped + 1
     standing, own, kept = _standing(top), _own(kind), []
     for entry, written in entries:
+        if entry and entry["key"] == "thinking" and kind in OLLAMA_KINDS and not entry["unused"]:
+            continue  # its boxes, whichever way they are written
         if entry and not (entry["unused"] or entry.get("unknown") or entry["boxes"]):
+            if entry["key"] == "thinks" or entry["key"] == "max tokens" and entry["value"].strip() == "8192":
+                continue  # an older note's, as visor wrote them: the `Thinking` boxes say it now, and answers have no cap
             key, value = entry["key"], entry["value"].strip()
             if not value or entry.get("toggle") or key == "on this server" or key in own and value == standing.get(key):
                 continue
@@ -472,7 +563,6 @@ def problems_of(model):
         problems.append("its recipe has no `FROM` line: add a `## Modelfile` section at the end, with a code block "
                         "saying which weights it is made from, such as `FROM qwen3:8b`.")
     if kind == "language":
-        yes_no("thinks"), number("max tokens", 256, 262144)
         yes_no("fetch")
     if kind in BENCHMARKED:
         yes_no("benchmark")
@@ -566,6 +656,7 @@ def render(name, model, found="", problems=(), guide=True):
     names = [n for n, _ in LINES[model["kind"]]]
     lines += [f"{n}: {model.get(n.lower(), '')}".rstrip() for n in names if n.lower() not in SWITCHES]
     lines += [settings.UNUSED + line for line in model.get("unused") or []]
+    lines += _thinking_group(model) if model["kind"] in OLLAMA_KINDS else []
     boxes = [settings.toggle(n, (model.get(n.lower()) or "").lower() in YES, SWITCHES[n.lower()])
              for n in names if n.lower() in SWITCHES]
     lines += ([""] + boxes if boxes else [])  # a decoder's note has none
@@ -764,11 +855,11 @@ def loras(found):
 
 
 def vision(found):
-    """The vision model to use: (name, Ollama's name), the one marked default, else the first;
+    """The vision model to use: (name, its note's settings), the one marked default, else the first;
     (None, None) when there is none."""
     usable_ = usable(found, "vision")
     marked = [n for n, m in sorted(usable_.items()) if m["default"].lower() in YES] or sorted(usable_)
-    return (marked[0], usable_[marked[0]]["ollama"]) if marked else (None, None)
+    return (marked[0], usable_[marked[0]]) if marked else (None, None)
 
 
 def on_disk(spec, models_dir):
@@ -782,21 +873,27 @@ def on_disk(spec, models_dir):
     return [path for path in wanted if not os.path.exists(path)]
 
 
+# The thinking levels pi knows by name. Any other goes by `medium` there, which its map turns into the model's own.
+PI_LEVELS = ("minimal", "low", "medium", "high", "xhigh", "max")
+
+
 def harness_settings(language, template_dir, out_dir):
     """The harness's settings, with the language models the notes list: pi's models.json, made
-    from this repository's template into out_dir. Each model's context length is not among them:
-    visor-run.sh adds the run's, as Ollama loads the model then."""
+    from this repository's template into out_dir. Each model's context length is not among them, nor the most it
+    may answer with, which is the same: visor-run.sh adds the run's, as Ollama loads the model then. The level its note
+    has it think at is there under pi's name for it (harness/pi.sh asks for it by that)."""
     with open(os.path.join(template_dir, "pi", "models.json"), encoding="utf-8") as f:
         pi = json.load(f)
     entries = []
     for name, model in sorted(language.items()):
-        thinks = model["thinks"].lower() in YES
+        thinks, level = can_think(model), thinking(model)
         entry = {"id": model["ollama"],
-                 "maxTokens": int(model["max tokens"] or 8192),
                  "compat": {"supportsStore": False, "supportsDeveloperRole": False,
                             "supportsReasoningEffort": thinks, "maxTokensField": "max_tokens"}}
         if thinks:
-            entry.update(reasoning=True, thinkingLevelMap={"off": "none"})
+            # A model told only to think, on or off, takes any of the levels Ollama's other door knows as "on".
+            entry.update(reasoning=True, thinkingLevelMap=dict({"off": "none"}, **(
+                {level if level in PI_LEVELS else "medium": "medium" if level == ON else level} if level else {})))
         entries.append(entry)
     pi["providers"]["ollama"]["models"] = entries
     os.makedirs(os.path.join(out_dir, "pi"), exist_ok=True)
@@ -1021,11 +1118,8 @@ def note_for_ollama(item, capabilities, when):
     """A new note for a model Ollama has that no note uses (loose_in_ollama), from what Ollama says it can do."""
     kind = "vision" if "vision" in capabilities and "tools" not in capabilities else "language"
     model = dict(blank(kind), modelfile=f"FROM {item['id']}")
-    if kind == "language":
-        model["thinks"] = "yes" if "thinking" in capabilities else "no"
     can = ", ".join(capabilities) or "nothing"
     model["about"] = (f"Visor found `{item['id']}` in Ollama ({size_said(item['size'])}), used by no note, and wrote "
-                      f"this note on {when}. It set `Kind:`" + (" and `Thinks`" if kind == "language" else "")
-                      + f" from what Ollama says the model can do ({can}): check them. Visor registers it in Ollama "
+                      f"this note on {when}. It set `Kind:` from what Ollama says the model can do ({can}): check them. Visor registers it in Ollama "
                       "under this note's name too, from the same weights, so it takes no more space.")
     return model

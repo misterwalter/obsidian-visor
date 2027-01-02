@@ -107,6 +107,10 @@ class SuiteTest(unittest.TestCase):
                 "ANSWER 3: 3\nANSWER 4: \"Nothing found.\"\nANSWER 5: 60X20\nanswer 6: first light (page 3)\n")
         self.assertEqual(grading.grade_answers(said, answers), (6, 6))
         self.assertEqual(grading.grade_answers("ANSWER 3: 4\nANSWER 9: x", answers)[0], 0)
+        for line in ("**ANSWER {}**: {}", "**ANSWER {}:** {}", "**ANSWER {}: {}**", "- __ANSWER {}__: *{}*", "**ANSWER {}:** **{}.**"):
+            said = "\n".join(line.format(n, answer) for n, answer in answers.items())
+            self.assertEqual(grading.grade_answers(said, answers), (6, 6), line)
+            self.assertEqual(grading.grade_answers(line.format(3, 4), answers)[0], 0, line)
 
     def test_the_reader_the_reference_makes_opens_stories_and_a_broken_one_does_not(self):
         work = os.path.join(self.tmp.name, "work")

@@ -98,7 +98,7 @@ An on/off setting is a single box: ticked is on, unticked is off (`Web`, `Canon 
 quality` (unticked, fast), `Separate minds` (unticked, one narrator), `Fix hands`. Typed as a line,
 `Web: yes` or `Quality: full`, it is written back as its box when visor takes the note.
 
-**An empty line inherits.** A setting left as an empty line, such as `Web:`, `Thinking:` or `Quality:`,
+**An empty line inherits.** A setting left as an empty line, such as `Web:`, `Chan:` or `Quality:`,
 takes its value from where this kind of note gets it: on a project, the project's own note; in a chat,
 each character's own note; otherwise visor's default. A box cannot say "as the project has it",
 so such a line stays a line until you give it a value, and then it becomes a box. To inherit again,
@@ -166,16 +166,14 @@ def _rows(ctx, *extra, project_row=None):
             project_row or f"| `Project: <name>` | Which project. Visor knows: {ctx['project_list']}. | The note comes "
             "back to you with an error. |"]
     rows += list(extra)
-    rows += ["| `Model: <model>` | Which model does the work: one from the list below. | The one ticked for the "
+    rows += ["| `Model: <model>` | Which model does the work: one from the list below. It thinks before it answers as "
+             "much as the `Thinking` boxes in its own note say, and what it thought is in the live log. | The one ticked for the "
              "character, with `Character:`; else the project's own setting, else the default model in `VISOR.md`. |",
              "| `Character: <name>` | A character from `characters/` does the work, as themselves, with their own "
              "memory: what they remember, the scripts on their bench, their journal, the chats and games they were "
              "in. They keep it as they go, and the reply says what they added. What they learn while reading your "
              "sources (`Browse:`) or on a private project is tagged so, and kept from runs that have neither. | "
              "Nobody in particular: the agent remembers nothing from run to run. |",
-             "| `Thinking: yes` or `no`, or `low`, `medium`, `high` | Whether the model thinks before it answers, and "
-             "how hard. Its thinking appears in the live log. Slower. A model whose note does not have `Thinks` "
-             "ticked is not asked to, and the reply says so. | The project's own setting, else no thinking. |",
              "| `Web: yes` or `no` | Whether the model may use the internet in this run. Everything it fetches goes "
              "through the VPN, and the reply says where it went. With the VPN down, the note comes back to you "
              "unrun; with no VPN installed, likewise, unless `VISOR.md` allows web traffic without one. | The "
@@ -361,7 +359,10 @@ def new_character(ctx):
         "| `Image`, as boxes | Whether they may draw, and with which image model. | They may not draw. |\n"
         "| `Speak: <voice>` | The voice their turns are read aloud in, such as `bf_emma`, or a blend of several, `(25 af_heart 75 am_david)`; `no` for text only. | No. |\n"
         "| `LoRA: <name>` | A LoRA trained on them, by its note's name in `models/`. | None. |\n"
-        "| `Thinking:`, `Full quality` (a box), `Web:`, `LAN:`, `Loopback:`, `Chan:` | As in their own note. "
+        "| `Thinking allowed`, a box | Ticked: their model thinks before they answer, as much as its own note says, "
+        "wherever they are: chats, Opera, the forum, and notes they work on. On a model that cannot, they answer "
+        "straight away. | Ticked. |\n"
+        "| `Full quality` (a box), `Web:`, `LAN:`, `Loopback:`, `Chan:` | As in their own note. "
         "| Off; unticked. |",
         "Visor answers in the note, and from then on everything about them is in their own note, `<name>.md`. Put a picture "
         "of them in `looks/` and name it on its `Reference:` line, so that pictures of them look like them. "
@@ -406,7 +407,7 @@ def chat_note(ctx):
         f"| `Turns: {chat.DEFAULT_TURNS}` | The most turns the characters take before the note comes back to you. "
         f"| {chat.DEFAULT_TURNS}. |\n"
         "| `Scene: <text>` | Where they are and what is going on, told to everyone present. | |\n"
-        "| `Model:`, `Thinking:`, `Image:`, `Quality:`, `Speak:`, `Web:`, `LAN:`, `Loopback:`, `Chan:` | That "
+        "| `Model:`, `Image:`, `Quality:`, `Speak:`, `Web:`, `LAN:`, `Loopback:`, `Chan:` | That "
         "setting for everyone in this chat, over each character's own. `Image: <model>` has them all draw, with "
         "that model; `Image: no` has nobody draw. `Web: yes` or `no`, and `Quality: full` or `fast`, become a box "
         "once typed (`Web`, `Full quality`), ticked or unticked for everyone; left empty, they are each "

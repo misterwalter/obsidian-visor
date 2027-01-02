@@ -114,6 +114,24 @@ class WrittenTest(unittest.TestCase):
         text = "\n".join(Writer(([{"name": "long"}], left("story|long")))._bench_details(state, "**Running.**"))
         self.assertIn("### long\n\nIt could not be written: HTTP 500. It is tried again.\n", text)
 
+    def test_the_level_it_thought_at_is_in_the_row_and_the_details(self):
+        def written(level):
+            state = dict(self.STATE, settings={"abc": {"Thinking": level}},
+                         stories={"short": dict(self.STATE["stories"]["short"], settings="abc")})
+            return Writer()._bench_row(state, "d/results.md"), "\n".join(Writer()._bench_details(state))
+        row, text = written("xhigh")
+        self.assertIn("| 1, thinking: xhigh |", row)
+        self.assertIn(": it thought at the level `xhigh` in the stories and the steps.", text)
+        row, text = written("off")
+        self.assertIn("| 1, thinking: off |", row)
+        self.assertIn(": its thinking was off.", text)
+        self.assertNotIn("thinking:", Writer()._bench_row(self.STATE, "d/results.md"), "one from before levels")
+
+    def test_a_step_whose_last_answer_was_lost_says_so(self):
+        steps = {"library": dict(self.STATE["steps"]["library"], finished=False, lost=True)}
+        self.assertIn("| its last answer filled the context and was lost |",
+                      "\n".join(Writer()._bench_details(dict(self.STATE, steps=steps))))
+
     def test_the_details_have_the_steps_the_curve_the_speed_and_the_stories(self):
         text = "\n".join(Writer()._bench_details(self.STATE))
         self.assertIn("| library | 5/5 | - | 4.2 | ended with `finish` | 40 | 90,000 | 4,000 | - |", text)
@@ -232,6 +250,10 @@ class CodeNoteTest(unittest.TestCase):
             thinking_words=9000, ended="length", limit=16384)})
         text = "\n".join(Writer()._bench_details(state))
         self.assertIn("It thought first: [[models/benchmarks/m x/thinking/politics|what it thought]], 9000 words.", text)
+        newer = dict(state["stories"]["politics"], context=65536)
+        newer.pop("limit")
+        self.assertIn("**It filled the model's context length (65536) before it ended on its own**: all of it went on thinking, ",
+                      "\n".join(Writer()._bench_details(dict(state, stories={"politics": newer}))))
         self.assertIn("**It stopped at `Max tokens` (16384) before it ended on its own**: all of it went on thinking, "
                       "and the story is empty.", text)
 
@@ -448,6 +470,15 @@ class CutOffTest(unittest.TestCase):
             put(run, {"model-calls.jsonl": "".join(__import__("json").dumps(c) + "\n" for c in calls)})
             put(run, {name.replace("_", "-"): text for name, text in files.items()})
             return grading.cut_off(run, code)
+
+    def test_an_answer_lost_to_a_full_context_is_told_from_one_asked_for_again(self):
+        def ended(*reasons):
+            lines = [{"type": "message_end", "message": {"role": "assistant", "stopReason": reason}} for reason in reasons]
+            with tempfile.TemporaryDirectory() as run:
+                put(run, {"agent-output.jsonl": "".join(__import__("json").dumps(line) + "\n" for line in lines)})
+                return grading.ran_out(run)
+        self.assertEqual([ended("toolUse", "stop"), ended("length", "stop"), ended("length", "length"), ended()],
+                         [False, False, True, False])
 
     def test_what_is_a_result_and_what_is_tried_again(self):
         well, broke = {"status": 200, "completion_tokens": 5}, {"status": 200, "completion_tokens": None}

@@ -12,6 +12,9 @@ import base64
 import re
 
 import game
+import models
+
+SEED = 1  # so that the same question of the same picture gets the same answer, also from a model that thinks
 
 
 class VisionError(Exception):
@@ -19,19 +22,25 @@ class VisionError(Exception):
 
 
 def ask(address, model, prompt, pictures=(), stop=None):
-    """One question, with pictures, and the model's answer as text. stop: the job's Stop, which ends it: game.Stopped
-    is raised then (game.stream)."""
+    """One question, with pictures, and the model's answer as text. model: its note's settings; it thinks first at the
+    level ticked there. At temperature 0 when it does not think; a model that thinks does so at its own, as one may go round
+    in circles at 0. stop: the job's Stop, which ends it: game.Stopped is raised then (game.stream)."""
     images = []
     for path in pictures:
         with open(path, "rb") as f:
             images.append(base64.b64encode(f.read()).decode())
-    body = {"model": model, "stream": False, "options": {"temperature": 0},
+    think = models.think(model)
+    body = {"model": model["ollama"], "stream": False, **({} if think is None else {"think": think}),
+            "options": {"seed": SEED} if think else {"seed": SEED, "temperature": 0},
             "messages": [{"role": "user", "content": prompt, **({"images": images} if images else {})}]}
     try:
-        return "".join((piece.get("message") or {}).get("content", "")
-                       for piece in game.stream(address, body, stop)).strip()
+        (reply,) = game.stream(address, body, stop)
     except game.GameError as error:
         raise VisionError(str(error))
+    answer = ((reply.get("message") or {}).get("content") or "").strip()
+    if not answer and reply.get("done_reason") == "length":
+        raise VisionError(game.filled(model["ollama"]))
+    return answer
 
 
 def checklist(address, model, description, stop=None):

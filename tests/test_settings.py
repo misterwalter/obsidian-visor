@@ -106,7 +106,7 @@ class SettingsTest(unittest.TestCase):
 
 class ProjectsTest(unittest.TestCase):
     PROJECT = {"source": "/srv/code/tool", "folder": False, "tests": "python3 tests.py", "model": None,
-               "thinking": "no", "web": "no", "chan": "none", "lan": "", "loopback": "", "tools": ""}
+               "web": "no", "chan": "none", "lan": "", "loopback": "", "tools": ""}
     MODELS = ["second", "writer", "official"]
 
     def panel(self, **changes):

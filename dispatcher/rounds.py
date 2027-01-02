@@ -33,7 +33,7 @@ import tools
 from dispatcher.notes import (
                               _link, _stamp, append_to_note, CANON, CHAN, copy_in, drop_guide, FLAG_RE,
                               GAVE_WAY, HARNESS, HERE, IDLE, last_lines, last_said, MEDIA_ROUNDS, move, parse_header,
-                              PAUSED_EXIT, REPLY_HEADING, SCHEDULED, slug, split_note, THINKING, WEB,
+                              PAUSED_EXIT, REPLY_HEADING, SCHEDULED, slug, split_note, WEB,
                               write_file, YES)
 
 
@@ -127,7 +127,7 @@ class Rounds:
         who, character, problem = self._character_of(header)
         if problem:
             return None, None, None, problem
-        said_thinking, said_web, said_chan = self._for_this_note(header, project)
+        said_web, said_chan = self._for_this_note(header, project)
         # A note that names no model is done on the one ticked for its character, when visor has it; a character on
         # the default model leaves it to the project.
         theirs = ((character or {}).get("model") or "").strip().lower()
@@ -156,9 +156,6 @@ class Rounds:
         def where(key):
             return ("" if (header[key] or "").strip() or not project else
                     f" (from `{project}`'s settings, in `{project}.md`)")
-        if said_thinking.lower() not in THINKING:
-            return None, None, None, (f"`Thinking: {said_thinking}` is not one visor knows: use yes or no, "
-                                      "or a level: low, medium or high.")
         if said_web.lower() not in WEB:
             return None, None, None, f"`Web: {said_web}` is not one visor knows: use yes or no."
         if said_chan.lower() not in CHAN:
@@ -280,8 +277,7 @@ class Rounds:
         if self.repeat_run:
             rest = ""
         header = parse_header(owner_text)
-        said_thinking, said_web, said_chan = self._for_this_note(header, project)
-        thinking, unthought = self._thinking(said_thinking, model)
+        said_web, said_chan = self._for_this_note(header, project)
         web, chan = WEB[said_web.lower()], CHAN[said_chan.lower()]
         lan, loopback = self._reach_for_this_note(header, project)
         reading = self._reading_asked(header)[0]
@@ -322,7 +318,7 @@ class Rounds:
                                     "bench": {"added": [], "changed": [], "removed": [], "skipped": []}, "words": ""}
             run_name, exit_code, result, parts, log, continue_build = self._run_in_parts(
                 path, name, state, round_, model, project, task_file, rest, fix, continue_build,
-                (thinking, web, chan, branch, canon, reading, own, chan_as, lan, loopback, given_tools, keep,
+                (web, chan, branch, canon, reading, own, chan_as, lan, loopback, given_tools, keep,
                  (who, character, known), ", ".join(showing.patterns(header["must show"])[0])))
             path = self._wherever_the_owner_put(path)
             broke = (round_ == "build" and exit_code == 0 and result["pushed"] and result["tests_before"] == "0"
@@ -338,7 +334,7 @@ class Rounds:
                                 if w)
             append_to_note(path, self._section(round_, model, run_name, exit_code, result, parts, log,
                                                self._canon_said(header, project),
-                                               self._bring_out_shown(name, project, parts), attempt, said, unthought))
+                                               self._bring_out_shown(name, project, parts), attempt, said))
             if who:
                 kept = self._journal(who, name, header, round_, model, project, run_name, result, parts, known)
                 remembered = memory.said(who, self.character_round["memory"], self.character_round["bench"], kept)
@@ -366,9 +362,9 @@ class Rounds:
     def _run_in_parts(self, path, name, state, round_, model, project, task_file, rest, fix, continue_build, asked):
         """One try of a round: a part after another, each a run of visor-run.sh carrying on the one
         before (its conversation, or a note on where it got to), until one ends or is stopped: as
-        many parts as the work takes. asked: (thinking, web, chan, branch, canon, reading, own, chan_as, lan, loopback, tools,
+        many parts as the work takes. asked: (web, chan, branch, canon, reading, own, chan_as, lan, loopback, tools,
         keep, (character's name, character, tags known), the files that must be shown) as the note has them. Returns (run_name, exit_code, result, parts, log, continue_build) of the last part."""
-        thinking, web, chan, branch, canon, reading, own, chan_as, lan, loopback, given_tools, keep, (who, character, known), must_show = asked
+        web, chan, branch, canon, reading, own, chan_as, lan, loopback, given_tools, keep, (who, character, known), must_show = asked
         settings_ = self.project_settings(project)
         parts = []
         resume, fork = "", ""
@@ -385,8 +381,7 @@ class Rounds:
                 flags += ["--folder"]
             if canon:
                 flags += ["--canon"]
-            if thinking:
-                flags += ["--thinking", thinking]
+            flags += self._thinking(model, character)
             if web:
                 flags += ["--web", "--safe-search", self.safe_search]
             if network.given(lan):
@@ -718,7 +713,7 @@ class Rounds:
         notes = os.path.join(self.tasks_state, "review-" + slug(build_run) + "-notes.md")
         write_file(notes, text)
         cmd = [self.runner, self.projects[project]["source"], task_file, self.models[self.reviewer], HARNESS,
-               "--analysis", "--continue", build_run, "--notes", notes]
+               "--analysis", "--continue", build_run, "--notes", notes] + self._thinking(self.reviewer)
         if log:
             cmd += ["--live-log", log]
         if self.projects[project]["tests"]:
@@ -1198,7 +1193,7 @@ class Rounds:
         return dest
 
     def _section(self, round_, model, run_name, exit_code, result, parts=None, log=None, canon="", files=(),
-                 attempt="", warning="", unthought=""):
+                 attempt="", warning=""):
         title = {"analysis": "Answer", "plan": "Plan", "build": "Build", "write": "Drafts", "agent": "Answer"}[round_]
         lines = [f"## {title}, {_stamp()}, {model} model", ""]
         if not run_name:
@@ -1229,8 +1224,6 @@ class Rounds:
                 * bool(sent_to_show) + ["restarting the model between them"] * bool(restarts)))
         if canon:
             facts.append(canon)
-        if unthought:
-            facts.append(unthought)
         if attempt:
             facts.append(attempt)
         if result["pull_request"] not in ("none", ""):

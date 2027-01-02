@@ -285,8 +285,8 @@ class SeveralModelsTest(unittest.TestCase):
     def rewriting(self, note, answers, writer="official", **more):
         """A note with `Rewrite prompt` ticked, run: what the writer was asked, in order with what was drawn."""
         self.order = []
-        def ask(who, asked, keep=0, most=400):
-            self.order.append(("rewritten", asked[1]["content"], most))
+        def ask(who, asked, keep=0):
+            self.order.append(("rewritten", asked[1]["content"]))
             return next(a for guide, a in answers.items() if guide in asked[1]["content"])
         self.d._ask_writer = ask
         if writer and not self.d.prompt_writer:
@@ -328,11 +328,6 @@ class SeveralModelsTest(unittest.TestCase):
         note = self.rewriting("Image: a red fox\nModel: anime-xl\n- [x] Rewrite prompt\n", {"Booru": "Sure!\nHere it is"}, name="c.md")
         self.assertEqual(self.asked[0]["prompt"], "a red fox")
         self.assertIn("could not rewrite it for this model, as it answered on several lines.", note)
-
-    def test_a_long_prompt_has_room_to_be_rewritten_whole(self):
-        self.give_guide("anime-xl", "Booru tags only.")
-        self.rewriting(f"Image: {'a red fox ' * 200}\nModel: anime-xl\n- [x] Rewrite prompt\n", {"Booru": "red_fox, " * 100 + "snow"})
-        self.assertGreater(self.order[0][2], 1500)
 
     # ── The other kinds of note ──
 

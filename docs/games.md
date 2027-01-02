@@ -50,8 +50,10 @@ The narrator is the game's `Model:` (else the project's, else the default),
 asked through Ollama's chat API as `vision.py` asks: nothing it writes is run,
 only written into the note. Its prompt puts what rarely changes first (the
 rules, the world, the people, the memory) and the turn's own material last, so
-that Ollama can reuse its work on the unchanged start; a model whose note says
-`Thinks` ticked is asked not to think, for speed. It is used as its Modelfile loads
+that Ollama can reuse its work on the unchanged start. It thinks as much as its
+own note says, and then a quarter of its context is left free for that
+(`game.THOUGHT_SHARE`), so a long story goes back less far word for word; an
+answer may run to the end of the context. It is used as its Modelfile loads
 it: its context size is asked of Ollama, never set, since another size would make
 Ollama load it again.
 

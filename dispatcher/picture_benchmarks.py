@@ -127,13 +127,13 @@ class PictureBenchmarks:
 
     def _picture_can(self, state):
         """What a benchmark's model can be given now, by its note, VISOR.md and what is on this server: {"family", "guide",
-        "writer", "fast", "seer": the vision model that checks what is made, "tag": its name in Ollama}."""
+        "writer", "fast", "seer": the vision model that checks what is made, "looker": its note's settings}."""
         name, kind = state["model"], state["kind"]
         spec = {"edit": self.media.edit_models, "video": self.media.video_models}.get(kind, self.media.image_models).get(name) or {}
         family = spec.get("kind") or spec.get("family")
         # The image benchmark's pictures are not checked by a vision model; edits and clips are.
-        seer, tag = self._picture_seer() if kind != "image" else (None, None)
-        return {"family": family, "guide": (spec.get("guide") or "").strip(), "writer": self.prompt_writer, "seer": seer, "tag": tag,
+        seer, looker = self._picture_seer() if kind != "image" else (None, None)
+        return {"family": family, "guide": (spec.get("guide") or "").strip(), "writer": self.prompt_writer, "seer": seer, "looker": looker,
                 "fast": bool(spec.get("fast_lora") if kind == "edit" else kind == "image" and spec.get("fast") and family == "sdxl")}
 
     def _picture_boxes(self):
@@ -155,10 +155,10 @@ class PictureBenchmarks:
                 f"neither `{server_note.FAST_MODE}` nor `{server_note.FULL_MODE}` is ticked in `{server_note.NAME}`")
 
     def _picture_seer(self):
-        """The vision model that can check pictures now, and its name in Ollama: looked for once a pass, and once a run."""
+        """The vision model that can check pictures now, and its note's settings: looked for once a pass, and once a run."""
         if self.__dict__.get("_bench_seer") is None:
-            seer, tag = models.vision(self.model_notes)
-            self._bench_seer = (None, None) if tag and self._not_in_ollama([seer], "vision") else (seer, tag)
+            seer, looker = models.vision(self.model_notes)
+            self._bench_seer = (None, None) if seer and self._not_in_ollama([seer], "vision") else (seer, looker)
         return self._bench_seer
 
     @staticmethod
@@ -223,7 +223,7 @@ class PictureBenchmarks:
                         lost = next((f for f in frames if not self._bench_there(f)), None)
                         if unit(made, id_, "stills", key, self._bench_why(state, id_, key, lost or bool(frames))):
                             still = id_
-                    if shot.get("unseen") and can["tag"] and asks:
+                    if shot.get("unseen") and can["seer"] and asks:
                         id_ = f"{key}|{version}|{n}|checks"
                         unit(made, id_, "checks", key, self._bench_why(state, id_, key, None), still)
         # On the first full picture as written, which is made before them.
@@ -396,7 +396,8 @@ class PictureBenchmarks:
         earlier = (was.pop("earlier", []) + [was]) if was else []
         # An answer that cannot be used is the writer's result: said, and not asked for again.
         state["rewrites"][key] = {"text": None if done["problem"] else done["text"], "dropped": done["dropped"],
-                                  "source": prompt["prompt"], "writer": can["writer"], "guide": can["guide"], "made": time.time(),
+                                  "source": prompt["prompt"], "writer": can["writer"], "writer_thinking": self.language[can["writer"]]["thinking"],
+                                  "guide": can["guide"], "made": time.time(),
                                   "seconds": round(time.time() - began, 1),
                                   **({"unusable": done["problem"]} if done["problem"] else {}),
                                   **({"earlier": earlier} if earlier else {})}
@@ -535,12 +536,12 @@ class PictureBenchmarks:
         """Ask the vision model each of a prompt's questions of what was made. A clip's checks are of where it arrives, its
         last frame; what it keeps, of its first, middle and last: a keep holds only when it holds on all three."""
         def ask(picture, questions):
-            return vision.check(self.ollama, can["tag"], os.path.join(self.tasks, picture), questions, self.stop) if questions else []
+            return vision.check(self.ollama, can["looker"], os.path.join(self.tasks, picture), questions, self.stop) if questions else []
         found = {"questions": prompt["checks"], "checks": ask(shot["frames"][-1] if kind == "video" else shot["file"], prompt["checks"])}
         if kind == "video" and prompt["keeps"]:
             each = [ask(frame, prompt["keeps"]) for frame in shot["frames"]]
             found.update(keep_questions=prompt["keeps"], keeps=[all(marks) for marks in zip(*each)])
-        shot.update(found, seer=can["seer"])
+        shot.update(found, seer=can["seer"], seer_thinking=can["looker"]["thinking"])
         shot.pop("unseen", None)
 
     def _picture_improve(self, state, prompt, part, home):
@@ -694,20 +695,23 @@ class PictureBenchmarks:
             return [int(unit.split("|")[2]) for unit in sorted(coming) if unit.startswith(f"{key}|{version}|") and unit.count("|") == 2]
         def awaited(version="written", having=None):
             return any(to_come(key, version) and (not having or p[having]) for key, p in planned.items())
-        seers = list(dict.fromkeys(shot["seer"] for shot in self._picture_every(state) if shot.get("seer")))
-        seers = seers or [seer for seer in [state.get("seer")] if seer]
-        writers = list(dict.fromkeys(done["writer"] for r in state["rewrites"].values() for done in [*(r.get("earlier") or []), r]
-                                     if done.get("writer")))
-        writers = writers or [writer for writer in [state.get("writer")] if writer]
+        def named_with(level, name):
+            return self.model_link(name) + (f" (thinking: {level})" if level else "")
+        seers = list(dict.fromkeys(named_with(shot.get("seer_thinking"), shot["seer"]) for shot in self._picture_every(state)
+                                   if shot.get("seer")))
+        seers = seers or [self.model_link(seer) for seer in [state.get("seer")] if seer]
+        writers = list(dict.fromkeys(named_with(done.get("writer_thinking"), done["writer"]) for r in state["rewrites"].values()
+                                     for done in [*(r.get("earlier") or []), r] if done.get("writer")))
+        writers = writers or [self.model_link(writer) for writer in [state.get("writer")] if writer]
         lines = [f"Pictures suite version {state['suite']}, seeds {SEED} and on. The model's settings are those of its note "
                  f"({self.model_link(state['model'])}), decoded with the server's "
                  + (f"{state['decoder']} decoder"
                     + (", and what was added since with its fast one. " if any(s.get("settings") for s in self._picture_every(state)) else ". ")
                     if state.get("decoder") else "fast decoder. ")
                  + ("" if kind == "image" and not seers else
-                    f"The checks were answered by {' and '.join(map(self.model_link, seers))}, a vision model, which can be wrong: "
+                    f"The checks were answered by {' and '.join(seers)}, a vision model, which can be wrong: "
                     "look at the pictures. " if seers else "There was no vision model, so nothing was checked. ")
-                 + (f"Prompts were rewritten by {' and '.join(map(self.model_link, writers))}, the Prompt writer, for the model's "
+                 + (f"Prompts were rewritten by {' and '.join(writers)}, the Prompt writer, for the model's "
                     "prompt guide." if writers else "No prompt was rewritten: "
                     + f"{NOT_TICKED if not state.get('rewriting', True) else NO_WRITER if state.get('guide') else NO_GUIDE}."), "",
                  *self._picture_guides(state, [key for key in planned if any(to_come(key, version) for version in REWRITTEN)]),

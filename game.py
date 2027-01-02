@@ -49,6 +49,8 @@ DEFAULT_SUGGESTIONS = 3
 SECTION_WORDS = 500
 # Words to tokens, roughly, for keeping a prompt inside the model's context.
 TOKENS_PER_WORD = 1.4
+# The part of the context a narrator that thinks has for it: one of this many.
+THOUGHT_SHARE = 4
 # The newest turns are always shown as written, never only as a chapter of the memory.
 KEEP_RECENT = 4
 # Once the turns not yet in the memory run past this many words (or a third of the model's context,
@@ -517,7 +519,9 @@ def stream(address, body, stop=None):
     """Ollama's answer to a chat request, piece by piece as it comes. stop: the job's Stop (dispatcher/stopping.py),
     which ends it by closing the connection: Ollama then drops the request, also while it loads the model or reads the
     prompt, when nothing comes and it may take minutes. Stopped is raised then, and GameError when the model cannot be
-    asked. However long the model takes, it is waited for."""
+    asked. However long the model takes, it is waited for; and however long its answer, up to the end of its context:
+    Ollama would otherwise drop the start of the prompt to write on (`shift`)."""
+    body = {"shift": False, **body}
     model, line = body["model"], None
     connection = http.client.HTTPConnection(address)
     def end():
@@ -547,6 +551,12 @@ def stream(address, body, stop=None):
         raise Stopped()
 
 
+def filled(model):
+    """What to say when a model's answer never came: its context was full first."""
+    return (f"the model `{model}` filled its whole context length before it came to its answer: give it a longer `PARAMETER "
+            "num_ctx` in its note's recipe, or tick less `Thinking` there")
+
+
 def ask(address, model, prompt, options=None, think=None, stop=None, keep=None, fmt=None, thinking=None):
     """The model's answer to a prompt, through Ollama. stop: the job's Stop, which ends it, and Stopped
     is raised (stream). keep: how many seconds
@@ -563,19 +573,23 @@ def ask(address, model, prompt, options=None, think=None, stop=None, keep=None, 
         body["think"] = think
     if keep is not None:
         body["keep_alive"] = keep
-    parts = []
+    parts, ended = [], None
     for piece in stream(address, body, stop):
         message = piece.get("message") or {}
         parts.append(message.get("content", ""))
         if thinking is not None and message.get("thinking"):
             thinking.append(message["thinking"])
         if piece.get("done"):
+            ended = piece.get("done_reason")
             break
     answer = "".join(parts)
     if thinking is not None:
         thinking.extend("\n\n" + block.strip() for block in re.findall(r"<think>(.*?)</think>", answer, re.DOTALL)
                         if block.strip())
-    return re.sub(r"<think>.*?</think>", "", answer, flags=re.DOTALL).strip()
+    answer = re.sub(r"<think>.*?</think>", "", answer, flags=re.DOTALL).strip()
+    if not answer and ended == "length":
+        raise GameError(filled(model))
+    return answer
 
 
 def keep(address, model, seconds, timeout=10):

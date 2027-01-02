@@ -191,9 +191,8 @@ class SeveralModels:
                 self._say_doing(name, f"rewriting the prompt for {self.model_link(model)}")
                 livelog.append(log, f"*{time.strftime('%H:%M')}* {self.model_link(writer)} is rewriting the prompt for "
                                     f"{self.model_link(model)}\n")
-                # Room for an answer several times the prompt's length: cut short, it would lose what the prompt ends on.
                 answers[guide] = prompt_writer.rewrite_prompt(
-                    lambda asked: self._ask_writer(writer, asked, keep=WRITER_KEPT, most=max(400, len(prompt))), guide, prompt)
+                    lambda asked: self._ask_writer(writer, asked, keep=WRITER_KEPT), guide, prompt)
                 livelog.append(log, f"*{time.strftime('%H:%M')}* " + (
                     f"it could not be used, as {answers[guide]['problem']}" if answers[guide]["problem"] else
                     f"rewritten: {answers[guide]['text']}") + "\n")

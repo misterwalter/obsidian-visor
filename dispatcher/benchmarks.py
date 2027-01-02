@@ -365,7 +365,7 @@ class Benchmarks:
         """Reading and writing speed by Ollama's own counts, on a prompt long enough to mean something (the finished
         reference reader's code, about 3,000 tokens): cold (the model is loaded for it), warm (the model loaded, a
         prompt it has not seen), and warm again with the same prompt, which shows how much Ollama reuses of a prompt
-        it has just read. Thinking is off, so the answer is all writing."""
+        it has just read. Thinking is off here, whatever the model's note says, so the answer is all writing."""
         code = []
         reference = os.path.join(grading.SUITE, "reference")
         for filename in sorted(os.listdir(reference)):
@@ -390,11 +390,13 @@ class Benchmarks:
     # ── Stories ──
 
     def _bench_story(self, name, model, prompt, home):
-        """Write one story with the model, through Ollama's own API, and keep it, with what the model thought before
-        it in `thinking/`, apart from the stories, which the reader's steps read. Returns what was found."""
+        """Write one story with the model, through Ollama's own API, at the thinking level its note has ticked, and keep
+        it, with what the model thought before it in `thinking/`, apart from the stories, which the reader's steps read.
+        It may be as long as the model's context. Returns what was found."""
+        think = models.think(model)
         request = {"model": model["ollama"], "stream": True,
                    "messages": [{"role": "user", "content": grading.story_message(prompt)}],
-                   "options": {"seed": SEED, "num_predict": int(model.get("max tokens") or 8192)}}
+                   **({} if think is None else {"think": think}), "options": {"seed": SEED}}
         text, thought, last = [], [], {}
         for piece in game.stream(self.ollama, request, self.stop):
             message = piece.get("message") or {}
@@ -419,8 +421,8 @@ class Benchmarks:
         return {"file": self._bench_rel(saved), "words": len(story.split()),
                 "thinking": self._bench_rel(kept) if kept else None,
                 "thinking_words": len(thinking.split()),
-                # Why the answer ended: `stop`, the model ended it; `length`, it reached `Max tokens`.
-                "ended": last.get("done_reason"), "limit": int(model.get("max tokens") or 8192),
+                # Why the answer ended: `stop`, the model ended it; `length`, it filled the context, this long.
+                "ended": last.get("done_reason"), "context": self._context(model["ollama"]) or models.OLLAMA_CONTEXT,
                 "checks": grading.check_story(prompt, story), "tests": prompt.get("tests"),
                 "load_s": round((last.get("load_duration") or 0) / s, 2),
                 "read_tokens": last.get("prompt_eval_count"), "read_s": round((last.get("prompt_eval_duration") or 0) / s, 2),
@@ -454,7 +456,7 @@ class Benchmarks:
             self._upkeep(lambda: self._bench_progress(state))
             shutil.rmtree(copy, ignore_errors=True)
         cmd = [self.runner, "-", task, self.models[name], HARNESS, "--agent", "--prepared", work,
-               "--live-log", self.live_log(f"benchmark {name}", name)]
+               "--live-log", self.live_log(f"benchmark {name}", name), *self._thinking(name)]
         self.log(f"benchmark of {name}, step {step['name']}: {' '.join(cmd)}")
         began = time.time()
         run, code = self._run(cmd, every=suite.get("snapshots", []), on_tick=tick, env={"VISOR_SEED": str(SEED)})
@@ -472,7 +474,7 @@ class Benchmarks:
             return {"failed": f"cut off: {cut}"}
         result = {"run": run, "minutes": round(took, 1), "exit": code, "snapshots": snaps,
                   "work": grading.work_done(os.path.join(out, "model-calls.jsonl")),
-                  "finished": os.path.exists(os.path.join(out, "finished.txt"))}
+                  "finished": os.path.exists(os.path.join(out, "finished.txt")), "lost": grading.ran_out(out)}
         kept = os.path.join(home, f"step {len(state['steps']) + 1} {step['name']}")
         if step["kind"] == "agent":
             workspace = os.path.join(out, "workspace")
@@ -566,8 +568,21 @@ class Benchmarks:
         """The Suite cell of a row: the version, and what the row's numbers leave out."""
         failed = len(self._bench_failed(state) if state["kind"] == "language" else self._picture_failures(state))
         waits = len(state.get("waits") or {})
-        return (f"{state['suite']}{'' if state['done'] else ' (unfinished)'}{f', {failed} failed' if failed else ''}"
+        level = self._bench_thinking(state) if state["kind"] == "language" else None
+        return (f"{state['suite']}{f', thinking: {level}' if level else ''}{'' if state['done'] else ' (unfinished)'}"
+                + (f", {failed} failed" if failed else "")
                 + (f", {waits} without {'its' if waits == 1 else 'their'} picture" if waits else ""))
+
+    @staticmethod
+    def _bench_first_settings(state):
+        """The short name of the settings (_bench_settings) a language model's benchmark began with, or None."""
+        return next((made["settings"] for made in [*state["stories"].values(), *state["steps"].values()]
+                     if made.get("settings")), None)
+
+    def _bench_thinking(self, state):
+        """The level a language model thought at in its benchmark, as its note had it then, or None when that is not known:
+        before visor's notes had levels."""
+        return ((state.get("settings") or {}).get(self._bench_first_settings(state)) or {}).get("Thinking")
 
     @staticmethod
     def _bench_failed(state):
@@ -611,8 +626,7 @@ class Benchmarks:
         stories = {p["name"]: p for p in prompts if f"story|{p['name']}" in coming and p["name"] not in state["stories"]}
         again = {unit["id"] for unit in left if self._bench_tries(state, unit) <= RETRIES}
         waiting = bool(left) and not state["done"]
-        first = next((made["settings"] for made in [*state["stories"].values(), *state["steps"].values()]
-                      if made.get("settings")), None)
+        first, level = self._bench_first_settings(state), self._bench_thinking(state)
         def could_not(unit, what):
             """A line on what failed, and whether it is tried again."""
             if unit not in failed:
@@ -623,7 +637,9 @@ class Benchmarks:
             said = self._bench_other_settings(state, first, made.get("settings")) if made.get("settings") else None
             return [said, ""] if said else []
         lines = [f"Suite version {state['suite']}, seed {SEED}. One run of each step: a sample, not an average. "
-                 f"The model's settings are those of its note ({self.model_link(state['model'])}).", "", "## Steps", "",
+                 f"The model's settings are those of its note ({self.model_link(state['model'])})"
+                 + (f": it thought at the level `{level}` in the stories and the steps." if level not in (None, models.OFF) else
+                    ": its thinking was off." if level else "."), "", "## Steps", "",
                  "| Step | Own tests | Kept from earlier | Minutes | Ended | Model calls | Read | Written | Made |",
                  "|---|---|---|---|---|---|---|---|---|"]
         for step, r in state["steps"].items():
@@ -631,7 +647,8 @@ class Benchmarks:
             work = r["work"]
             # The limit: of a step done before steps had none, in a benchmark carried on since.
             ended = (f"stopped at the {r['limit']}-minute limit" if r.get("hit_limit") else
-                     "ended with `finish`" if r["finished"] else "ended on its own")
+                     "ended with `finish`" if r["finished"] else
+                     "its last answer filled the context and was lost" if r.get("lost") else "ended on its own")
             lines.append(f"| {step} | {r['own'][0]}/{r['own'][1]} | {earlier} | {r['minutes']} | {ended} "
                          f"| {work['calls']} | {work['read']:,} | {work['written']:,} | {benchmark_page.when([r.get('made')]) or '-'} |")
         lines += [f"| {step['name']} |" + f" {GAP} |" * 8 for step in steps]
@@ -699,7 +716,9 @@ class Benchmarks:
                 lines += [f"It thought first: [[{s['thinking'][:-3]}|what it thought]], {s['thinking_words']} words. "
                           "The tokens written count its thinking too.", ""]
             if s.get("ended") == "length":
-                lines += [f"**It stopped at `Max tokens` ({s['limit']}) before it ended on its own**"
+                # The limit: of a story written while a model's note had a cap on its answers.
+                lines += [(f"**It stopped at `Max tokens` ({s['limit']}) before it ended on its own**" if s.get("limit") else
+                           f"**It filled the model's context length ({s['context']}) before it ended on its own**")
                           + (": all of it went on thinking, and the story is empty." if s.get("thinking") and not s["words"]
                              else "."), ""]
             lines += [f"- [{'x' if ok else ' '}] {what}" for what, ok in s["checks"]] + [""]

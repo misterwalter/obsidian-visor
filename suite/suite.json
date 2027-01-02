@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "snapshots": [60, 120],
   "steps": [
     {"name": "library", "kind": "agent"},

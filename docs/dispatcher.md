@@ -428,8 +428,7 @@ What visor asks a model itself, outside a run, keeps its thinking too: a game's
 narrator and its memory keeper and the board's characters each
 add what the model thought to their live log, folded under "Thinking", before
 what came of it, even when the answer was stopped or failed (`game.ask`,
-`narrate_into`). Those jobs ask a model that thinks not to, for speed, so there
-is usually none. Opera's players take their turns as runs of their own
+`narrate_into`). Opera's players take their turns as runs of their own
 (`visor-run.sh --opera`, docs/opera.md), each told in their own live log; in a
 game the owner plays, those logs are kept in the game's hidden record until it
 ends, as their talk and folders are.

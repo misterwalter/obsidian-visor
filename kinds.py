@@ -111,7 +111,7 @@ def agent(round_, *more):
     out `Project:`, so for it alone the line is added, empty."""
     return [line(round_.capitalize(), given=True), line("Project", given=round_ != "agent"),
             line("Model", models="language"), line("Character"),
-            line("Thinking"), WEB, line("LAN"), line("Loopback"), line("Chan"), line("Chan as"),
+            WEB, line("LAN"), line("Loopback"), line("Chan"), line("Chan as"),
             line("Browse"), line("Tools"), line("Must show")] + list(more)
 
 
@@ -130,7 +130,7 @@ LINES = {
     # An errand's folder of its own, kept from one of its runs to the next (Persistent Workspace).
     "agent": agent("agent", BRANCH, CANON_ONLY, line("Persistent Workspace", "no", when=no_project, box=True)),
     "chat": [line("Chat", given=True), line("Project"), line("Minds", "one narrator", box=True), line("Turns", "6"),
-             line("Scene"), line("Model", models="language"), line("Thinking"), line("Image"), line("Quality", box=True), line("Speak"),
+             line("Scene"), line("Model", models="language"), line("Image"), line("Quality", box=True), line("Speak"),
              WEB, line("LAN"), line("Loopback"), line("Chan")],
     "game": [line("Game", given=True), line("Project"), CANON_ONLY, line("Characters"),
              line("Model", models="language"),
@@ -140,8 +140,8 @@ LINES = {
               line("Communication", "Set")],
     "new project": [line("New project", given=True), line("GitHub", "no", box=True),
                     line("Model", models="language"), line("Tests")],
-    "new character": [line("New character", given=True), line("Model", models="language"), line("Thinking"), line("Image"),
-                      QUALITY, line("Speak"), WEB, line("LAN"), line("Loopback"), line("Chan"), line("LoRA")],
+    "new character": [line("New character", given=True), line("Model", models="language"),
+                      line("Thinking allowed", "yes", box=True), line("Image"), QUALITY, line("Speak"), WEB, line("LAN"), line("Loopback"), line("Chan"), line("LoRA")],
     "image": [line("Image", given=True), line("Model", models="image", several=True), line("Decoder", models="decoder"),
               QUALITY, REWRITE, line("Size"), line("Count", "1"),
               line("Seed"), line("Steps"), line("Negative"), line("Pose"), line("Pose from"),
@@ -190,8 +190,12 @@ for _kind, _lines in LINES.items():
 # Lines a note may hold anywhere in the owner's text: written below it, they are moved up into its
 # top, where settings are read (tidy).
 STRAYS = ("repeat", "on repeat")
+# Settings no kind of note reads any more, still known for what they are in an older one: marked UNUSED there, or taken
+# out when empty, as another kind's are. How much a model thinks is set in its own note.
+RETIRED = ("thinking",)
 # Every setting a note may have that is not a round. The rounds are header words too.
-KEYS = tuple(dict.fromkeys(l.key for lines in LINES.values() for l in lines if l.key not in ROUNDS + MEDIA_ROUNDS))
+KEYS = tuple(dict.fromkeys(l.key for lines in LINES.values() for l in lines
+                           if l.key not in ROUNDS + MEDIA_ROUNDS)) + RETIRED
 # The lines read as lists: every ticked box under them, not the one choice of a group (dispatcher/notes.py).
 LISTS = tuple(dict.fromkeys(l.key for lines in LINES.values() for l in lines if is_list(l)))
 WORDS = KEYS + ROUNDS + MEDIA_ROUNDS

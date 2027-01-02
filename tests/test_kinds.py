@@ -165,9 +165,13 @@ class KindsTest(unittest.TestCase):
         tidied = kinds.tidy("Game: \nModel: writer\n- [x] Canon only\nCharacters: Mara\n\nI wake.\n", "game")
         self.assertIn("- [x] Canon only\n\nCharacters: Mara\n", tidied)
         self.assertEqual(kinds.tidy(tidied, "game"), tidied, "once")
-        self.assertIn("Thinking\n- [ ] no\n- [x] low\n\nModel:", kinds.tidy("Plan: x\nThinking\n- [ ] no\n- [x] low\n", "plan"),
+        self.assertIn("Chan\n- [ ] none\n- [x] read\n\nModel:", kinds.tidy("Plan: x\nChan\n- [ ] none\n- [x] read\n", "plan"),
                       "a group stays whole")
-        self.assertIn("- [x] low\n\nLast run: now", kinds.set_line("Plan: x\nThinking\n- [ ] no\n- [x] low\n", "Last run", "now"))
+        self.assertIn("- [x] read\n\nLast run: now", kinds.set_line("Plan: x\nChan\n- [ ] none\n- [x] read\n", "Last run", "now"))
+
+    def test_a_thinking_line_of_an_older_note_is_marked_or_taken_out(self):
+        self.assertIn("\nUNUSED Thinking: high\n", kinds.tidy("Plan: x\nThinking: high\nWeb:\n", "plan"))
+        self.assertNotIn("Thinking", kinds.tidy("Plan: x\nThinking:\nWeb:\n", "plan"))
 
     def test_on_off_and_two_value_settings_are_boxes_and_older_lines_and_groups_become_them(self):
         tidied = kinds.tidy("Image: a fox\nQuality: full\nFix: hands\nFinish: no\n", "image")

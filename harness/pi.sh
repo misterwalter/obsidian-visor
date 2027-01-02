@@ -22,8 +22,13 @@ fi
 HARNESS_FORKS=yes
 # pi reports each event as it happens, which the live log follows.
 HARNESS_STREAMS=yes
-# pi can ask a model to think first (--thinking), where pi/models.json says it can.
+# pi can ask a model to think first (--thinking), where pi/models.json says it can. A level pi has no name for
+# (`on`, of a model that only thinks or does not) goes by `medium` there (models.harness_settings).
 HARNESS_THINKS=yes
+case "$THINKING" in
+  ""|off|minimal|low|medium|high|xhigh|max) PI_THINKING="${THINKING:-off}" ;;
+  *) PI_THINKING=medium ;;
+esac
 
 # What the harness writes to stdout: a stream of events, one JSON object per line.
 HARNESS_OUTPUT="agent-output.jsonl"
@@ -34,7 +39,7 @@ harness_command() {
   # skills, prompt templates, themes, the project's own instruction files (they are
   # already in the system prompt) and anything in the project's .pi folder. The one extension is visor's own, which
   # runs a reply's commands in order (pi/in-order.ts).
-  COMMAND=(pi --mode json --provider ollama --model "$MODEL" --thinking "${THINKING:-off}"
+  COMMAND=(pi --mode json --provider ollama --model "$MODEL" --thinking "$PI_THINKING"
     --system-prompt "$(cat "$OUT/system-prompt.txt")"
     --tools "$(jq -r 'join(",")' <<< "$HARNESS_TOOLS")"
     --no-extensions -e /home/agent/.pi/agent/in-order.ts --no-skills --no-prompt-templates --no-themes

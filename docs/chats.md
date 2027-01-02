@@ -12,7 +12,7 @@ folder made by hand is given whatever of those it lacks.
 **Characters.** Each is a folder under `tasks/characters/`. Its own note, named
 after them (`characters/Mara/Mara.md`, so that `[[Mara]]` finds it), is visor's
 note for it, kept the way a project's is: settings as groups of tick
-boxes (`Model`, `Thinking`, `Image`, `Quality`, `Web`, `Safe search`, `Chan`),
+boxes (`Model`, `Thinking allowed`, `Image`, `Quality`, `Web`, `Safe search`, `Chan`),
 their `Tripcode:` on the forum, the typed lines `Pronouns:`, `Speak:`, `LAN:`
 and `Loopback:`, then who they are and how they look, in the owner's words. Its
 `memory.md` and the pages in `memory/` are the character's own. Their pronouns
@@ -24,8 +24,10 @@ the same in every chat; a line in a chat note overrides the same setting of
 everyone present, for that chat. With no model of their own ticked they are on
 `default`, the default model in `VISOR.md`, wherever they are: a chat, a game of
 Opera, a board visit, an errand (`_model_of_character`). A change of it reaches
-them on their next turn. A model that cannot think is not asked to, whatever
-`Thinking` says, and the note says so once (`_thinking`). A name visor does not know gets their own note
+them on their next turn. With `Thinking allowed` ticked, as a new
+character has it, their model thinks as much as its own note says, in all of
+those (`_thinking`, `_think`); unticked, or on a model that cannot, they answer
+straight away. A name visor does not know gets their own note
 made for them, and the note comes back. A folder renamed in Obsidian keeps the
 note it had, which visor still finds by how it begins (`characters.note_path`);
 renaming the note too keeps the two matched.

@@ -11,6 +11,7 @@ import threading
 import time
 import urllib.request
 
+import characters
 import fetch
 import game
 import media
@@ -18,7 +19,7 @@ import models
 import notefiles
 import server_note
 
-from dispatcher.notes import _stamp, CANNOT_THINK, copy_in, HERE, slug, THINKING, write_file
+from dispatcher.notes import _stamp, copy_in, HERE, slug, write_file
 
 
 # Kokoro's voices begin with a letter for their language.
@@ -55,6 +56,10 @@ class ModelNotes:
         """Read the model notes: the language models (self.models: name -> Ollama's name,
         self.language: name -> settings), and the image models into the media settings."""
         self.model_notes = models.load(self.models_folder)
+        for name, (model, _, _) in self.model_notes.items():
+            if model and model["kind"] in models.OLLAMA_KINDS:
+                known = self._levels_known().get(name) or {}
+                models.settle_thinking(model, model["boxes"], known.get("levels"), known.get("chosen"))
         self.language = models.languages(self.model_notes)
         self.models = {name: model["ollama"] for name, model in self.language.items()}
         self.media.image_models, self.media.default_image = models.images(self.model_notes)
@@ -62,6 +67,31 @@ class ModelNotes:
         self.media.video_models, self.media.default_video = models.videos(self.model_notes)
         self.media.decoders = models.decoders(self.model_notes)
         self.media.fast_decoder, self.media.full_decoder = self.fast_decoder, self.full_decoder
+
+    def _levels_known(self):
+        """What visor last knew of each language and vision model's thinking: {name: {"levels": what Ollama said there is
+        to choose from (models.levels_of), "chosen": the level ticked when its note was last written}}."""
+        if "_levels" not in self.__dict__:
+            try:
+                with open(os.path.join(self.state_dir, "thinking.json"), encoding="utf-8") as f:
+                    self._levels = json.load(f)
+            except (OSError, ValueError):
+                self._levels = {}
+        return self._levels
+
+    def _learn_levels(self, name, model, tags):
+        """Ask Ollama which levels a model can think at, once its recipe is registered there, and settle which its note
+        has ticked: kept, so that of two ticks the newer is known to be that, and so that a restart need not ask."""
+        known = self._levels_known().get(name) or {}
+        levels = known.get("levels")
+        if tags is not None and self._ollama_has(tags, model["ollama"]) and not self._ollama_job(name, model, tags):
+            recipe = hashlib.sha256((model.get("modelfile") or "").encode()).hexdigest()
+            levels = self._ollama_about(model["ollama"], recipe)["levels"] or levels
+        models.settle_thinking(model, model["boxes"], levels, known.get("chosen"))
+        fresh = {"levels": levels, "chosen": model["thinking"]}  # (levels: Ollama's word alone, none yet when it gave none)
+        if (levels or model["thinking"]) and fresh != known:
+            self._levels[name] = fresh
+            write_file(os.path.join(self.state_dir, "thinking.json"), json.dumps(self._levels, indent=2))
 
     @property
     def default_model(self):
@@ -220,6 +250,7 @@ class ModelNotes:
                 ollama["tags"] = self._in_ollama()
                 if ollama["tags"] is not None:
                     self._remember_on_card()
+            self._learn_levels(name, model, ollama["tags"])
             found = ("not known: Ollama is not answering" if ollama["tags"] is None else
                      self._language_state(name, model, ollama["tags"]))
         elif model["kind"] in models.FILE_KINDS and not problems:
@@ -619,8 +650,9 @@ class ModelNotes:
 
     def _ollama_about(self, name, size=None):
         """What Ollama says of a model: {"capabilities": [...], or None when it does not say, "weights": the
-        weights' own file, which models made from the same weights share, or None}. Kept for as long as the
-        model is the same size, since asking means reading its whole description."""
+        weights' own file, which models made from the same weights share, or None, "levels": what it can think at
+        (models.levels_of)}. Kept for as long as the model is the same size (or whatever else the caller knows it
+        by), since asking means reading its whole description."""
         cache = self.__dict__.setdefault("_ollama_abouts", {})
         if (name, size) in cache:
             return cache[(name, size)]
@@ -630,10 +662,11 @@ class ModelNotes:
             with urllib.request.urlopen(asked, timeout=10) as reply:
                 shown = json.load(reply)
         except (OSError, ValueError):
-            return {"capabilities": None, "weights": None}
+            return {"capabilities": None, "weights": None, "levels": {}}
         weights = re.search(r"^FROM\s+\S*sha256[-:]([0-9a-f]{64})", shown.get("modelfile") or "", re.MULTILINE)
         cache[(name, size)] = about = {"capabilities": list(shown.get("capabilities") or []),
-                                       "weights": weights.group(1) if weights else None}
+                                       "weights": weights.group(1) if weights else None,
+                                       "levels": models.levels_of(shown.get("thinking"), shown.get("capabilities") or [])}
         return about
 
     def _unclear(self):
@@ -794,17 +827,15 @@ class ModelNotes:
                         "next time it is idle, and the note says `On this server: yes` when it is there")
         return "; and ".join(said) + ". Then move this note back to `inbox/`."
 
-    def can_think(self, model):
-        """Whether pi may ask this model to think: its note says it can (pi/models.json)."""
-        return (self.language.get(model) or {}).get("thinks", "no").lower() in models.YES
+    def _thinking(self, model, character=None):
+        """The flags that have a run's model think at the level its note is set to, when it can: none for a character
+        without `Thinking allowed`."""
+        level = models.thinking(self.language.get(model) or {}, characters.may_think(character))
+        return ["--thinking", level] if level else []
 
-    def _thinking(self, asked, model):
-        """What a `Thinking:` setting asks of a run's model: (the level, None for no thinking; what to say of it in what
-        the run answers in). A model that cannot think is not asked to, and only then is there something to say."""
-        level = THINKING.get((asked or "no").strip().lower())
-        if level and not self.can_think(model):
-            return None, f"{model} {CANNOT_THINK}"
-        return level, ""
+    def _think(self, model, character=None):
+        """The same for a question visor asks a model itself, as Ollama takes it (models.think)."""
+        return models.think(self.language.get(model) or {}, characters.may_think(character))
 
     def _images_on_disk(self):
         """The image models a character can be given: name -> what it is."""
@@ -856,9 +887,10 @@ class ModelNotes:
         lines = ["**Language models on this server** (`Model:`)", "", "| Model | What it is |", "|---|---|"]
         for name, ollama in sorted(self.models.items()):
             about = (self._about(name) or f"`{ollama}` in Ollama").rstrip()
-            if self.can_think(name):
+            if models.can_think(self.language[name]):
                 # _about leaves off the sentence's full stop; the owner may have ended it otherwise.
-                about += ("" if about.endswith((".", "!", "?")) else ".") + " Can think: `Thinking: yes`."
+                about += (("" if about.endswith((".", "!", "?")) else ".")
+                          + f" Thinking: {self.language[name]['thinking']}, as ticked in its note.")
             lines.append(f"| `{name}` | {about} |")
         return "\n".join(lines)
 

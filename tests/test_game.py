@@ -248,13 +248,13 @@ class Context(unittest.TestCase):
 
 class Chat(http.server.BaseHTTPRequestHandler):
     """Answers as Ollama's /api/chat does, streamed: the pieces it was given, one line each."""
-    pieces = []
+    pieces, asked = [], []
 
     def log_message(self, *a):
         pass
 
     def do_POST(self):
-        self.rfile.read(int(self.headers["Content-Length"]))
+        Chat.asked.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
         data = "".join(json.dumps(p) + "\n" for p in Chat.pieces).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(data)))
@@ -282,6 +282,14 @@ class Thinking(unittest.TestCase):
         self.assertEqual(game.ask(self.address, "m", [], thinking=thought), "Once upon a time.")
         self.assertEqual("".join(thought), "They asked for a story.\n\nShort, then.")
         self.assertEqual(game.ask(self.address, "m", []), "Once upon a time.", "and nothing asked, nothing kept")
+
+    def test_a_prompt_s_start_is_never_dropped_to_write_on_and_an_answer_that_never_came_is_said(self):
+        Chat.pieces = [{"message": {"thinking": "Hm."}}, {"message": {"content": ""}, "done": True, "done_reason": "length"}]
+        with self.assertRaisesRegex(game.GameError, "the model `m` filled its whole context length before it came to its answer"):
+            game.ask(self.address, "m", [])
+        self.assertIs(Chat.asked[-1]["shift"], False)
+        Chat.pieces = [{"message": {"content": "Half a"}, "done": True, "done_reason": "length"}]
+        self.assertEqual(game.ask(self.address, "m", []), "Half a", "what there is of one is used")
 
     def test_a_jobs_live_log_keeps_the_thinking_before_the_answer_even_when_the_answer_fails(self):
         import tempfile

@@ -13,7 +13,8 @@ import models
 LANGUAGE = {
     "official": {"modelfile": "FROM coder:14b", "about": "The coder, as its makers ship it."},
     "second": {"modelfile": "FROM coder:14b\nPARAMETER temperature 0.4", "about": "The same coder, tuned otherwise."},
-    "writer": {"modelfile": "FROM writer:12b", "thinks": "yes", "max tokens": "16384",
+    "writer": {"modelfile": "FROM writer:12b", "thinking": "high",
+               "levels": {"names": ["off", "low", "high", "xhigh"], "default": "high", "reported": True},
                "about": "A writer's model: prose and fiction. Slower; better writing."},
 }
 IMAGE = {

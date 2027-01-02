@@ -752,10 +752,7 @@ class Operas:
         dest = self._opera_self(name, who, character)
         cmd = [self.runner, "-", task, self.models[model], HARNESS, "--opera", folder, "--keep", keep,
                "--character", dest, "--live-log", turn_log]
-        thinking, unthought = self._thinking(character.get("thinking"), model)
-        if thinking:
-            cmd += ["--thinking", thinking]
-        state.setdefault("unthought", {})[power] = unthought   # said on the game's page
+        cmd += self._thinking(model, character)
         session = self._opera_session_of(name, who)
         if os.path.isfile(session):
             cmd += ["--carry", session]

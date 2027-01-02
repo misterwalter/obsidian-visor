@@ -28,6 +28,10 @@ def _ticked(variations):
     return list(dict.fromkeys(v.strip() for v in variations if v.strip()))
 
 
+# The prompt writer's seed, so that it writes the same again when it is asked the same.
+WRITER_SEED = 1
+
+
 class Looks:
     """Mixed into Dispatcher (dispatch.py): its methods share the Dispatcher's settings and state."""
 
@@ -104,14 +108,15 @@ class Looks:
                      "Appearance more plainly, or in the model's guide.)*")
         return result["text"], line
 
-    def _ask_writer(self, writer, asked, keep=0, most=400):
-        """The prompt writer's answer: at temperature 0, without thinking. It is unloaded straight after, so that the
-        picture's own models have the memory, unless it is asked more at once: keep, in seconds. most: the most tokens
-        it may answer with."""
+    def _ask_writer(self, writer, asked, keep=0):
+        """The prompt writer's answer, the same each time it is asked the same: at temperature 0, or, of a model that
+        thinks, at its own, with a fixed seed. It is unloaded straight after, so that the picture's own models have the
+        memory, unless it is asked more at once: keep, in seconds."""
+        think = self._think(writer)
         body = {"model": self.models[writer], "messages": asked, "stream": False, "keep_alive": keep,
-                "options": {"temperature": 0, "num_predict": most}}
-        if self.can_think(writer):
-            body["think"] = False
+                "options": {"seed": WRITER_SEED} if think else {"seed": WRITER_SEED, "temperature": 0}}
+        if think is not None:
+            body["think"] = think
         (reply,) = game.stream(self.ollama, body, self.stop)
         return reply["message"]["content"]
 
@@ -409,8 +414,8 @@ class Looks:
                                    f"{', '.join(sorted(self.media.image_models)) or 'none yet'}.")
         word = re.sub(r"[^a-z0-9]+", "", who.lower()) or "character"
         trigger = f"{word}_char"
-        seer, tag = models.vision(self.model_notes)
-        if tag and self._not_in_ollama([seer], "vision"):
+        seer, looker = models.vision(self.model_notes)
+        if seer and self._not_in_ollama([seer], "vision"):
             raise media.MediaError(self._not_in_ollama([seer], "vision"))
         captions = []
         for picture in pictures:
@@ -419,7 +424,7 @@ class Looks:
                 with open(beside, encoding="utf-8", errors="replace") as f:
                     captions.append(f.read().strip())
                 continue
-            caption = (vision.caption(self.ollama, tag, picture, trigger, self.stop) if tag else
+            caption = (vision.caption(self.ollama, looker, picture, trigger, self.stop) if seer else
                        f"{trigger}, {character.get('looks') or who}")
             write_file(beside, caption + "\n")  # beside the picture, for the owner to correct before the next
             captions.append(caption)
@@ -455,7 +460,7 @@ class Looks:
                            f"word is `{trigger}`.", "",
                            "The captions it learned from are beside each picture in `looks/`, as .txt files: correct "
                            "them and train again to do better."
-                           + ("" if tag else " With a vision model (`Kind: vision`), visor would write them from the "
+                           + ("" if seer else " With a vision model (`Kind: vision`), visor would write them from the "
                               "pictures; without one each says only how they look.")]) + "\n"
 
     def _set_character_line(self, who, key, value):
@@ -470,10 +475,10 @@ class Looks:
 
     def _media_scene_image(self, name, header, owner_text, job, earlier=""):
         """A scene drawn, checked against a list of what it should show, and edited towards it."""
-        seer, tag = models.vision(self.model_notes)
-        if tag and self._not_in_ollama([seer], "vision"):
+        seer, looker = models.vision(self.model_notes)
+        if seer and self._not_in_ollama([seer], "vision"):
             raise media.MediaError(self._not_in_ollama([seer], "vision"))
-        if not tag:
+        if not seer:
             raise media.MediaError("a Scene image is checked by a model that can see pictures, and there is none: "
                                    "add one as a note in `models/`, `Kind: vision`, with a `## Modelfile` "
                                    "recipe of `FROM qwen2.5vl:7b`.")
@@ -483,7 +488,7 @@ class Looks:
         written = re.split(r"^Checklist:\s*$", note_body(owner_text), maxsplit=1, flags=re.MULTILINE)
         items = ([re.sub(r"^\s*[-*]\s*", "", l).strip() for l in written[1].splitlines() if re.match(r"^\s*[-*]\s+\S", l)]
                  if len(written) > 1 else [])
-        items = items or vision.checklist(self.ollama, tag, description, self.stop)
+        items = items or vision.checklist(self.ollama, looker, description, self.stop)
         def number(key, default, low, high):
             value = (header.get(key) or "").strip() or str(default)
             if not value.isdigit() or not low <= int(value) <= high:
@@ -525,7 +530,7 @@ class Looks:
                            on_image=self._arrived(name, f"round {r}", saved, log, model))
                 lines += [f"Round {r} edits the best so far, to show: {'; '.join(failing)}.", ""]
             for kept, _ in saved:
-                marks = vision.check(self.ollama, tag, os.path.join(self.media_home(name), kept), items, self.stop)
+                marks = vision.check(self.ollama, looker, os.path.join(self.media_home(name), kept), items, self.stop)
                 lines.append(f"![[{kept}]] round {r}, by {model}: shows {sum(marks)} of {len(items)}")
                 if best is None or sum(marks) > sum(best[2]):
                     best = (kept, r, marks, model)

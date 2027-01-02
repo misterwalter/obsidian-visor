@@ -277,9 +277,5 @@ HARNESS = "pi"
 # carries it on, part after part: a long job takes as many as it takes. A part paused before the model answered
 # once is not carried on again (_run_in_parts).
 PAUSED_EXIT = 75
-# What a note's Thinking: line may say, and the level the harness is asked for.
-THINKING = {"no": None, "off": None, "yes": "medium", "on": "medium", "low": "low", "medium": "medium", "high": "high"}
-# Said after a model's name in what a run answers in, when its Thinking: is on and the model cannot.
-CANNOT_THINK = "cannot think, so it was not asked to"
 # What a note's Chan: line may say, and the mode the runner is given.
 CHAN = {"no": None, "off": None, "none": None, "read": "read", "all": "all"}

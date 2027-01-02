@@ -252,11 +252,11 @@ class Games:
         people, present = self._game_people(plan, recent, linked)
         pages = game.relevant(plan["pages"], recent, linked)
         rules = game.system(plan["world"], people, notes, [c for _, _, c in chapters])
-        model = self.language.get(plan["model"]) or {}
         context = self._context(self.models[plan["model"]])
-        reserve = int(min(plan["length"], game.SECTION_WORDS) * game.TOKENS_PER_WORD * 1.6) + 300
-        options = {"num_predict": reserve}
-        think = False if (model.get("thinks") or "no").lower() in models.YES else None
+        think = self._think(plan["model"])
+        # What the story's history leaves free of the context, for the turn, and for what the narrator thinks before it.
+        reserve = (int(min(plan["length"], game.SECTION_WORDS) * game.TOKENS_PER_WORD * 1.6) + 300
+                   + (context // game.THOUGHT_SHARE if think else 0))
         sectioned = plan["length"] > game.SECTION_WORDS * 1.4
         state = self.load_state(note)
         log = self.live_log(note, "narrator")
@@ -294,7 +294,7 @@ class Games:
                     - game.words(so_far) - game.words(opening)
                 history = "\n\n".join([opening] + game.fitted(texts, max(budget, 200)))
                 prompt = game.messages(rules, history, pages, present, so_far, asked)
-                answer = game.reply(self.narrate_into(log, self.ollama, self.models[plan["model"]], prompt, options,
+                answer = game.reply(self.narrate_into(log, self.ollama, self.models[plan["model"]], prompt, None,
                                                       think, self.stop, keep=self._keep_loaded()))
                 if not answer["story"]:
                     if written:
@@ -317,7 +317,7 @@ class Games:
                                           picture_guide=self._prompt_guide(plan["image"]))
                 prompt = game.messages(rules, "\n\n".join([opening] + game.fitted(texts, 1500) + written[-1:]),
                                        pages, present, "", asked)
-                extra = game.reply(self.narrate_into(log, self.ollama, self.models[plan["model"]], prompt, options,
+                extra = game.reply(self.narrate_into(log, self.ollama, self.models[plan["model"]], prompt, None,
                                                      think, self.stop, keep=self._keep_loaded()))
                 answer = dict(answer, suggestions=extra["suggestions"], picture=extra["picture"])
         except game.Stopped:
@@ -461,8 +461,7 @@ class Games:
         if not part:
             return None
         first, last = part[0][0], part[-1][0]
-        model = self.language.get(plan["model"]) or {}
-        think = False if (model.get("thinks") or "no").lower() in models.YES else None
+        think = self._think(plan["model"])
         prompt = game.summary_messages(notes, chapters[-1][2] if chapters else "", "\n\n".join(game.clean(t) for _, t in part),
                                        first, last)
         state = self.load_state(os.path.basename(path))

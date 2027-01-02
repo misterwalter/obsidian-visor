@@ -106,7 +106,11 @@ class ModelsTest(unittest.TestCase):
             for name, settings_ in table.items():
                 model = models_for_testing.note(kind, settings_)
                 text = models.render(name, model, found="yes")
-                self.assertEqual(models.read(text), (model, []), name)
+                read, problems = models.read(text)
+                if kind == "language":  # the note has the levels and the tick; which is Ollama's default, only visor remembers
+                    self.assertEqual(read["levels"].get("names"), model["levels"].get("names"), name)
+                    read, model = (dict(each, levels={}, boxes=[]) for each in (read, model))
+                self.assertEqual((read, problems), (model, []), name)
                 self.assertIn("\nOn this server: yes\n", text)
 
     def test_each_kind_s_note_has_its_guide_folded_away_and_read_past(self):
@@ -208,17 +212,85 @@ class ModelsTest(unittest.TestCase):
         pi = json.load(open(os.path.join(out, "pi", "models.json")))["providers"]["ollama"]["models"]
         self.assertEqual([m["id"] for m in pi], ["official", "second", "writer"])
         writer = pi[2]
-        self.assertEqual((writer["maxTokens"], writer["compat"]["supportsReasoningEffort"], writer["reasoning"]),
-                         (16384, True, True))
-        self.assertFalse([m for m in pi if "contextWindow" in m], "visor-run.sh adds the run's own")
+        self.assertEqual((writer["compat"]["supportsReasoningEffort"], writer["reasoning"], writer["thinkingLevelMap"]),
+                         (True, True, {"off": "none", "high": "high"}))
+        self.assertFalse([m for m in pi if "contextWindow" in m or "maxTokens" in m], "visor-run.sh adds the run's own")
         self.assertNotIn("reasoning", pi[0])
+
+    def test_a_level_pi_has_no_name_for_goes_by_one_it_has(self):
+        def mapped(level, *names):
+            model = dict(models.blank("language"), ollama="m", thinking=level, levels={"names": ["off", *names]})
+            out = os.path.join(self.tmp.name, "harness")
+            models.harness_settings({"m": model}, HERE, out)
+            return json.load(open(os.path.join(out, "pi", "models.json")))["providers"]["ollama"]["models"][0].get("thinkingLevelMap")
+        self.assertEqual(mapped("xhigh", "low", "xhigh"), {"off": "none", "xhigh": "xhigh"})
+        self.assertEqual(mapped("on", "on"), {"off": "none", "medium": "medium"})
+        self.assertEqual(mapped("ultra", "ultra"), {"off": "none", "medium": "ultra"})
+        self.assertEqual(mapped("off", "on"), {"off": "none"})
+        self.assertIsNone(mapped("off"), "it cannot think, so it is never told anything of it")
+
+    def test_the_levels_are_those_ollama_reports_with_its_default(self):
+        self.assertEqual(models.levels_of({"values": [False, "low", "high", "xhigh"], "default": "high"}, ["thinking"]),
+                         {"names": ["off", "low", "high", "xhigh"], "default": "high", "reported": True})
+        self.assertEqual(models.levels_of({"values": [False, True], "default": True}, ["thinking"]),
+                         {"names": ["off", "on"], "default": "on", "reported": True})
+        self.assertEqual(models.levels_of({"values": ["low", "medium", "high"], "default": "medium"}, [])["names"],
+                         ["low", "medium", "high"], "one that cannot be switched off has no such box")
+        self.assertEqual(models.levels_of(None, ["completion", "thinking"]),
+                         {"names": ["off", "on"], "default": "on", "reported": False})
+        self.assertEqual(models.levels_of(None, ["completion"])["names"], ["off"])
+        self.assertEqual(models.levels_of(None, None), {}, "it did not answer: nothing is known")
+
+    def test_the_thinking_boxes_start_at_the_model_s_default_and_keep_the_tick(self):
+        levels = models.levels_of({"values": [False, "low", "high", "xhigh"], "default": "high"}, ["thinking"])
+        model = dict(models.blank("language"), modelfile="FROM m:1", boxes=[])
+        self.assertNotIn("Thinking\n", models.render("m", model).split("> [!guide]")[0], "nothing to choose from yet")
+        models.settle_thinking(model, [], levels)
+        text = models.render("m", model)
+        self.assertIn("Thinking\n- [ ] off\n- [ ] low\n- [x] high (the model's own default)\n- [ ] xhigh\n\n- [ ] Fetch", text)
+        def after(text, standing="high", levels=levels):
+            read, problems = models.read(text)
+            self.assertEqual((problems, read["unused"]), ([], []))
+            models.settle_thinking(read, read["boxes"], levels, standing)
+            return read["thinking"]
+        self.assertEqual(after(text), "high")
+        self.assertEqual(after(text.replace("- [ ] low", "- [x] low")), "low", "of two ticks, the newer")
+        self.assertEqual(after(text.replace("- [x] high", "- [ ] high")), "high", "none ticked: as it was")
+        self.assertEqual(after("Kind: language\nThinking: xhigh\n\n## Modelfile\n\nFROM m:1\n"), "xhigh", "typed as a line")
+        self.assertEqual(after(text.replace("- [ ] low", "- [x] low"), "high", models.levels_of(None, ["thinking"])), "on",
+                         "another recipe, with other levels: its default")
+
+    def test_the_boxes_say_why_there_is_little_to_choose_from(self):
+        model = dict(models.blank("language"), modelfile="FROM m:1")
+        models.settle_thinking(model, [], models.levels_of(None, ["thinking"]))
+        self.assertIn("Thinking\n- [ ] off\n- [x] on (the model's own default; Ollama names no levels for this recipe, which has no "
+                      "`RENDERER` line)\n", models.render("m", model))
+        models.settle_thinking(model, [], models.levels_of(None, []))
+        self.assertIn("Thinking\n- [x] off (this model cannot think)\n", models.render("m", model))
+
+    def test_what_ollama_is_told_of_thinking(self):
+        def told(level, *names, allowed=True):
+            return models.think({"thinking": level, "levels": {"names": names}}, allowed)
+        self.assertEqual(told("high", "off", "high"), "high")
+        self.assertIs(told("on", "off", "on"), True)
+        self.assertIs(told("off", "off", "on"), False)
+        self.assertIs(told("high", "off", "high", allowed=False), False)
+        self.assertIsNone(told("off", "off"), "it cannot think")
+        self.assertIsNone(models.think({}), "its levels are not known")
+
+    def test_an_older_note_s_thinks_and_cap_give_way_to_the_boxes(self):
+        model, problems = models.read("Kind: language\nMax tokens: 8192\n\n- [x] Thinks (it can think)\n- [x] Fetch\n\n"
+                                      "## Modelfile\n\nFROM m:1\n")
+        self.assertEqual((problems, model["unused"], model["fetch"]), ([], [], "yes"))
+        self.assertEqual(models.read("Kind: language\nThinks: yes\nMax tokens: 32000\n")[0]["unused"], ["Max tokens: 32000"],
+                         "a cap the owner chose is not lost without a word")
 
     def test_a_line_visor_does_not_read_is_kept_and_marked_unused(self):
         text = "Kind: language\nOllama: official\nContext: 32768\nMax tokens: 8192\n"
         model, problems = models.read(text)
         self.assertEqual((problems, model["unused"]), ([], ["Context: 32768"]))
         written = models.render("official", model)
-        self.assertIn("\nMax tokens: 8192\nUNUSED Context: 32768\n", written)
+        self.assertIn("Kind: language\nUNUSED Context: 32768\n", written)
         again, _ = models.read(written)
         self.assertEqual(models.render("official", again), written, "and it stays so")
 
@@ -279,7 +351,8 @@ class ModelsTest(unittest.TestCase):
         # One of each kind, small enough for a modest machine, each fetchable from its note.
         self.assertEqual(sorted(m["kind"] for m, _, _ in found.values()), ["decoder", "decoder", "edit", "image", "language", "video", "vision"])
         self.assertEqual(models.edits(found)[1], "pix2pix")
-        self.assertEqual(models.vision(found), ("looker", "looker"), "its name in Ollama is its note's")
+        seer, looker = models.vision(found)
+        self.assertEqual((seer, looker["ollama"]), ("looker", "looker"), "its name in Ollama is its note's")
         self.assertEqual(models.recipe_from(found["looker"][0]), "qwen2.5vl:3b")
         for name in ("dreamshaper", "pix2pix"):
             self.assertIsNone(__import__("fetch").problem(found[name][0]), name)

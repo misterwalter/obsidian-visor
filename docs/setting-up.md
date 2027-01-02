@@ -64,9 +64,19 @@ A model with none gets Ollama's default, 4096, and its note says so.
 Sampling is the recipe's too: its `PARAMETER temperature`, `top_k`, `top_p`,
 `min_p` and `repeat_penalty` lines, or, where it has none, those of the model it
 is made `FROM`. Every job that uses the model goes by them, agents, chats and
-games alike. The one exception is visor's own yes-or-no questions to a vision
-model (`vision.py`), asked at temperature 0 so that the same picture gets the
-same answer.
+games alike. The one exception is what visor asks a model itself where the same
+question should get the same answer: a vision model's checks (`vision.py`) and
+the Prompt writer's rewrites. Those have a fixed seed, and temperature 0 unless the
+model thinks, since a model that thinks can go round in circles at 0.
+
+How much a model thinks is set in its note, under `Thinking`: a box for each
+level Ollama reports for it, filled in once Ollama has the model, with its own
+default ticked to begin with. Everything that uses the model goes by the one
+ticked. Ollama knows the levels from the recipe's `RENDERER` line, or that of the
+model it is made `FROM`; for a recipe with none the boxes are plain `off` and `on`.
+To have a model at two levels, make two notes `FROM` the same weights: they
+take no more space than one. No answer has a cap on its length but the model's
+context.
 
 An empty folder gets the starter notes in `examples/models/`, and a folder with
 no model of some kind (no edit model, say) gets that kind's starter, once: one

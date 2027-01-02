@@ -61,4 +61,10 @@ a window of 65,536, pi summarises at 49,152 tokens. After a summary the
 conversation starts again at about 22,000 tokens (the instructions and tools,
 the summary, and the latest 12,000 tokens kept, `compaction.keepRecentTokens`),
 so a window much under 45,000 summarises after nearly every reply, and the agent
-does little else. Read the settings again after a harness upgrade.
+does little else. What a model thought stays in the conversation too, so one that
+thinks a lot comes to its summaries sooner.
+
+A reply may be as long as what is left of the window (`maxTokens` is the window's
+length in that same copy of the list, and pi asks for no more than fits). One
+that is cut short all the same is asked for again, once, after a summary. Read
+the settings again after a harness upgrade.

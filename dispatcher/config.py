@@ -407,9 +407,9 @@ class Config:
 
     def _for_this_note(self, header, project):
         """What a note's run is given, each from the note's own line if it has one, else
-        from the project's setting: (thinking, web, chan), as the header would say them."""
+        from the project's setting: (web, chan), as the header would say them."""
         settings_ = self.project_settings(project)
-        return tuple((header[key] or "").strip() or settings_[key] for key in ("thinking", "web", "chan"))
+        return tuple((header[key] or "").strip() or settings_[key] for key in ("web", "chan"))
 
     def _reach_for_this_note(self, header, project):
         """What a note's run may reach besides the internet, each from the note's own line if it has one,

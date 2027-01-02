@@ -195,7 +195,7 @@ class OperaGamesTest(unittest.TestCase):
         self.assertFalse(os.path.exists(default), "a guide in a folder is a guide")
         self.assertEqual(self.d._opera_guide_names(guides), [os.path.join("Openings", "Deep", "France.md")])
 
-    def test_characters_play_on_the_default_model_and_the_page_says_when_it_cannot_think(self):
+    def test_characters_play_on_the_default_model_and_think_only_where_their_model_can(self):
         def tick(who, *boxes):
             path = os.path.join(self.tasks, "characters", who, who + ".md")
             text = self.page(path)
@@ -204,8 +204,7 @@ class OperaGamesTest(unittest.TestCase):
                 text = text.replace(f"- [ ] {box}\n", f"- [x] {box}\n", 1)
             with open(path, "w") as f:
                 f.write(text)
-        tick("Mara", "high")
-        tick("Tom", "high", "writer")
+        tick("Tom", "writer")
         _, path = self.start("Opera:\nCharacters: " + ", ".join(CAST) + "\nCommunication: Silence\n")
         self.run_until(lambda: self.state_of()["view"]["phase"] == "F1901M")
         ran = {who: cmd for who, _, _, cmd in self.asked}
@@ -213,13 +212,10 @@ class OperaGamesTest(unittest.TestCase):
                          {who: self.d.models["writer" if who == "Tom" else "official"] for who in CAST})
         self.assertEqual(ran["Tom"][ran["Tom"].index("--thinking") + 1], "high")
         self.assertNotIn("--thinking", ran["Mara"])
-        said = "*(official cannot think, so it was not asked to.)*\n"
-        self.assertEqual(self.page(path).count(said), 1)
         self.d.chosen_model = "writer"
         self.asked.clear()
         self.run_until(lambda: len(self.asked) >= len(CAST))
         self.assertEqual({cmd[3] for _, _, _, cmd in self.asked}, {self.d.models["writer"]}, "the game carries on, on it")
-        self.assertNotIn("cannot think", self.page(path))
 
     def test_a_turn_whose_run_dies_once_they_have_played_counts_with_the_orders_they_last_checked(self):
         plain, stuck = self.play, []

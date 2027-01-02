@@ -783,7 +783,7 @@ class RunsTest(unittest.TestCase):
             self.assertIn("## lost\n\n**As written**: `Paint it.`\n\nNot made yet: its picture, `nowhere.png`, is not beside the prompt note.", self.page())
             self.assertIn("No edit prompts have been added", self.said())
             self.assertIn("| 1, 1 without its picture |", self.row()[0])
-            with mock.patch("dispatcher.picture_benchmarks.models.vision", return_value=("looker", "qwen2.5vl:7b")), \
+            with mock.patch("dispatcher.picture_benchmarks.models.vision", return_value=("looker", {"ollama": "looker", "thinking": ""})), \
                  mock.patch.object(self.d, "_not_in_ollama", return_value=""):
                 self.d.once()
                 self.assertIn("**the checks of 4 edits could not be made before, and can be now.**", self.said())
@@ -807,7 +807,7 @@ class RunsTest(unittest.TestCase):
     def test_a_clip_s_stills_are_taken_again_from_the_clip_when_they_are_gone(self):
         self.bench("ltx", wave="Start: ![[still.png]]\nCheck: Is she waving?\nKeep: Is it a woman?\n\nShe waves.\n")
         self.tick()
-        with self.working(), mock.patch("dispatcher.picture_benchmarks.models.vision", return_value=("looker", "qwen2.5vl:7b")), \
+        with self.working(), mock.patch("dispatcher.picture_benchmarks.models.vision", return_value=("looker", {"ollama": "looker", "thinking": ""})), \
              mock.patch.object(self.d, "_not_in_ollama", return_value=""):
             self.sees = lambda picture: "middle" not in picture
             self.d.once()

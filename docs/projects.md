@@ -30,7 +30,7 @@ Web
 ```
 
 - **What can be set:** `Model` (`default`, or none ticked, follows the default
-  model in `VISOR.md`, named in brackets), `Thinking`, `Web`, `LAN:` and `Loopback:` (typed, as a note's
+  model in `VISOR.md`, named in brackets), `Web`, `LAN:` and `Loopback:` (typed, as a note's
   are: `yes`, or a list), `Chan` (none, read or all), `Tools:` (the tools every
   round on it is given, as a note's `Tools:` line names them; a note's own line
   takes their place), and for a repository, the `Tests:` command, which a tool

@@ -314,8 +314,8 @@ class DispatchTest(unittest.TestCase):
     def test_the_owners_own_format_parses(self):
         text = "Project: my-game\nAnalysis: Take a look through the regions and score them.\n"
         header = dispatch.parse_header(text)
-        self.assertEqual({k: header[k] for k in ("project", "model", "round", "thinking")},
-                         {"project": "my-game", "model": None, "round": "analysis", "thinking": None})
+        self.assertEqual({k: header[k] for k in ("project", "model", "round", "web")},
+                         {"project": "my-game", "model": None, "round": "analysis", "web": None})
 
     def test_header_keys_are_case_blind_and_the_first_round_word_wins(self):
         text = "project: game\nMODEL: Official\nbuild:\nPlan: not this\n"
@@ -343,7 +343,7 @@ class DispatchTest(unittest.TestCase):
         self.assertIn("--plan-only", call)
         self.assertNotIn("--notes", call, "a fresh task has nothing to add")
         note = self.read("output", "task.md")
-        self.assertTrue(note.startswith("Project: game\nModel:\n- [ ] [[models/official|official]]\n- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nCharacter:\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\nMust show:\nBranch:\nRetain Logs (days):\nRepeat: no\nOn repeat:\nMake the thing.\n"),
+        self.assertTrue(note.startswith("Project: game\nModel:\n- [ ] [[models/official|official]]\n- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nCharacter:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\nMust show:\nBranch:\nRetain Logs (days):\nRepeat: no\nOn repeat:\nMake the thing.\n"),
                         "the owner's text is kept, with the lines a Plan reads added to its top")
         self.assertIn("## Plan, ", note)
         self.assertIn("official model", note)
@@ -355,7 +355,7 @@ class DispatchTest(unittest.TestCase):
         self.note("inbox", "task.md", "Project: game\nMake the thing.\n")
         self.d.once()
         with open(self.calls_made()[0][1]) as f:
-            self.assertEqual(f.read(), "Project: game\nModel:\n- [ ] [[models/official|official]]\n- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nCharacter:\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\nMust show:\nBranch:\nRetain Logs (days):\nRepeat: no\nOn repeat:\nMake the thing.\n")
+            self.assertEqual(f.read(), "Project: game\nModel:\n- [ ] [[models/official|official]]\n- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nCharacter:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\nMust show:\nBranch:\nRetain Logs (days):\nRepeat: no\nOn repeat:\nMake the thing.\n")
 
     def test_an_analysis_question_gets_an_analysis_round(self):
         self.note("inbox", "q.md", "Project: textgame\nModel: official\nAnalysis: why is it slow?\n")
@@ -615,7 +615,7 @@ class DispatchTest(unittest.TestCase):
                 ("d.md", "Chat: Mara, You\n\n## You\nHi.\n", "`You` cannot be a character's name"),
                 ("e.md", "Chat: Mara\nTurns: 0\n\n## You\nHi.\n", "`Turns: 0` must be a whole number from 1 to 40"),
                 ("f.md", "Chat: Mara\nMinds: both\n\n## You\nHi.\n", "`Minds: both` is not one visor knows"),
-                ("g.md", "Chat: Mara\nThinking: hard\n\n## You\nHi.\n", "`Thinking: hard` is not one visor knows")):
+                ("g.md", "Chat: Mara\nWeb: hard\n\n## You\nHi.\n", "`Web: hard` is not one visor knows")):
             self.note("inbox", name, text)
             self.d.once()
             self.assertIn(reason, self.read("output", name))
@@ -625,14 +625,43 @@ class DispatchTest(unittest.TestCase):
         path = self.character("Mara", "Dry.")
         self.assertIn("Model\n- [x] default (official)\n- [ ] official\n- [ ] second\n- [ ] writer", open(path).read())
         self.tick_in(path, "Model", "writer")
-        self.tick_in(path, "Thinking", "high")
+        self.tick_in(path, "Chan", "read")
         self.d.once()
         text = open(path).read()
         self.assertIn("Model\n- [ ] default (official)\n- [ ] official\n- [ ] second\n- [x] writer", text)
-        self.assertIn("- [x] high", text)
+        self.assertIn("- [x] read", text)
+        self.assertIn("- [x] Thinking allowed (", text, "as every new character")
         self.assertIn("## Who they are\n\nDry.", text, "what the owner wrote is written back as it was")
         mara, problems, made = self.fresh().sync_character("Mara")
-        self.assertEqual((mara["model"], mara["thinking"], mara["who"], problems, made), ("writer", "high", "Dry.", [], False))
+        self.assertEqual((mara["model"], mara["chan"], mara["thinking allowed"], mara["who"], problems, made),
+                         ("writer", "read", "yes", "Dry.", [], False))
+
+    def test_a_character_from_before_the_box_has_it_unticked_until_the_owner_ticks_it(self):
+        path = self.character("Mara", "Dry.", model="writer")
+        kept = os.path.join(self.d.state_dir, "characters", "mara.json")
+        with open(kept) as f:
+            character = json.load(f)
+        character.pop("thinking allowed")
+        with open(kept, "w") as f:
+            json.dump(dict(character, thinking="high"), f)
+        with open(path) as f:
+            text = f.read()
+        box = re.search(r"^- \[x\] Thinking allowed.*$", text, re.MULTILINE).group(0)
+        with open(path, "w") as f:
+            f.write(text.replace(box, "Thinking\n- [ ] no\n- [ ] low\n- [x] high"))
+        self.note("inbox", "Evening.md", "Chat: Mara\n\n## You\nHello.\n")
+        self.d.once()
+        with open(path) as f:
+            text = f.read()
+        self.assertIn(box.replace("[x]", "[ ]"), text)
+        self.assertNotIn("- [x] high", text, "the old group is gone")
+        self.assertNotIn("--thinking", self.calls_made()[0])
+        with open(path, "w") as f:
+            f.write(text.replace(box.replace("[x]", "[ ]"), box))
+        self.note("inbox", "Later.md", "Chat: Mara\n\n## You\nHello.\n")
+        self.d.once()
+        call = self.calls_made()[1]
+        self.assertEqual(call[call.index("--thinking") + 1], "high")
 
     def test_characters_on_the_default_model_change_with_it_and_one_with_their_own_does_not(self):
         path = self.character("Mara", "Dry.")
@@ -665,25 +694,25 @@ class DispatchTest(unittest.TestCase):
         self.assertEqual([call[2] for call in self.calls_made()], ["writer", "second", "official"],
                          "the project's own where they have none, and with neither, the default")
 
-    def test_a_chat_on_a_model_that_cannot_think_goes_on_without_and_says_so_once(self):
-        self.character("Mara", "Dry.", thinking="high")
+    def test_a_chat_on_a_model_that_cannot_think_just_goes_on_without(self):
+        self.character("Mara", "Dry.")
         self.note("inbox", "Evening.md", "Chat: Mara\n\n## You\nHello.\n")
         self.d.once()
-        said = "*(official cannot think, so it was not asked to.)*"
-        self.assertIn(f"## Mara\n\nAnswer from official.\n\n{said}\n\n## You", self.read("output", "Evening.md"))
-        with open(self.found("Evening.md"), "a") as f:
-            f.write("And now?\n")
+        self.assertIn("## Mara\n\nAnswer from official.\n\n## You", self.read("output", "Evening.md"))
+        with open(self.found("Evening.md")) as f:
+            text = f.read()
+        with open(self.found("Evening.md"), "w") as f:   # as an earlier visor wrote it
+            f.write(text.replace("Answer from official.\n", "Answer from official.\n\n*(official cannot think, so it was not "
+                                                              "asked to.)*\n") + "And now?\n")
         os.rename(self.found("Evening.md"), os.path.join(self.tasks, "inbox", "Evening.md"))
         self.d.once()
         first, second = self.calls_made()
         self.assertNotIn("--thinking", first + second)
         self.assertNotIn("cannot think", open(second[1]).read(), "nobody in the chat said it")
-        self.assertEqual(self.read("output", "Evening.md").count(said), 1)
         self.note("inbox", "Later.md", "Chat: Mara\nModel: writer\n\n## You\nHello.\n")
         self.d.once()
         third = self.calls_made()[2]
         self.assertEqual(third[third.index("--thinking") + 1], "high")
-        self.assertNotIn("cannot think", self.read("output", "Later.md"))
 
     def test_one_narrator_writes_every_character_s_turns_in_one_run(self):
         self.character("Mara", "Dry, sixty, a lighthouse keeper.", looks="Grey plait, oilskin.", model="writer")
@@ -2138,30 +2167,56 @@ class DispatchTest(unittest.TestCase):
         self.d.once()
         self.assertEqual(open(self.calls + ".folders").read(), f"{self.tmp.name}/histories")
 
-    def test_thinking_yes_asks_a_model_that_can_think_to_think(self):
-        self.note("inbox", "ch5.md", "Project: story\nThinking: yes\nWrite: five\n")
+    def test_a_job_thinks_at_the_level_ticked_in_its_model_s_note(self):
+        self.note("inbox", "a.md", "Project: story\nThinking: low\nWrite: five\n")
         self.d.once()
-        (call,) = self.calls_made()
-        self.assertEqual(call[call.index("--thinking") + 1], "medium")
+        self.tick_in(os.path.join(self.tasks, "models", "writer.md"), "Thinking", "xhigh")
+        self.note("inbox", "b.md", "Project: story\nWrite: five\n")
+        self.d.once()
+        self.note("inbox", "c.md", "Project: game\nModel: official\nPlan:\n")
+        self.d.once()
+        first, second, third = self.calls_made()
+        self.assertEqual(first[first.index("--thinking") + 1], "high", "a line of its own counts for nothing now")
+        self.assertIn("\nUNUSED Thinking: low\n", self.read("output", "a.md"))
+        self.assertEqual(second[second.index("--thinking") + 1], "xhigh")
+        self.assertNotIn("--thinking", third, "a model that cannot think")
+        with open(os.path.join(self.d.harness_settings, "pi", "models.json")) as f:
+            writer = [m for m in json.load(f)["providers"]["ollama"]["models"] if m["id"] == "writer"][0]
+        self.assertEqual(writer["thinkingLevelMap"], {"off": "none", "xhigh": "xhigh"})
 
-    def test_thinking_takes_a_level_and_no_means_none(self):
-        self.note("inbox", "a.md", "Project: story\nThinking: high\nWrite: five\n")
-        self.note("inbox", "b.md", "Project: story\nThinking: No\nWrite: five\n")
+    def test_a_job_done_as_a_character_thinks_only_if_they_may(self):
+        path = self.character("Mara", "Dry.", model="writer")
+        self.note("inbox", "a.md", "Character: Mara\nAgent: look around\n")
         self.d.once()
+        with open(path) as f:
+            text = f.read()
+        with open(path, "w") as f:
+            f.write(text.replace("- [x] Thinking allowed", "- [ ] Thinking allowed"))
+        self.note("inbox", "b.md", "Character: Mara\nAgent: look around\n")
         self.d.once()
         first, second = self.calls_made()
         self.assertEqual(first[first.index("--thinking") + 1], "high")
         self.assertNotIn("--thinking", second)
 
-    def test_a_model_that_cannot_think_is_not_asked_to_and_the_reply_says_so(self):
-        self.note("inbox", "a.md", "Project: game\nModel: official\nThinking: yes\nPlan:\n")
-        self.note("inbox", "b.md", "Project: story\nThinking: perhaps\nWrite: five\n")
-        self.d.once()
-        self.d.once()
-        (call,) = self.calls_made()
-        self.assertNotIn("--thinking", call)
-        self.assertRegex(self.read("output", "a.md"), r"` · .*official cannot think, so it was not asked to · live log")
-        self.assertIn("`Thinking: perhaps` is not one visor knows", self.read("output", "b.md"))
+    def test_a_model_s_levels_are_asked_of_ollama_once_it_is_there_and_kept(self):
+        asked = []
+        def about(name, size=None):
+            asked.append(name)
+            return {"capabilities": ["completion", "thinking"], "weights": None,
+                    "levels": dispatch.models.levels_of({"values": [False, "low", "max"], "default": "max"}, ["thinking"])}
+        path = os.path.join(self.tasks, "models", "official.md")
+        with mock.patch.object(self.d, "_ollama_about", about):
+            self.d._in_ollama = lambda: {"writer:latest"}
+            self.d.sync_models()
+            self.assertNotIn("official", asked, "not there yet")
+            self.d._in_ollama = lambda: {"official:latest", "writer:latest"}
+            self.d.sync_models()
+        with open(path) as f:
+            self.assertIn("Thinking\n- [ ] off\n- [ ] low\n- [x] max (the model's own default)\n", f.read())
+        self.tick_in(path, "Thinking", "off")
+        d = self.fresh()
+        self.assertEqual(d.language["official"]["thinking"], "off", "the newer tick, also after a restart")
+        self.assertEqual(d.language["official"]["levels"]["names"], ["off", "low", "max"])
 
     def test_a_folder_project_s_own_model_is_used_when_the_note_names_none(self):
         self.note("inbox", "ch5.md", "Project: story\nWrite: chapter five\n")
@@ -3835,7 +3890,7 @@ class DispatchTest(unittest.TestCase):
         note = self.read("output", "president.md")
         self.assertTrue(os.path.exists(os.path.join(self.tasks, "output", "agent", "president.md")))
         self.assertTrue(note.startswith("Agent: who was the 19th president?\nUNUSED Branch: x\nUNUSED Canon only: yes\n"
-                                        "Project:\nModel:\n- [ ] [[models/official|official]]\n- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nCharacter:\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\nMust show:\n"
+                                        "Project:\nModel:\n- [ ] [[models/official|official]]\n- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nCharacter:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\nMust show:\n"
                                         "- [ ] Persistent Workspace\n\nRetain Logs (days):\nRepeat: no\nOn repeat:\n"), note)
         self.assertIn("## Answer, ", note)
         self.assertIn("Answer from official.", note)
@@ -4162,9 +4217,9 @@ class DispatchTest(unittest.TestCase):
         self.assertIn("# Memory", open(os.path.join(self.tasks, "games", "Inn", "memory.md")).read())
         (ask,) = asked
         self.assertEqual(ask["model"], "writer")
-        self.assertIs(ask["think"], False, "a model that thinks is asked not to, for speed")
+        self.assertEqual(ask["think"], "high", "as its note has it")
         self.assertEqual(ask["keep"], 1800, "kept loaded for the next turn")
-        self.assertNotIn("num_ctx", ask["options"], "loaded as its Modelfile has it, so never loaded again")
+        self.assertIsNone(ask["options"], "loaded as its Modelfile has it, so never loaded again, and no cap on its answer")
         self.assertIn("I wake in the back room of an inn.", ask["prompt"][1]["content"])
         self.assertIn("The story begins with what the player wrote above", ask["prompt"][1]["content"])
         self.assertIn("- [[Inn]]: last turn ", self.read("", "STATUS.md"))
@@ -5205,7 +5260,7 @@ class DispatchTest(unittest.TestCase):
             return whole(settings, options, pictures, job, **more)
         with mock.patch.object(dispatch.media, "edit", edit), \
              mock.patch.object(dispatch.media, "picture_change", return_value=12.5), \
-             mock.patch("dispatcher.picture_benchmarks.models.vision", return_value=("looker", "qwen2.5vl:7b")), \
+             mock.patch("dispatcher.picture_benchmarks.models.vision", return_value=("looker", {"ollama": "looker", "thinking": ""})), \
              mock.patch.object(self.d, "_not_in_ollama", return_value=""), \
              mock.patch.object(self.d, "_ask_writer", return_value="Change the cup's colour to blue."), \
              mock.patch("dispatcher.picture_benchmarks.vision.check", return_value=[True]):
@@ -5267,7 +5322,7 @@ class DispatchTest(unittest.TestCase):
             return [True] * len(items) if "middle" not in picture else [False] * len(items)
         with mock.patch.object(dispatch.media, "video", fake_video), \
              mock.patch.object(dispatch.media, "picture_change", side_effect=lambda *a: next(changes)), \
-             mock.patch("dispatcher.picture_benchmarks.models.vision", return_value=("looker", "qwen2.5vl:7b")), \
+             mock.patch("dispatcher.picture_benchmarks.models.vision", return_value=("looker", {"ollama": "looker", "thinking": ""})), \
              mock.patch.object(self.d, "_not_in_ollama", return_value=""), \
              mock.patch("dispatcher.picture_benchmarks.vision.check", side_effect=fake_check):
             said = self.d.run_benchmark("ltx")
@@ -6324,8 +6379,8 @@ class DispatchTest(unittest.TestCase):
 
     def test_thinking_and_the_model_list_come_from_the_notes(self):
         self.assertEqual(sorted(self.d.models), ["official", "second", "writer"])
-        self.assertTrue(self.d.can_think("writer"))
-        self.assertFalse(self.d.can_think("official"))
+        self.assertEqual((self.d._thinking("writer"), self.d._think("writer")), (["--thinking", "high"], "high"))
+        self.assertEqual((self.d._thinking("official"), self.d._think("official")), ([], None))
 
     def test_every_sample_is_already_tidy(self):
         for name, text in self.d.samples().items():
@@ -6365,7 +6420,7 @@ class DispatchTest(unittest.TestCase):
         self.d.once()
         note = self.read("output", "lost.md")
         self.assertIn("Visor does not know a project called `gmae`", note)
-        for line in ("Model:", "Thinking:", "Web:", "Chan:", "Chan as:", "Browse:", "Repeat: no", "On repeat:"):
+        for line in ("Model:", "Web:", "Chan:", "Chan as:", "Browse:", "Repeat: no", "On repeat:"):
             self.assertIn("\n" + line, note)
         self.assertIn("\nBranch: feature/boats\n", note, "its own line, as it was: the project may be a repository")
         self.assertIn("- [x] Canon only", note, "or a folder")
@@ -6378,13 +6433,12 @@ class DispatchTest(unittest.TestCase):
         note = self.read("output", "a.md")
         self.assertTrue(note.startswith("Project: story\nModel:\n- [x] [[models/official|official]]\n"
                                         "- [ ] [[models/second|second]]\n- [ ] [[models/writer|writer]]\n\nWrite: five\nUNUSED Branch: tidy\n"
-                                        "UNUSED Voice: bf_emma\nCharacter:\nThinking:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\nMust show:\n"
+                                        "UNUSED Voice: bf_emma\nCharacter:\nWeb:\nLAN:\nLoopback:\nChan:\nChan as:\nBrowse:\nTools:\nMust show:\n"
                                         "- [x] Canon only\n\nRetain Logs (days):\nRepeat: no\nOn repeat:\n\nDarker.\n"), note)
         self.assertEqual(call[2], "official")
-        self.assertNotIn("--thinking", call, "an empty line is the project's setting, which is none")
 
-    def test_an_empty_thinking_web_or_chan_line_takes_the_project_s_setting(self):
-        self.note("inbox", "a.md", "Project: story\nWrite: five\nThinking:\nWeb:\nChan:\n")
+    def test_an_empty_web_or_chan_line_takes_the_project_s_setting(self):
+        self.note("inbox", "a.md", "Project: story\nWrite: five\nWeb:\nChan:\n")
         self.d.once()
         (call,) = self.calls_made()
         self.assertNotIn("--web", call)
@@ -6420,7 +6474,7 @@ class DispatchTest(unittest.TestCase):
         d.ensure_sample()
         for name in ("sample-analysis.md", "sample-plan.md", "sample-build.md", "sample-write.md"):
             sample = self.read("samples", name)
-            self.assertIn("> | `writer` | A writer's model: prose and fiction. Can think: `Thinking: yes`. |",
+            self.assertIn("> | `writer` | A writer's model: prose and fiction. Thinking: high, as ticked in its note. |",
                           sample, name)
             self.assertIn("Visor knows: `game`, `notests`, `story`, `textgame`.", sample, name)
         image = self.read("samples", "sample-image.md")

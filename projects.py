@@ -28,12 +28,10 @@ import settings
 
 # What a project can be told, beyond where it is. The first choice of each is the default.
 CHOICES = {
-    "thinking": ("no", "low", "medium", "high"),
     "web": ("no", "yes"),
     "chan": ("none", "read", "all"),
 }
 NOTES = {
-    "thinking": {"no": "the model answers straight away", "low": "", "medium": "", "high": "slowest"},
     "web": {"yes": "the internet, through the VPN and nothing else", "no": ""},
     "chan": {"none": "", "read": "read and search the forum", "all": "read, and post"},
 }
