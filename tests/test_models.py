@@ -172,7 +172,7 @@ class ModelsTest(unittest.TestCase):
         self.write("bad name.md", "Kind: language\nOllama: x\n")
         found = models.load(self.folder)
         self.assertIn("`File:` must be a .safetensors file: the older formats can run code when loaded.", found["a"][1])
-        self.assertIn("`Family: sd3` is not one visor can draw with: use sd15, sdxl, chroma, auraflow.", found["a"][1])
+        self.assertIn("`Family: sd3` is not one visor can draw with: use sd15, sdxl, chroma, auraflow, anima, moss.", found["a"][1])
         self.assertIn("`Steps: lots` is not a whole number.", found["a"][1])
         self.assertIn("its recipe has no `FROM` line", found["b"][1][0])
         self.assertIsNone(found["c"][0])
@@ -214,6 +214,12 @@ class ModelsTest(unittest.TestCase):
             f.write(len(table).to_bytes(8, "little") + table.encode() + b"\0\0")
         self.assertEqual(models.guess("diffusion_models", path), ("image", "auraflow", "from the names inside the file"))
         self.assertEqual(models.decoder_family("auraflow"), "sdxl", "drawn in SDXL's latent space")
+        for weight, family in (("net.llm_adapter.blocks.0.cross_attn.q_proj.weight", "anima"),
+                               ("shared_block_modulation.weight", "moss")):
+            table = json.dumps({weight: {"dtype": "F16", "shape": [1], "data_offsets": [0, 2]}})
+            with open(path, "wb") as f:
+                f.write(len(table).to_bytes(8, "little") + table.encode() + b"\0\0")
+            self.assertEqual(models.guess("diffusion_models", path)[:2], ("image", family))
 
     def test_the_harness_settings_list_the_language_models_in_the_notes(self):
         models_for_testing.write_notes(self.folder)
@@ -328,7 +334,7 @@ class ModelsTest(unittest.TestCase):
         found = models.load(self.folder)
         self.assertEqual(found["crisp"][1], [])
         self.assertIn("`SDXL: ../elsewhere.ckpt`", found["bad"][1][0])
-        self.assertEqual(models.decoders(found), {"crisp": {"sd15": "", "sdxl": "crisp-vae.safetensors", "chroma": "TAEF1",
+        self.assertEqual(models.decoders(found), {"crisp": {"sd15": "", "sdxl": "crisp-vae.safetensors", "chroma": "TAEF1", "anima": "", "moss": "",
                                                              "about": found["crisp"][0]["about"]}},
                          "only the usable ones, each family's name as written")
         written = models.render("crisp", found["crisp"][0])

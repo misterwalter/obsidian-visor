@@ -1711,8 +1711,8 @@ class DispatchTest(unittest.TestCase):
         with mock.patch.object(dispatch.media, "generate", side_effect=AssertionError("must not draw")):
             self.d.once()
         note = self.read("output", "pic.md")
-        self.assertIn("`Fix hands` and `Finish` work with the SDXL and SD 1.5 models (", note)
-        self.assertIn("and `chroma` is a chroma model. Nothing was drawn", note)
+        self.assertIn("`Fix hands` and `Finish` work with the SDXL, SD 1.5 and Anima models (", note)
+        self.assertIn("and `chroma` is a Chroma model. Nothing was drawn", note)
         self.assertNotIn("## Made before it was cut off", note)
 
     def test_the_image_sample_and_its_table_say_which_models_fix_hands_and_finish_work_with(self):
@@ -1720,15 +1720,15 @@ class DispatchTest(unittest.TestCase):
         self.d.once()
         sample = open(os.path.join(self.tasks, "samples", "sample-image.md")).read()
         hands = next(line for line in sample.splitlines() if line.startswith("- [ ] Fix hands"))
-        self.assertIn("SDXL and SD 1.5 models only, here `", hands)
+        self.assertIn("SDXL, SD 1.5 and Anima models only, here `", hands)
         self.assertIn("`anime-xl`", hands)
         self.assertNotIn("chroma", hands)
-        self.assertIn("SDXL and SD 1.5 models only, here `",
+        self.assertIn("SDXL, SD 1.5 and Anima models only, here `",
                       next(line for line in sample.splitlines() if line.startswith("- [ ] Finish")))
         self.assertIn("| Model | What it is | Fix hands, Finish | On this server |", sample)
-        self.assertRegex(sample, r"\| `chroma` \|[^\n]*\| no: a chroma model \|")
+        self.assertRegex(sample, r"\| `chroma` \|[^\n]*\| no: Chroma \|")
         chroma = open(os.path.join(self.tasks, "models", "chroma.md")).read()
-        self.assertIn("`Fix hands` and `Finish` work with the sdxl and sd15 families, not this one.", chroma)
+        self.assertIn("`Fix hands` and `Finish` work with the SDXL, SD 1.5 and Anima models, not this one.", chroma)
 
     def test_a_pose_image_named_in_the_note_is_found_and_passed_on(self):
         with open(os.path.join(self.tasks, "inbox", "arms-up.png"), "wb") as f:

@@ -255,8 +255,8 @@ class SeveralModelsTest(unittest.TestCase):
                       "fast mode (`Full quality` has it count).\n\n![[pic image 1.png]]", by_anime)
         self.assertIn("#### Improved, ", by_anime)
         self.assertIn("**Left out, as this model cannot use it:** the pose, which only the SDXL and SD 1.5 models take, and this "
-                      "is a chroma one; `Fix hands` and `Finish`, which only the SDXL and SD 1.5 models take, and this is a "
-                      "chroma one.\n\n![[pic image 2.png]]", by_chroma)
+                      "is a Chroma one; `Fix hands` and `Finish`, which only the SDXL, SD 1.5 and Anima models take, and this is a "
+                      "Chroma one.\n\n![[pic image 2.png]]", by_chroma)
 
     def test_one_model_alone_draws_without_what_it_cannot_use(self):
         note = self.run_note("Image: a fox\nModel: chroma\n- [x] Fix hands\n")

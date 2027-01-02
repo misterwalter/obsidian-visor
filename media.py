@@ -492,6 +492,20 @@ DMD2 = "dmd2_sdxl_4step_lora_fp16.safetensors"
 POSE_CONTROL = {"sdxl": "controlnet-openpose-sdxl-xinsir.safetensors",
                 "sd15": "control_v11p_sd15_openpose_fp16.safetensors"}
 NEGATIVE = "lowres, blurry, deformed, bad anatomy, extra limbs, watermark, text, signature"
+# How a family of image model draws where its note does not say, as its makers or ComfyUI's own workflow for it have it.
+# (MOSS draws lettering well, so its negative leaves "text" out.)
+DRAWS = {"anima": {"steps": 30, "cfg": 4.0, "sampler": "er_sde", "scheduler": "simple",
+                   "negative": "worst quality, low quality, score_1, score_2, score_3, blurry, jpeg artifacts, sepia"},
+         "moss": {"steps": 25, "cfg": 2.5, "sampler": "er_sde", "scheduler": "simple",
+                  "negative": "worst quality, bad anatomy, watermark, jpeg artifacts"}}
+# The families that are three files, a model, its text encoder and its VAE, and sample as KSampler does: the type
+# CLIPLoader is told (ComfyUI knows AuraFlow's T5 and Anima's Qwen3 by their weights, whatever the type), the tokens each
+# prompt is padded to, and the empty latent it starts from. Each one's own shift is applied by ComfyUI as it loads.
+SPLIT = {"auraflow": {"type": "stable_diffusion", "pad": 768, "latent": "EmptyLatentImage"},
+         "anima": {"type": "stable_diffusion", "latent": "EmptyLatentImage"},
+         "moss": {"type": "moss_image", "latent": "EmptyFlux2LatentImage"}}
+# The pixels a picture's sides are a multiple of, where it is not 8.
+GRID = {"anima": 16, "moss": 16}
 # Where ComfyUI saves a picture's latent, in the job's out/ (SaveLatent): kept by latents.py, so that the picture
 # can be decoded again, or its hands redrawn, without sampling it again.
 LATENT_PREFIX = "latents/visor"
@@ -541,12 +555,12 @@ def image_spec(options, image_models, default=None):
     if name not in image_models:
         raise MediaError(f"`Model: {name}` is not an image model visor knows: use "
                          f"{', '.join(sorted(image_models))}.")
-    model = image_models[name]
+    model = dict(DRAWS.get(image_models[name]["kind"], {}), **image_models[name])
     prompt = (options.get("prompt") or "").strip()
     if not prompt:
         raise MediaError("there is no prompt: write what to draw after `Image:` or below the header.")
     sdxl = model["kind"] == "sdxl"
-    big = model["kind"] in ("sdxl", "chroma", "auraflow")
+    big, grid = model["kind"] != "sd15", GRID.get(model["kind"], 8)
     quality = (options.get("quality") or "fast").strip().lower()
     if quality not in ("fast", "full"):
         raise MediaError(f"`Quality: {quality}` is not one visor knows: use fast or full.")
@@ -556,9 +570,10 @@ def image_spec(options, image_models, default=None):
         m = re.fullmatch(r"\s*(\d{3,4})\s*[x×]\s*(\d{3,4})\s*", options["size"])
         if not m:
             raise MediaError(f"`Size: {options['size']}` is not a size: write it as 832x1216.")
-        width, height = int(m.group(1)) // 8 * 8, int(m.group(2)) // 8 * 8
+        width, height = int(m.group(1)), int(m.group(2))
         if not (256 <= width <= 2048 and 256 <= height <= 2048):
             raise MediaError("a size must be between 256 and 2048 pixels each way.")
+    width, height = width // grid * grid, height // grid * grid
     return {
         "name": name, "file": model["file"], "kind": model["kind"],
         "prompt": model.get("prefix", "") + prompt,
@@ -625,8 +640,6 @@ def comfy_graph(spec):
     """A ComfyUI workflow, in its API form, from built-in nodes only."""
     if spec["kind"] == "chroma":
         return _chroma_graph(spec)
-    if spec["kind"] == "auraflow":
-        return _auraflow_graph(spec)
     graph = {}
     model, clip, vae = _loaded_model(graph, spec)
     graph["positive"] = {"class_type": "CLIPTextEncode", "inputs": {"text": spec["prompt"], "clip": clip}}
@@ -643,7 +656,7 @@ def comfy_graph(spec):
             "positive": positive, "negative": negative, "control_net": ["pose_control", 0], "image": ["pose_scaled", 0],
             "strength": spec["pose_strength"], "start_percent": 0.0, "end_percent": 0.8, "vae": vae}}
         positive, negative = ["posed", 0], ["posed", 1]
-    graph["latent"] = {"class_type": "EmptyLatentImage",
+    graph["latent"] = {"class_type": SPLIT.get(spec["kind"], {}).get("latent", "EmptyLatentImage"),
                        "inputs": {"width": spec["width"], "height": spec["height"], "batch_size": 1}}
     graph["sampler"] = {"class_type": "KSampler", "inputs": {
         "model": model, "positive": positive, "negative": negative, "latent_image": ["latent", 0],
@@ -733,42 +746,9 @@ def _chroma_graph(spec):
         "save_latent": {"class_type": "SaveLatent", "inputs": {"samples": ["sampler", 0],
                                                                 "filename_prefix": LATENT_PREFIX}},
     }
+    graph["shift"]["inputs"]["model"], clip = _with_loras(graph, spec, ["unet", 0], ["clip", 0])
+    graph["t5"]["inputs"]["clip"] = clip
     graph["decode"]["inputs"]["vae"] = _decoder(graph, spec, ["vae", 0])
-    return graph
-
-
-def _auraflow_graph(spec):
-    """AuraFlow's workflow (Pony V7), as Pony V7's makers publish it for ComfyUI: the model, its T5 text encoder and
-    its decoder are three files. ComfyUI knows each by its weights: the model's own shift (1.73) is applied as it
-    loads, the text encoder is AuraFlow's T5 whatever CLIPLoader's type, and the latent is SDXL's. Each prompt is
-    padded to 768 tokens, as theirs is."""
-    graph = {
-        "unet": {"class_type": "UNETLoader", "inputs": {"unet_name": spec["file"], "weight_dtype": "default"}},
-        "clip": {"class_type": "CLIPLoader", "inputs": {"clip_name": spec["text_encoder"], "type": "stable_diffusion"}},
-        "t5": {"class_type": "T5TokenizerOptions", "inputs": {"clip": ["clip", 0], "min_padding": 768, "min_length": 768}},
-        "vae": {"class_type": "VAELoader", "inputs": {"vae_name": spec["vae"]}},
-        "positive": {"class_type": "CLIPTextEncode", "inputs": {"text": spec["prompt"], "clip": ["t5", 0]}},
-        "negative": {"class_type": "CLIPTextEncode", "inputs": {"text": spec["negative"], "clip": ["t5", 0]}},
-        "latent": {"class_type": "EmptyLatentImage",
-                   "inputs": {"width": spec["width"], "height": spec["height"], "batch_size": 1}},
-        "sampler": {"class_type": "KSampler", "inputs": {
-            "model": ["unet", 0], "positive": ["positive", 0], "negative": ["negative", 0], "latent_image": ["latent", 0],
-            "seed": spec["seed"], "steps": spec["steps"], "cfg": spec["cfg"], "sampler_name": spec["sampler"],
-            "scheduler": spec["scheduler"], "denoise": 1.0}},
-        "save": {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "visor"}},
-        "save_latent": {"class_type": "SaveLatent", "inputs": {"samples": ["sampler", 0],
-                                                                "filename_prefix": LATENT_PREFIX}},
-    }
-    model, clip = ["unet", 0], ["t5", 0]
-    for i, extra in enumerate(spec.get("loras") or []):
-        graph[f"character_lora{i}"] = {"class_type": "LoraLoader", "inputs": {
-            "model": model, "clip": clip, "lora_name": extra["file"], "strength_model": float(extra["strength"]),
-            "strength_clip": float(extra["strength"])}}
-        model, clip = [f"character_lora{i}", 0], [f"character_lora{i}", 1]
-    graph["sampler"]["inputs"]["model"] = model
-    graph["positive"]["inputs"]["clip"] = graph["negative"]["inputs"]["clip"] = clip
-    graph["decode"] = {"class_type": "VAEDecode", "inputs": {"samples": ["sampler", 0],
-                                                             "vae": _decoder(graph, spec, ["vae", 0])}}
     return graph
 
 
@@ -1034,8 +1014,8 @@ FINISH_STEPS = 8          # at that denoise only a few of them are sampled; 8 lo
 HANDS_DENOISE = 0.75      # a hand is redrawn almost from scratch, inside its box
 HANDS_PROMPT = "detailed hand, five fingers, correct anatomy, natural pose"
 HANDS_NEGATIVE = "deformed hand, extra fingers, missing fingers, fused fingers, extra limbs, blurry"
-# The families Fix hands and Finish work with (models.py says why).
-IMPROVES = models.IMPROVES
+# The families Fix hands and Finish work with (models.py says why), and their names.
+IMPROVES, IMPROVES_SAID = models.IMPROVES, models.IMPROVES_SAID
 
 
 def improvers(image_models):
@@ -1049,9 +1029,9 @@ def check_improvable(settings, options):
                       settings.default_image)
     if spec["kind"] not in IMPROVES:
         able = improvers(settings.image_models)
-        raise MediaError(f"`Fix hands` and `Finish` work with the SDXL and SD 1.5 models"
+        raise MediaError(f"`Fix hands` and `Finish` work with the {IMPROVES_SAID} models"
                          + (f" ({', '.join(f'`{n}`' for n in able)} on this server)" if able else "")
-                         + f", and `{spec['name']}` is a {spec['kind']} model. Nothing was drawn: untick them to "
+                         + f", and `{spec['name']}` is a {models.FAMILY_NAMES[spec['kind']]} model. Nothing was drawn: untick them to "
                          "draw with it, or tick one of those models.")
 
 
@@ -1064,24 +1044,42 @@ def _decoder(graph, spec, own):
     return ["decoder", 0]
 
 
-def _loaded_model(graph, spec):
-    """The checkpoint, with the LoRA, CLIP skip and v-prediction the spec asks for: the
-    front of every workflow. Returns (model, clip, vae) references. With the spec's vae_file, a pass that encodes
-    and decodes a picture (improve) does both with it, a VAE file or the full decoder's own."""
-    graph["checkpoint"] = {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": spec["file"]}}
-    model, clip, vae = ["checkpoint", 0], ["checkpoint", 1], ["checkpoint", 2]
-    if spec.get("vae_file"):
-        graph["full_vae"] = {"class_type": "VAELoader", "inputs": {"vae_name": spec["vae_file"]}}
-        vae = ["full_vae", 0]
+def _with_loras(graph, spec, model, clip):
+    """The model and its text encoder with the spec's LoRAs chained onto both, the fast add-on first: (model, clip) references."""
     if spec["lora"]:
         graph["lora"] = {"class_type": "LoraLoader", "inputs": {
             "model": model, "clip": clip, "lora_name": spec["lora"], "strength_model": 1.0, "strength_clip": 1.0}}
         model, clip = ["lora", 0], ["lora", 1]
     for i, extra in enumerate(spec.get("loras") or []):
-        graph[f"character_lora{i}"] = {"class_type": "LoraLoader", "inputs": {
+        graph[f"added_lora{i}"] = {"class_type": "LoraLoader", "inputs": {
             "model": model, "clip": clip, "lora_name": extra["file"], "strength_model": float(extra["strength"]),
             "strength_clip": float(extra["strength"])}}
-        model, clip = [f"character_lora{i}", 0], [f"character_lora{i}", 1]
+        model, clip = [f"added_lora{i}", 0], [f"added_lora{i}", 1]
+    return model, clip
+
+
+def _loaded_model(graph, spec):
+    """The model, from its checkpoint or its three files (SPLIT), with the LoRAs, CLIP skip and v-prediction the spec asks
+    for: the front of every workflow but Chroma's. Returns (model, clip, vae) references. With the spec's vae_file, a pass that encodes
+    and decodes a picture (improve) does both with it, a VAE file or the full decoder's own."""
+    split = SPLIT.get(spec["kind"])
+    if split:
+        graph["unet"] = {"class_type": "UNETLoader", "inputs": {"unet_name": spec["file"], "weight_dtype": "default"}}
+        graph["clip"] = {"class_type": "CLIPLoader", "inputs": {"clip_name": spec["text_encoder"], "type": split["type"]}}
+        model, clip, vae = ["unet", 0], ["clip", 0], ["vae", 0]
+        if split.get("pad"):
+            graph["t5"] = {"class_type": "T5TokenizerOptions", "inputs": {
+                "clip": clip, "min_padding": split["pad"], "min_length": split["pad"]}}
+            clip = ["t5", 0]
+        if not spec.get("vae_file"):
+            graph["vae"] = {"class_type": "VAELoader", "inputs": {"vae_name": spec["vae"]}}
+    else:
+        graph["checkpoint"] = {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": spec["file"]}}
+        model, clip, vae = ["checkpoint", 0], ["checkpoint", 1], ["checkpoint", 2]
+    if spec.get("vae_file"):
+        graph["full_vae"] = {"class_type": "VAELoader", "inputs": {"vae_name": spec["vae_file"]}}
+        vae = ["full_vae", 0]
+    model, clip = _with_loras(graph, spec, model, clip)
     if spec["clip_skip"]:
         graph["clip_skip"] = {"class_type": "CLIPSetLastLayer",
                               "inputs": {"clip": clip, "stop_at_clip_layer": -spec["clip_skip"]}}
@@ -1231,7 +1229,7 @@ def improve(settings, options, images, job, hands=False, finish=False, latents=N
                     boxes = json.load(f)
                 if boxes:
                     kept, facts = (latents or {}).get(source) or (None, None)
-                    if kept and facts.get("model") == spec["name"] and (facts.get("width"), facts.get("height")) == (width, height):
+                    if (kept and spec["kind"] in HANDS_REGION and facts.get("model") == spec["name"] and (facts.get("width"), facts.get("height")) == (width, height)):
                         shutil.copyfile(kept, os.path.join(job, "input", f"source{i}.latent"))
                         graph = hands_latent_graph(spec, f"source{i}.latent", boxes, width, height)
                     else:

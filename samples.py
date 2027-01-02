@@ -12,6 +12,7 @@ this repository is public.
 """
 
 import chat
+import models
 import settings
 
 YOU = "## You"
@@ -157,7 +158,7 @@ POSE = """**Drawing in a pose.** A figure can be drawn in a pose taken from a ph
 - `Pose strength: 0.8` on the Image note is how closely the drawing follows the skeleton: `0.5`
   loosely, `1.0` exactly.
 - The photograph and the skeleton must be somewhere in `tasks/`.
-- Poses work with SDXL and SD 1.5 image models, not `chroma` or `auraflow` ones."""
+- Poses work with SDXL and SD 1.5 image models, not those of another family."""
 
 
 def _rows(ctx, *extra, project_row=None):
@@ -464,7 +465,7 @@ def image(ctx):
     lines += settings.group("Size", ("1024x1024", "832x1216", "1216x832", "512x768"), None, {
         "1024x1024": "square", "832x1216": "portrait", "1216x832": "landscape",
         "512x768": "portrait, for the SD 1.5 models"}) + [""]
-    works = "SDXL and SD 1.5 models only, here " + ctx["improvers"]
+    works = f"{models.IMPROVES_SAID} models only, here " + ctx["improvers"]
     lines += [settings.toggle("Finish", False, "a second pass at 1.5 times the size, for sharper detail; a few "
                                                f"minutes more; {works}"), ""]
     lines += [settings.toggle(settings.BOXED["fix"][0], False, f"finds each hand and redraws it; {works}"), ""]
@@ -499,8 +500,8 @@ def image(ctx):
         "at 1.5× the size for sharper detail. On a note that already has images (move it back to `inbox/` with "
         "the line added), the existing images are improved and nothing new is drawn; on a fresh note, the "
         "images are drawn and then improved. Each pass takes a few minutes an image. Both redraw with the "
-        "note's model, or with several ticked, with the one that drew the image. They work with the SDXL and SD 1.5 "
-        "models only (the table below says which): another kind draws without them, and the reply says so. |\n"
+        "note's model, or with several ticked, with the one that drew the image. They work with the "
+        f"{models.IMPROVES_SAID} models only (the table below says which): another kind draws without them, and the reply says so. |\n"
         "| `Pose from:`, `Pose:`, `Pose parts:`, `Pose strength:` | Drawing the figures in a pose: see below. Fill "
         "in at most one of the two pose lines; with both empty, no pose is used. |\n"
         "| `Characters: Mara, Tom` | Draws them as they look: with their LoRAs, or edited in afterwards from their "

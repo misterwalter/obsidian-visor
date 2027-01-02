@@ -2,6 +2,8 @@ Kind: decoder
 SD15: taesd
 SDXL: taesdxl
 Chroma: taef1
+Anima:
+MOSS:
 
 - [x] Fetch (visor downloads what is missing, one download at a time, even while a job runs)
 - [ ] Delete (visor deletes it from this server when it is next idle, and keeps this note)

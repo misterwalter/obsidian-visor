@@ -12,6 +12,7 @@ import kinds
 import latents
 import livelog
 import media
+import models
 import settings
 import vision
 
@@ -244,10 +245,10 @@ class MediaJobs:
         unused = []
         if family and options.get("pose") and family not in media.POSE_CONTROL:
             options["pose"] = None
-            unused.append(f"the pose, which only the SDXL and SD 1.5 models take, and this is a {family} one")
+            unused.append(f"the pose, which only the SDXL and SD 1.5 models take, and this is a {models.FAMILY_NAMES[family]} one")
         if family and (fix_hands or finish) and family not in media.IMPROVES:
             asked = " and ".join(f"`{line}`" for line, on in (("Fix hands", fix_hands), ("Finish", finish)) if on)
-            unused.append(f"{asked}, which only the SDXL and SD 1.5 models take, and this is a {family} one")
+            unused.append(f"{asked}, which only the {media.IMPROVES_SAID} models take, and this is a {models.FAMILY_NAMES[family]} one")
             fix_hands = finish = False
         lacking = media.decoder_lacking(self.media, options.get("decoder"), family) if family else []
         instead = (f"**Decoded by the model's own decoder:** {self.model_link(options['decoder'])} needs "
@@ -468,7 +469,7 @@ class MediaJobs:
                 for model, those in by_model.items() if model not in able for image in those]
         by_model = {model: those for model, those in by_model.items() if model in able}
         if not by_model:
-            raise media.MediaError("`Fix hands` and `Finish` work with the SDXL and SD 1.5 models"
+            raise media.MediaError(f"`Fix hands` and `Finish` work with the {media.IMPROVES_SAID} models"
                                    + (f" ({', '.join(f'`{n}`' for n in able)} on this server)" if able else "")
                                    + ", and none of the note's pictures is known to be by one. Tick one of those models "
                                    "alone to have it improve them all.")

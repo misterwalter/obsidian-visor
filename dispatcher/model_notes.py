@@ -914,7 +914,7 @@ class ModelNotes:
             default = " (default)" if name == self.media.default_image else ""
             have = not models.on_disk(spec, self.media.comfy_models)
             guide = _in_a_cell(spec.get("guide"))
-            improves = "yes" if spec["kind"] in media.IMPROVES else f"no: a {spec['kind']} model"
+            improves = "yes" if spec["kind"] in media.IMPROVES else f"no: {models.FAMILY_NAMES[spec['kind']]}"
             lines.append(f"| `{name}`{default} | {self._about(name, 'image')}{guide} | {improves} | "
                          f"{'yes' if have else 'not downloaded'} |")
         if not self.media.image_models:

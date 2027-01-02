@@ -29,9 +29,17 @@ models, and the job's scratch folder (`~/.local/state/visor/media/<job>/`).
   it loads it. It draws in SDXL's latent space with SDXL's VAE, so a decoder
   note's `SDXL:` line decodes it (`models.DECODES_AS`). It takes no pose and no
   fast add-on.
-  `Fix hands` and `Finish` are built on the one-checkpoint path (`KSampler`), so
-  they work with the SDXL and SD 1.5 families only (`models.IMPROVES`); another
-  model draws without them, and the reply says so.
+  Anima (`Family: anima`) and MOSS-Image (`Family: moss`) are three files each
+  too, and go the same way: what differs between these families, the type
+  `CLIPLoader` is told and the empty latent they start from, is a row of
+  `media.SPLIT`, and how each draws when its note leaves a line empty is in
+  `media.DRAWS`. Their sides are rounded down to sixteens (`media.GRID`). Both
+  need ComfyUI 0.42.5 or about that new: an older one does not know the files.
+  Anima turned into a picture at its own 8 steps is its Turbo version, a model
+  of its own; neither takes DMD2.
+  `Fix hands` and `Finish` are for models that `KSampler` samples, and work with
+  the families they have been tried with: SDXL, SD 1.5 and Anima
+  (`models.IMPROVES`). Another model draws without them, and the reply says so.
   ComfyUI runs with `--preview-method auto`, and visor listens on its websocket
   for how far each picture has got and a preview of it: a job cut off part way
   (stopped, or ComfyUI failing) writes what it made into the note,
@@ -76,7 +84,7 @@ models, and the job's scratch folder (`~/.local/state/visor/media/<job>/`).
   (about 50M parameters, slow on a processor, the finest) or a tiny one such as
   TAESD (about 1M, a fraction of the time, with punchier colour, darker shadows
   and softer fine detail). A decoder is a note of its own in `models/`
-  (`Kind: decoder`; `SD15:`, `SDXL:` and `Chroma:` lines, each `taesd`, `taesdxl`
+  (`Kind: decoder`; a line for each family of latent, each `taesd`, `taesdxl`
   or `taef1` for the tiny one of the family or a VAE file in `vae/`, empty for
   the model's own: `models.decoders`, `media.decoder_choice`; an `auraflow`
   model is decoded by the `SDXL:` line). `VISOR.md` says

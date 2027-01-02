@@ -102,7 +102,7 @@ LINES = {
     # A decoder: what turns a drawing's latent into the picture, for each family of image model. A line names a tiny
     # decoder (APPROX) or a VAE file; empty, it is the model's own.
     # Left out, its Fetch is ticked, unlike every other kind's: a tiny decoder is a few MB, and no use without its files.
-    "decoder": [("SD15", ""), ("SDXL", ""), ("Chroma", ""), ("Fetch", "yes"), ("Delete", "no")],
+    "decoder": [("SD15", ""), ("SDXL", ""), ("Chroma", ""), ("Anima", ""), ("MOSS", ""), ("Fetch", "yes"), ("Delete", "no")],
 }
 KINDS = tuple(LINES)
 # The kinds of model that are files in ComfyUI's models folder, and those that live in Ollama.
@@ -112,10 +112,14 @@ GUIDED = ("image", "edit", "video")
 OLLAMA_KINDS = ("language", "vision")
 # The image families visor can draw with, and the folder of the models folder each one's
 # main file is in (ComfyUI's layout). One in diffusion_models/ is three files: the model, its text encoder and its VAE.
-FAMILIES = {"sd15": "checkpoints", "sdxl": "checkpoints", "chroma": "diffusion_models", "auraflow": "diffusion_models"}
-# The families Fix hands and Finish work with: one checkpoint file, sampled as KSampler samples it
-# (media._loaded_model). Chroma and AuraFlow are three files each, so neither is written for them.
-IMPROVES = ("sdxl", "sd15")
+FAMILIES = {"sd15": "checkpoints", "sdxl": "checkpoints", "chroma": "diffusion_models", "auraflow": "diffusion_models",
+            "anima": "diffusion_models", "moss": "diffusion_models"}
+# How each is named to the owner.
+FAMILY_NAMES = {"sd15": "SD 1.5", "sdxl": "SDXL", "chroma": "Chroma", "auraflow": "AuraFlow", "anima": "Anima", "moss": "MOSS"}
+# The families Fix hands and Finish work with: those sampled as KSampler samples them (media._loaded_model) and tried with
+# both. Chroma samples in a way of its own, and neither has been tried with AuraFlow or MOSS.
+IMPROVES = ("sdxl", "sd15", "anima")
+IMPROVES_SAID = ", ".join(FAMILY_NAMES[f] for f in IMPROVES[:-1]) + f" and {FAMILY_NAMES[IMPROVES[-1]]}"
 # The families of model that edit a picture by instruction (media.edit).
 EDIT_FAMILIES = ("qwen-image-edit", "instruct-pix2pix")
 # Edit families that edit one picture with no others to go by, and whose model is always one checkpoint.
@@ -143,7 +147,7 @@ APPROX_FILES = {
     "taesdxl_decoder": (_TAESD.format("taesdxl", "decoder"), "f6013131e7eb412ef20113f1acc2ea7d3e47e53196ca0530fa65d9b61d814b61"),
 }
 # What a decoder note has a line for: the image families (FAMILIES), in the order of its lines.
-DECODER_FAMILIES = ("sd15", "sdxl", "chroma")
+DECODER_FAMILIES = ("sd15", "sdxl", "chroma", "anima", "moss")
 # A family that draws in another's latent space, and so is decoded by that family's line of a decoder note: AuraFlow
 # (Pony V7) draws in SDXL's, with SDXL's VAE.
 DECODES_AS = {"auraflow": "sdxl"}
@@ -228,18 +232,19 @@ ROWS = {
                                "([Benchmarks](docs/benchmarks.md)).",
          "Unticked")],
     "image": [
-        ("`File:`", "The model's file, in the models folder's `checkpoints/` (Chroma's and AuraFlow's in `diffusion_models/`).", ""),
+        ("`File:`", "The model's file, in the models folder's `checkpoints/` (one of three files, as Chroma, AuraFlow, Anima and MOSS "
+                    "are, in `diffusion_models/`).", ""),
         ("`Family:`", f"What kind of model it is: {', '.join(FAMILIES)}. An Image note's `Fix hands` and `Finish` "
-                      f"work with the {' and '.join(IMPROVES)} families, {{improves}}.", "sdxl"),
+                      f"work with the {IMPROVES_SAID} models, {{improves}}.", "sdxl"),
         ("`Fast`, a box", "Ticked: an SDXL model draws in 8 steps with its speed-up add-on, unless a note ticks "
                           "`Full quality`.", "Unticked"),
-        (*_STEPS, "30, 4, dpmpp_2m_sde, karras"),
+        (*_STEPS, "30, 4, dpmpp_2m_sde, karras (Anima: 30, 4, er_sde, simple; MOSS: 25, 2.5, er_sde, simple)"),
         ("`Clip skip:`", "How many of the text encoder's last layers to skip: Pony models want 2.", "None skipped"),
         ("`Prefix:`", "Words put before every prompt, such as Pony's `score_9, score_8_up,`.", ""),
         ("`Negative:`", "What to keep out, when a note says nothing after its own `Negative:`.", "Visor's own"),
         ("`Size:`", "Its picture size, as 832x1216, when a note asks for none.", "1024x1024 (SD 1.5: 512x768)"),
         ("`V-pred`, a box", "Ticked: it is a v-prediction model, as some SDXL fine-tunes are.", "Unticked"),
-        ("`Text encoder:`, `VAE:`", "Chroma's and AuraFlow's other two files.", ""),
+        ("`Text encoder:`, `VAE:`", "The other two files of a model of three: Chroma, AuraFlow, Anima or MOSS.", ""),
         *_FILE_ROWS,
         ("`## Prompt guide`, below", "How to write a prompt for it, in your words and as long as you like: tags or "
                                      "sentences, in what order, an example. Narrators and characters are given it "
@@ -307,7 +312,7 @@ ROWS = {
                                "([Benchmarks](docs/benchmarks.md)).",
          "Unticked")],
     "decoder": [
-        ("`SD15:`, `SDXL:`, `Chroma:`", f"The decoder for an image model of that family: a tiny one, {', '.join('`' + n + '`' for n in APPROX)} "
+        (", ".join(f"`{name}:`" for name, _ in LINES["decoder"] if name.lower() in DECODER_FAMILIES), f"The decoder for an image model of that family: a tiny one, {', '.join('`' + n + '`' for n in APPROX)} "
                                          "(files in the models folder's `vae_approx/`), or a VAE file in `vae/`. "
                                          "Empty: the model's own.", "The model's own"),
         (*_FILE_ROWS[2][:2], "Ticked"), _FILE_ROWS[3]]}
@@ -635,7 +640,7 @@ def problems_of(model):
         for family in DECODER_FAMILIES:
             named = model.get(family, "")
             if named and named.lower() not in APPROX and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._ -]*\.safetensors", named):
-                problems.append(f"`{family.upper() if family != 'chroma' else 'Chroma'}: {named}` is neither a tiny "
+                problems.append(f"`{next(n for n, _ in LINES['decoder'] if n.lower() == family)}: {named}` is neither a tiny "
                                 f"decoder ({', '.join(APPROX)}) nor a .safetensors file in the models folder's vae/: "
                                 "name one, or leave it empty for the model's own.")
     if kind == "video":
@@ -872,7 +877,7 @@ def video_missing(spec, models_dir):
 
 
 def decoders(found):
-    """The usable decoders as media.py takes them: {name: {"sd15", "sdxl", "chroma": what it names for that family
+    """The usable decoders as media.py takes them: {name: {each of DECODER_FAMILIES: what it names for that family
     (lower case for a tiny decoder; "" for the model's own), "about"}}."""
     return {name: dict({family: (model.get(family) or "").strip() for family in DECODER_FAMILIES},
                        about=model.get("about", "")) for name, model in usable(found, "decoder").items()}
@@ -1059,7 +1064,11 @@ GUESSES = (
     ("checkpoints", "adaln_single", "video", "ltxv"),
     ("diffusion_models", "distilled_guidance_layer", "image", "chroma"),
     ("diffusion_models", "double_layers.0.attn.w1q", "image", "auraflow"),
+    ("diffusion_models", "llm_adapter.blocks", "image", "anima"),
+    ("diffusion_models", "shared_block_modulation", "image", "moss"),
     ("diffusion_models", "txt_norm", "edit", "qwen-image-edit"),
+    ("loras", "cross_attn_output_proj", "lora", "anima"),
+    ("loras", "cross_attn.output_proj", "lora", "anima"),
     ("loras", "lora_te2", "lora", "sdxl"),
     ("loras", "input_blocks", "lora", "sdxl"),
     ("loras", "down_blocks", "lora", "sd15"),

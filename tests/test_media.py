@@ -72,7 +72,7 @@ FAKE_COMFY = textwrap.dedent('''\
     open(os.path.join(out, "..", "comfy-args.json"), "w").write(json.dumps(args))
     BUILT_IN = {"CheckpointLoaderSimple", "LoraLoader", "CLIPSetLastLayer", "ModelSamplingDiscrete",
                 "CLIPTextEncode", "EmptyLatentImage", "KSampler", "VAEDecode", "SaveImage",
-                "UNETLoader", "ModelSamplingAuraFlow", "CLIPLoader", "T5TokenizerOptions", "VAELoader",
+                "UNETLoader", "EmptyFlux2LatentImage", "ModelSamplingAuraFlow", "CLIPLoader", "T5TokenizerOptions", "VAELoader",
                 "CFGGuider", "KSamplerSelect", "BetaSamplingScheduler", "RandomNoise",
                 "EmptySD3LatentImage", "SamplerCustomAdvanced",
                 "LoadImage", "ImageScale", "ControlNetLoader", "ControlNetApplyAdvanced",
@@ -545,13 +545,13 @@ class MediaTest(unittest.TestCase):
 
     def test_fix_hands_and_finish_say_which_models_they_work_with(self):
         self.assertEqual(media.improvers(self.settings.image_models),
-                         sorted(n for n, s in self.settings.image_models.items() if s["kind"] in ("sdxl", "sd15")))
+                         sorted(n for n, s in self.settings.image_models.items() if s["kind"] in ("sdxl", "sd15", "anima")))
         with self.assertRaises(media.MediaError) as caught:
             media.check_improvable(self.settings, {"model": "chroma"})
         said = str(caught.exception)
-        self.assertIn("work with the SDXL and SD 1.5 models (", said)
+        self.assertIn("work with the SDXL, SD 1.5 and Anima models (", said)
         self.assertIn("`photo-xl`", said)
-        self.assertIn("and `chroma` is a chroma model. Nothing was drawn", said)
+        self.assertIn("and `chroma` is a Chroma model. Nothing was drawn", said)
         media.check_improvable(self.settings, {"model": "photo-xl"})
 
     # Video
@@ -696,6 +696,46 @@ class MediaTest(unittest.TestCase):
         with self.assertRaises(media.MediaError) as caught:
             media.generate(self.settings, {"prompt": "x", "model": "pony7", "pose": skeleton}, self.job)
         self.assertIn("cannot take a pose", str(caught.exception))
+
+    def three_files(self, model):
+        spec = self.settings.image_models[model]
+        for folder, name in (("diffusion_models", spec["file"]), ("text_encoders", spec["text_encoder"]), ("vae", spec["vae"])):
+            self.write(os.path.join(self.settings.comfy_models, folder, name), "weights")
+
+    def test_anima_and_moss_are_drawn_from_their_three_files_with_their_families_own_settings(self):
+        for model, clip, latent, drawn in (
+                ("anima", "stable_diffusion", "EmptyLatentImage", (30, 4.0, "er_sde", "simple")),
+                ("moss", "moss_image", "EmptyFlux2LatentImage", (25, 2.5, "er_sde", "simple"))):
+            self.three_files(model)
+            job = os.path.join(self.tmp.name, model)
+            os.makedirs(job)
+            media.generate(self.settings, {"prompt": "a fox", "model": model, "size": "840x1220"}, job)
+            graph = json.load(open(os.path.join(job, "graph.json")))
+            spec = self.settings.image_models[model]
+            self.assertEqual(graph["unet"]["inputs"]["unet_name"], spec["file"])
+            self.assertEqual(graph["clip"]["inputs"], {"clip_name": spec["text_encoder"], "type": clip})
+            self.assertEqual(graph["latent"], {"class_type": latent, "inputs": {"width": 832, "height": 1216, "batch_size": 1}},
+                             "sides in sixteens")
+            self.assertEqual(tuple(graph["sampler"]["inputs"][k] for k in ("steps", "cfg", "sampler_name", "scheduler")), drawn)
+            self.assertEqual((graph["vae"]["inputs"]["vae_name"], graph["decode"]["inputs"]["vae"]), (spec["vae"], ["vae", 0]))
+            self.assertIn("worst quality", graph["negative"]["inputs"]["text"], "the family's own, where its note has none")
+            self.assertNotIn("text,", graph["negative"]["inputs"]["text"])
+            self.assertNotIn("checkpoint", graph)
+
+    def test_every_family_has_a_name_and_a_way_to_draw(self):
+        self.assertEqual(set(media.models.FAMILY_NAMES), set(media.models.FAMILIES))
+        for family, folder in media.models.FAMILIES.items():
+            self.assertEqual(folder == "diffusion_models", family in media.SPLIT or family == "chroma", family)
+
+    def test_a_lora_is_chained_onto_every_family_that_has_one(self):
+        for model in ("photo-xl", "dreamshaper", "chroma", "pony7", "anima", "moss"):
+            kind = self.settings.image_models[model]["kind"]
+            loras = [{"file": f"{n}.safetensors", "strength": 0.5, "family": kind} for n in ("ink", "glow")]
+            graph = media.comfy_graph(self.spec({"prompt": "a fox", "model": model, "loras": loras, "quality": "full"}))
+            self.assertEqual(graph["added_lora1"]["inputs"]["model"], ["added_lora0", 0], model)
+            fed = [node["inputs"]["model"] for node in graph.values() if node["class_type"] in
+                   ("KSampler", "ModelSamplingAuraFlow")]
+            self.assertEqual(fed, [["added_lora1", 0]], model)
 
     def test_the_older_models_get_their_own_settings(self):
         older = self.spec({"prompt": "a fox", "model": "anime-15"})
@@ -988,8 +1028,8 @@ class MediaTest(unittest.TestCase):
         on_xl = self.spec({"prompt": "x", "model": "photo-xl", "loras": [lora]})
         self.assertEqual(on_xl["loras"], [lora])
         graph = media.comfy_graph(dict(on_xl, seed=1))
-        self.assertEqual(graph["character_lora0"]["inputs"]["lora_name"], "visor-mara.safetensors")
-        self.assertEqual(graph["character_lora0"]["inputs"]["model"], ["lora", 0], "after the fast add-on")
+        self.assertEqual(graph["added_lora0"]["inputs"]["lora_name"], "visor-mara.safetensors")
+        self.assertEqual(graph["added_lora0"]["inputs"]["model"], ["lora", 0], "after the fast add-on")
         self.assertEqual(self.spec({"prompt": "x", "model": "dreamshaper", "loras": [lora]})["loras"], [])
 
     def test_a_lora_is_trained_from_pictures_and_captions_with_built_in_nodes(self):
@@ -1116,7 +1156,7 @@ class MediaTest(unittest.TestCase):
 
     def decoders(self):
         """The decoder notes a server might have: a fast and a full one, as the starters are, and one of its own."""
-        none = {"sd15": "", "sdxl": "", "chroma": "", "about": ""}
+        none = dict(dict.fromkeys(media.models.DECODER_FAMILIES, ""), about="")
         self.settings.decoders = {"fast-decoder": dict(none, sd15="taesd", sdxl="taesdxl", chroma="taef1"),
                                   "full-decoder": dict(none), "crisp": dict(none, sdxl="crisp-vae.safetensors")}
         self.settings.fast_decoder, self.settings.full_decoder = "fast-decoder", "full-decoder"
